@@ -30,7 +30,7 @@ python -m pip install ".[extract,mcp,web]"
 depbee --help
 ```
 
-모델 `D04-E00`과 `2026-10-06T14:00:47Z` 기준 OSV npm 색인은 wheel에 들어 있어 따로 받지 않습니다. [분석기 저장소](https://github.com/26-Capstone-Project-Team01/depbee-analyzer) · [Git 주소로 바로 설치](docs/usage.md#git-주소로-설치) · [wheel과 pipx 설치](docs/usage.md#wheel-만들기와-설치) · [모델·색인 바꾸기](docs/usage.md#기본-자산) · [결과 재현에 남길 값](docs/usage.md#결과-재현에-남길-값)
+모델 `D08-G2g-B27-R0-T05-S20261109`과 `2026-10-06T14:00:47Z` 기준 OSV npm 색인은 wheel에 들어 있어 따로 받지 않습니다. [분석기 저장소](https://github.com/26-Capstone-Project-Team01/depbee-analyzer) · [Git 주소로 바로 설치](docs/usage.md#git-주소로-설치) · [wheel과 pipx 설치](docs/usage.md#wheel-만들기와-설치) · [모델·색인 바꾸기](docs/usage.md#기본-자산) · [결과 재현에 남길 값](docs/usage.md#결과-재현에-남길-값)
 
 설치한 뒤 실행해 볼 예시 두 개입니다. 첫 줄은 npm registry의 한 버전을 검사해 판정, 종료 코드, 검사에 쓴 모델 ID와 색인 기준 시점을 출력합니다. 둘째 줄은 네트워크 없이 저장소의 예시 lockfile 두 개를 비교해 바뀐 의존성(lodash 4.17.20에서 4.17.21)을 JSON으로 출력합니다.
 

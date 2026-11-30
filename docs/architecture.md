@@ -20,7 +20,7 @@ CLI, GitHub Action, MCP, 대시보드가 모두 `pipeline.scan()`을 재사용�
 판정 보고서 → CLI / JSON / 종료 코드 → Action 판정(actions.py), MCP 응답, 대시보드 화면
 ```
 
-`assets/`는 설치본에 포함된 기본 자산이다. `assets/model/`(`model.txt`, `manifest.json`, 모델 ID `D04-E00`)과 `assets/index/`(`index.json`, `manifest.json`, 기준 시점 `2026-10-06T14:00:47Z`)이며, 옵션, 환경 변수, 저장한 설정이 모두 없을 때 쓰인다. 사용자가 지정한 폴더가 없거나 손상됐으면 설치본으로 대체하지 않고 `GuardError`다. 실행 중에 자산을 내려받거나 갱신하지 않는다. 실제로 쓴 자산은 보고서의 `model_id`, `provenance.model`, `detectors.known_malicious`(`list_as_of`, `list_sha256`)가 밝히고, 결과를 재현할 때는 이 값과 depbee의 고정 버전·커밋을 함께 남긴다([사용 참고서의 기본 자산](usage.md#기본-자산)).
+`assets/`는 설치본에 포함된 기본 자산이다. `assets/model/`(`model.txt`, `manifest.json`, 모델 ID `D08-G2g-B27-R0-T05-S20261109`)과 `assets/index/`(`index.json`, `manifest.json`, 기준 시점 `2026-10-06T14:00:47Z`)이며, 옵션, 환경 변수, 저장한 설정이 모두 없을 때 쓰인다. 사용자가 지정한 폴더가 없거나 손상됐으면 설치본으로 대체하지 않고 `GuardError`다. 실행 중에 자산을 내려받거나 갱신하지 않는다. 실제로 쓴 자산은 보고서의 `model_id`, `provenance.model`, `detectors.known_malicious`(`list_as_of`, `list_sha256`)가 밝히고, 결과를 재현할 때는 이 값과 depbee의 고정 버전·커밋을 함께 남긴다([사용 참고서의 기본 자산](usage.md#기본-자산)).
 
 `service.py`의 `plan_project()`·`scan_project()`가 위 단계를 조립하는 공통 진입점이다. CLI, Actions, MCP, 대시보드는 이 함수를 호출하고, 판정은 `pipeline.scan()`에만 둔다.
 

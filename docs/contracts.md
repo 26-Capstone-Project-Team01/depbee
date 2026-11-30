@@ -1,6 +1,6 @@
 # 연결 규약 v1
 
-확정: LightGBM native 모델을 전달받는다. 내장 분석기(`--extract`)는 depbee-analyzer의 feature를 `depbee-features-v1` 스키마로 낸다.
+확정: LightGBM native 모델을 전달받는다. 내장 분석기(`--extract`)는 depbee-analyzer의 feature를 `depbee-features-v2` 스키마로 낸다(v1의 package_json 7개·obfuscation 22개 + code_context X1 6개, 2026-11-30부터).
 아래 JSON 구조는 지금 구현과 일치한다. 필드를 바꿀 때는 팀 합의 후 `schema_version`을 올린다.
 
 ## 1. CLI → 분석기
@@ -53,7 +53,7 @@
   "schema_version": 1,
   "request_id": "plan 명령이 반환한 값",
   "analyzer_version": "depbee-analyzer 0.1.0",
-  "feature_schema": "depbee-features-v1",
+  "feature_schema": "depbee-features-v2",
   "results": [
     {
       "change_id": "요청의 change_id",
@@ -66,6 +66,7 @@
 }
 ```
 
+- `depbee-features-v2`: depbee-analyzer의 기본 extractor(package_json 7개, obfuscation 22개)는 이전처럼 registry manifest와 tarball로 추출하고, code_context(X1 6개: `installHookNewProgramCount`, `installHookArgsChanged`, `installHookRefFileChanged`, `installHookNewExternalExecCount`, `addedProcExecCallCount`, `addedNetworkCallCount`)는 이름으로 지정해 따로 실행한다. X1의 snapshot은 학습(model-training `extract_x1.py`)과 같이 각 버전 tarball(또는 로컬 사본)의 `package.json`을 쓴다. registry manifest는 암묵적 `install`·`start` 스크립트를 보강할 수 있어 설치 훅 해석이 달라질 수 있기 때문이다. X1 하나가 null인 것은 code_context가 판단할 수 없다는 뜻이다. code_context만 실패하면 6개를 모두 null로 두고 근거에 경고를 넣으며(점수는 결측으로 계산), 그 결과는 캐시하지 않는다. 다른 단계의 실패는 이전처럼 `failed`다.
 - feature 값은 숫자, true/false, 문자열, null만 쓴다. 어떤 feature가 어떤 자료형을 받는지는 모델 manifest가 정하고 추론기가 검사한다. 특징을 임의로 생략하거나 0으로 채우지 않는다.
 - `baseline_version`(선택)은 새 버전과 비교한 버전이다. 내장 분석기는 같은 release line의 직전 stable을 쓴다. [사용 참고서의 동작 방식](usage.md#동작-방식)
 - `evidence`는 문자열 배열이다. 패키지에서 온 문자열을 담을 수 있으므로 CLI가 출력할 때 제어 문자를 이스케이프한다.
@@ -78,7 +79,7 @@
 
 ## 3. 모델 담당 → 추론 어댑터
 
-모델 폴더 하나에 두 파일이 있다. 설치본 기본 모델은 depbee 패키지의 `assets/model/`(모델 ID `D04-E00`)이고, 직접 준비한 모델은 `models/<model-id>/`처럼 둔 폴더를 `--model-dir`, `DEPBEE_MODEL_DIR`, `depbee setup`으로 지정한다.
+모델 폴더 하나에 두 파일이 있다. 설치본 기본 모델은 depbee 패키지의 `assets/model/`(모델 ID `D08-G2g-B27-R0-T05-S20261109`)이고, 직접 준비한 모델은 `models/<model-id>/`처럼 둔 폴더를 `--model-dir`, `DEPBEE_MODEL_DIR`, `depbee setup`으로 지정한다.
 
 1. `model.txt`: `Booster.save_model()`로 내보낸 native text 모델
 2. `manifest.json`: 아래 메타데이터. `scripts/write_manifest.py`로 만든다.
@@ -90,7 +91,7 @@
   "model_sha256": "model.txt 파일의 실제 SHA-256",
   "objective": "binary",
   "positive_class": "malicious",
-  "feature_schema": "depbee-features-v1",
+  "feature_schema": "depbee-features-v2",
   "feature_names": ["installScriptPresent", "...", "obfWhitespaceRatioChangedCode"],
   "boolean_features": ["installScriptPresent", "installScriptAdded", "scriptEntryAdded", "newDependencyAdded"],
   "categorical_features": {"updateType": ["major", "minor", "patch"]},
@@ -104,7 +105,7 @@
 - 분석기는 `feature_schema`의 feature를 모두 뽑고, 예측기는 그중 `feature_names`에 있는 것만 그 순서로 모델에 넣는다. 그래서 feature 일부만 쓰는 모델(예: package.json feature 7개)도 같은 분석기로 붙는다. 모델 feature가 분석 결과에 없으면 채우지 않고 오류(보류)로 둔다.
 - `boolean_features`(선택): true/false를 1/0으로 넣는다. 학습 CSV의 True/False와 같다.
 - `categorical_features`(선택): 값의 목록 내 위치가 범주 코드다. pandas로 학습한 모델은 범주 순서를 모델 파일에 저장하므로, 그 순서와 다르면 로딩을 거부한다. 목록에 없는 값은 학습 범위 밖으로 보고 점수를 내지 않는다.
-- `nullable_features`(선택): null을 LightGBM 결측값(NaN)으로 넣는다. 학습 데이터에서 계산할 대상이 없어 비어 있던 feature만 여기에 둔다. 나머지 feature의 null은 거부한다.
+- `nullable_features`(선택): null을 LightGBM 결측값(NaN)으로 넣는다. 학습 데이터에서 계산할 대상이 없어 비어 있던 feature(난독화 비율)와 X1 6개(학습에도 결측 행이 있고, X1만 실패한 변경을 결측으로 점수 내는 정책)만 여기에 둔다. 나머지 feature의 null은 거부한다.
 - 임계값은 모델 담당자가 검증 세트에서 정해 전달한다. 학습 기본값 0.5를 쓰면 `note`에 검증 전이라고 적는다.
 - arbitrary Python 객체(pickle·joblib)를 모델에 동봉하지 않는다.
 
