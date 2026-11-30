@@ -23,7 +23,7 @@ from test_extract import FakeBackend, PackagePredictor, packument
 from test_workflow import Fixture, package
 
 from depbee.analysis import cache, extractor
-from depbee.analysis.extractor import _installed_identity
+from depbee.analysis.extractor import FEATURE_SCHEMA, _installed_identity
 from depbee.cli import main
 from depbee.contracts import GuardError, OutOfScopeError, digest, elapsed_since
 from depbee.service import check_package, plan_project, scan_project
@@ -473,7 +473,7 @@ class ReportProvenanceTests(CacheFixture):
 
     def analysis(self):
         path = self.root / "analysis.json"
-        self.write(path, {**self.artifact({"signal": 0.2}), "feature_schema": "depbee-features-v1"})
+        self.write(path, {**self.artifact({"signal": 0.2}), "feature_schema": FEATURE_SCHEMA})
         return path
 
     def test_every_report_path_has_provenance_in_contract_order(self):

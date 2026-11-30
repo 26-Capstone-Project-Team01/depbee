@@ -58,7 +58,7 @@ TIMES = {
 # give for them.
 ASSETS = Path(mcp.__file__).resolve().parent / "assets"
 REPOSITORY = Path(__file__).resolve().parents[1]
-INSTALLED = ("D04-E00", "2026-10-06T14:00:47Z")
+INSTALLED = ("D08-G2g-B27-R0-T05-S20261109", "2026-10-06T14:00:47Z")
 
 
 def entry(name, version):

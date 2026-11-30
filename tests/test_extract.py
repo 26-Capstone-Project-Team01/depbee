@@ -42,7 +42,12 @@ from test_workflow import FakePredictor, Fixture, package
 
 from depbee.analysis import registry
 from depbee.analysis.baseline import select_baseline
-from depbee.analysis.extractor import ExtractorAnalyzer, FeatureExtractorBackend, _with_this_python
+from depbee.analysis.extractor import (
+    FEATURE_SCHEMA,
+    ExtractorAnalyzer,
+    FeatureExtractorBackend,
+    _with_this_python,
+)
 from depbee.cli import _print_text, main
 from depbee.contracts import GuardError, read_json
 from depbee.dashboard import WEB
@@ -379,7 +384,7 @@ class CliTests(Fixture):
 class PackagePredictor(FakePredictor):
     """FakePredictor for the extractor's feature schema; scores the synthetic "signal"."""
 
-    feature_schema = "depbee-features-v1"
+    feature_schema = FEATURE_SCHEMA
 
 
 class FetchError(Exception):
@@ -934,7 +939,7 @@ class PackageCheckTests(Fixture):
         lgb.train(params, data, num_boost_round=4).save_model(str(self.root / "model.txt"))
         manifest = {
             "schema_version": 1, "model_id": "synthetic-test-only",
-            "feature_schema": "depbee-features-v1", "feature_names": ["signal"],
+            "feature_schema": FEATURE_SCHEMA, "feature_names": ["signal"],
             "positive_class": "malicious", "objective": "binary", "threshold": 0.5,
             "model_sha256": hashlib.sha256((self.root / "model.txt").read_bytes()).hexdigest(),
         }  # fmt: skip
@@ -1009,7 +1014,7 @@ class PinnedLoaderTests(Fixture):
         analyzer = ExtractorAnalyzer()
         result = analyzer.analyze(self.request())["results"][0]
         features = result["features"]
-        self.assertEqual(len(features), 29)
+        self.assertEqual(len(features), 35)
         self.assertEqual(features["installScriptAdded"], True)  # from the registry manifest
         self.assertEqual(features["obfChangedFileCount"], 1)  # from the unpacked tarballs
         self.assertIn("설치 스크립트 추가: postinstall = node setup.js", result["evidence"])

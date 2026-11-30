@@ -1,10 +1,10 @@
-"""Write manifest.json next to a native LightGBM model trained on depbee-features-v1.
+"""Write manifest.json next to a native LightGBM model trained on depbee-features-v2 (v1 + X1).
 
 Feature names and category order are read from the model file itself; the feature types come
 from the analyzer's schema. The threshold must come from the model owner's validation.
 
-    python scripts/write_manifest.py models/d04-e00 --model-id D04-E00 --threshold 0.5 \
-        --note "0.5 is the training default, not a validated threshold"
+    python scripts/write_manifest.py models/d08 --model-id D08-G2g-B27-R0-T05-S20261109 \
+        --threshold 0.04010378031560165 --note "..."
 """
 
 import argparse

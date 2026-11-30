@@ -22,7 +22,7 @@ from test_registry import package_tgz, sri, tarball_url, tgz
 from test_workflow import Fixture, package
 
 from depbee.analysis import bounded, cache
-from depbee.analysis.extractor import FeatureExtractorBackend
+from depbee.analysis.extractor import X1_FEATURES, FeatureExtractorBackend
 from depbee.service import check_package, scan_project
 
 REAL_POPEN = subprocess.Popen
@@ -110,7 +110,9 @@ class BoundedTests(Fixture):
         # Within the budget the same path returns the child's features.
         quick = self.stand_in(bounded_jobs.quick_row)
         features, new_json, found = quick.extract("example", "1.0.1", "1.1.0", self.doc(), None)
-        self.assertEqual(features, {"signal": 0.2, "obfChangedFileCount": 0, "name": "example"})
+        # The stand-in has no code_context, so its X1 features are left missing (P3).
+        self.assertEqual(features, {"signal": 0.2, "obfChangedFileCount": 0, "name": "example",
+                                    **dict.fromkeys(X1_FEATURES)})  # fmt: skip
         self.assertIsNone(found)  # a backend without a ruleset scans no rules
         self.assertEqual(new_json["version"], "1.1.0")
 
@@ -334,7 +336,7 @@ class BoundedTests(Fixture):
         work.mkdir()
         result = bounded.run(bounded_jobs.real_extract,
                              (files, "example", "1.0.1", "1.1.0", doc, str(work)))  # fmt: skip
-        self.assertEqual(len(result["features"]), 29)
+        self.assertEqual(len(result["features"]), 35)
         self.assertIs(result["features"]["installScriptAdded"], True)  # from the manifest
         self.assertEqual(len(result["unpacked"]), 2)  # both verified tarballs, under work
 

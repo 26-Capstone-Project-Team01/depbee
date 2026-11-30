@@ -38,7 +38,7 @@ from pathlib import Path, PurePosixPath
 
 from ..contracts import GuardError, parse_json
 
-# The ruleset of the analyzer that pyproject.toml pins (917ba903), which READS describes.
+# The ruleset of the analyzer that pyproject.toml pins (d56738c; rules/ unchanged since 917ba903), which READS describes.
 RULESET = "2026-11-16.1"
 CODE_SUFFIXES = (".js", ".cjs", ".mjs", ".ts", ".tsx", ".jsx")
 INSTALL_HOOKS = ("preinstall", "install", "postinstall")
@@ -57,7 +57,7 @@ READS = {
 }
 # Entries whose path may not be the one the scanner read it under, in either version.
 AMBIGUOUS = ("case", "alias")
-# The rules of RULESET in the scanner's order with their strength (diff_scan.RULES at 917ba903):
+# The rules of RULESET in the scanner's order with their strength (diff_scan.RULES at d56738c, the same as at 917ba903):
 # a result for RULESET has them in this order, a hit with its own strength (checked).
 PINNED = (
     ("R_download_exec", "review"),

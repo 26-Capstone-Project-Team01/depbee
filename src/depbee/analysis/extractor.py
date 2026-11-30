@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .. import __version__
@@ -26,13 +27,25 @@ from . import bounded, cache, registry, rules
 from .artifact import validate
 from .baseline import is_stable, select_baseline
 
-#: Features of depbee-analyzer's package_json (7) and obfuscation (22) extractors.
-FEATURE_SCHEMA = "depbee-features-v1"
+#: Features of depbee-analyzer's package_json (7) and obfuscation (22) extractors, the default
+#: extractors, plus the 6 X1 features of its code_context extractor, run by name (v2).
+FEATURE_SCHEMA = "depbee-features-v2"
+#: code_context's feature names (depbee_analyzer.extractors.code_context.FEATURE_NAMES).
+X1_FEATURES = (
+    "installHookNewProgramCount",
+    "installHookArgsChanged",
+    "installHookRefFileChanged",
+    "installHookNewExternalExecCount",
+    "addedProcExecCallCount",
+    "addedNetworkCallCount",
+)
 BOOLEAN_FEATURES = (
     "installScriptPresent",
     "installScriptAdded",
     "scriptEntryAdded",
     "newDependencyAdded",
+    "installHookArgsChanged",
+    "installHookRefFileChanged",
 )
 CATEGORICAL_FEATURES = ("updateType",)
 _OBF_METRICS = (
@@ -44,15 +57,21 @@ _OBF_METRICS = (
     "MeanIdentLength",
     "WhitespaceRatio",
 )
-#: Empty in the training data when there is no file to measure (e.g. no changed JS).
+#: Empty in the training data when there is no file to measure (e.g. no changed JS), and the X1
+#: features: code_context leaves one empty when it cannot tell, and depbee leaves all six empty
+#: when code_context fails (X1_FAILED_EVIDENCE); training also had rows with X1 missing.
 NULLABLE_FEATURES = tuple(
     f"obf{metric}{part}" for metric in _OBF_METRICS for part in ("New", "Change", "ChangedCode")
-)
+) + X1_FEATURES
+#: Evidence line of a change scored with all six X1 features missing (policy P3).
+X1_FAILED_EVIDENCE = "경고: 코드 문맥(X1) 특징을 추출하지 못해 결측으로 두고 점수를 계산함"
 #: Same definitions as depbee-analyzer's package_json extractor.
 INSTALL_SCRIPT_KEYS = ("preinstall", "install", "postinstall")
 DEPENDENCY_FIELDS = ("dependencies", "optionalDependencies")
 
 _MAX_EVIDENCE_TEXT = 120
+#: The publish time of the X1 snapshots, as in training (unused by code_context).
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MAX_LISTED_DEPENDENCIES = 5
 
 
@@ -201,8 +220,10 @@ class FeatureExtractorBackend:
         try:
             from depbee_analyzer.core.errors import FeatureExtractorError
             from depbee_analyzer.core.loader import build_snapshot
+            from depbee_analyzer.core.models import PackageVersionSnapshot
             from depbee_analyzer.core.pipeline import build_row, resolve_extractors
             from depbee_analyzer.core.sources import LocalArchiveSnapshotSource
+            from depbee_analyzer.extractors.code_context import FEATURE_NAMES, CodeContextExtractor
             from depbee_analyzer.rules.diff_scan import RULESET_VERSION
         except ImportError as exc:
             raise GuardError(_how_to_get_the_analyzer(exc)) from exc
@@ -217,7 +238,12 @@ class FeatureExtractorBackend:
         self.fetch_packument = registry.packument
         self._build_snapshot = build_snapshot
         self._build_row = build_row
+        # The default extractors, unchanged; code_context is run apart (_x1_features).
         self._extractors = resolve_extractors(None)
+        if tuple(FEATURE_NAMES) != X1_FEATURES:
+            raise GuardError("The pinned depbee-analyzer's code_context features differ from X1")
+        self._code_context = CodeContextExtractor
+        self._snapshot = PackageVersionSnapshot
         self._local_source = LocalArchiveSnapshotSource
         self.ruleset_version = RULESET_VERSION
 
@@ -256,10 +282,45 @@ class FeatureExtractorBackend:
         new_json = (
             new_source.get_snapshot(name, new).package_json if local else packument["versions"][new]
         )
+        features = {**row.features, **self._x1_features(name, old, new, source, new_source, local)}
         found = None
         if self.ruleset_version:
             found = _scan_rules((name, old, new), source, new_source if local else None)
-        return row.features, new_json, found
+        return features, new_json, found
+
+    def _x1_features(self, name, old, new, source, new_source, local) -> dict:
+        """code_context's 6 features as training extracted them (model-training
+        experiments/d06_x1_extraction/extract_x1.py): each snapshot's package.json is the one in
+        the version's own files (the tarball's, or the local copy's), not the registry manifest
+        build_row read, the source is the same unpacked tree, and the publish time is the fixed
+        1970-01-01 of training (code_context does not read it). Nothing is fetched again.
+
+        Any failure of code_context alone leaves all six None (P3: the change is scored with
+        them missing and its evidence says so). Failures before this point (metadata,
+        downloads, unpacking, the default extractors) fail the whole change as before."""
+        try:
+            snapshots = []
+            for version in (old, new):
+                if version == new and local:
+                    root = new_source.get_snapshot(name, new, include_source=True).source_dir
+                else:
+                    root = source.unpacked[version][0]  # unpacked by build_row
+                package_json = json.loads((root / "package.json").read_text("utf-8"))
+                if not isinstance(package_json, dict):
+                    raise GuardError(f"package.json of {version} is not an object")
+                snapshots.append(self._snapshot(package=name, version=version, published_at=_EPOCH,
+                                                package_json=package_json, source_dir=root))  # fmt: skip
+            x1 = self._code_context().extract(*snapshots)
+            return {key: x1[key] for key in X1_FEATURES}
+        except Exception:  # code_context alone; the default features stand (P3)
+            return dict.fromkeys(X1_FEATURES)
+
+
+def x1_failed(features: dict) -> bool:
+    """All six X1 features present and empty: code_context failed for this change (P3). One empty
+    alone is code_context's own "cannot tell" and is no failure. Features without the X1 keys
+    (another backend) are not this case; a model that needs them refuses to score them."""
+    return all(key in features and features[key] is None for key in X1_FEATURES)
 
 
 def _scan_rules(pair: tuple[str, str, str], source: _RegistrySource, local) -> dict:
@@ -509,19 +570,24 @@ class ExtractorAnalyzer:
             if self.rules:
                 found = self._rule_result(found)
         old_json = packument["versions"][baseline.version]
+        evidence = self._evidence(
+            change, baseline, local, old_json, new_json, features, package_input, skipped
+        )
+        x1_missing = x1_failed(features)
+        if x1_missing:
+            evidence.append(X1_FAILED_EVIDENCE)  # P3: scored with X1 missing, and said so
         result = {
             "status": "complete",
             "baseline_version": baseline.version,
             "features": features,
-            "evidence": self._evidence(
-                change, baseline, local, old_json, new_json, features, package_input, skipped
-            ),
+            "evidence": evidence,
         }
         # The parent parsed the metadata, read the cache, built the evidence and checks the
         # features itself; none of that is in a child, so the deadline is checked here.
         # A failed or one-off rule result (an unreadable file) is not stored: the next run scans.
         stored = found.get("checks") if self.rules else None
-        if key and not cache_hit and self._model_accepts(features):
+        # A code_context failure is not stored either: the next run tries it again.
+        if key and not cache_hit and not x1_missing and self._model_accepts(features):
             if not self.rules or (stored and found.get("cacheable")):
                 bounded.check()  # write nothing for a result already too late
                 cache.store(self.cache_dir, key, features, stored)  # checks before publishing

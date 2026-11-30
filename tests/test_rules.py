@@ -469,8 +469,8 @@ class RealFeatureModel(PackagePredictor):
         self.score = score
 
     def encode(self, features):
-        if len(features) != 29:
-            raise GuardError("not the 29 features")
+        if len(features) != 35:
+            raise GuardError("not the 35 features (depbee-features-v2)")
         return [0.0]
 
     def predict(self, features):
@@ -590,7 +590,7 @@ class PinnedRulesTests(Fixture):
                                  ("not_hit", "1.0.1"))  # fmt: skip
                 self.assertEqual((row["status"], row["score"], row["rule_ml_agreement"],
                                   report["exit_code"]), ("not_flagged", 0.1, "neither_hit", 0))  # fmt: skip
-                self.assertEqual(len(row["features"]), 29)
+                self.assertEqual(len(row["features"]), 35)
         self.own_requests.assert_not_called()
 
     def test_review_hits_are_shown_and_never_change_the_verdict(self):
@@ -719,7 +719,7 @@ class PinnedRulesTests(Fixture):
                 self.assertEqual(row["rules"], {"status": "failed", "reason": "detector_failed",
                                                 "detail": detail, "checks": []})  # fmt: skip
                 self.assertEqual((row["status"], row["reason"], row["score"], len(row["features"]),
-                                  report["exit_code"]), ("incomplete", "detection_failed", 0.1, 29, 2))  # fmt: skip
+                                  report["exit_code"]), ("incomplete", "detection_failed", 0.1, 35, 2))  # fmt: skip
 
     def test_the_cache_keeps_the_rules_of_a_scan_and_never_a_partial_one(self):
         cache_dir = self.root / "cache"
