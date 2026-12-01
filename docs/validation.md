@@ -6,6 +6,10 @@
 
 제품의 `extract` 설치가 [분석기 PR #18](https://github.com/26-Capstone-Project-Team01/depbee-analyzer/pull/18)의 병합 커밋 `2bc83e16c69c58ac6c31e474e21bb6504acbe35a`을 사용한다. 참조 경로 검사와 파일 이름 인코딩 회귀를 포함한 분석기 테스트가 Windows와 Ubuntu에서 각각 199개 통과했다. Windows에서는 정션, Ubuntu에서는 심볼릭 링크 검사를 실행했다.
 
+Windows 설치본 `69dee21`에서 저장된 특징으로 다시 채점한 D08 Test 684쌍과 정상 A-D 650쌍은 학습팀 결과와 판정이 모두 같았다. 저장 점수와의 최대 절대 차이는 `1.36e-20`이었다.
+
+같은 설치본으로 정상 A-D의 npm 버전 40쌍을 다시 받아 추출했다. 모델 입력 27개와 점수는 39쌍에서 같았고 모델의 임계값 판정은 40쌍 모두 일치했다. 한 쌍은 이전 manifest의 버전이 비교 대상과 달라 X1 여섯 값을 결측으로 두고 경고했다. 이 쌍의 점수는 0.20975에서 0.44477로 바뀌었고 두 점수 모두 임계값을 넘었다. 정적 규칙까지 포함한 제품 결과는 2쌍에서 보류였다.
+
 ## 2026-11-30 최종 모델 D08-G2g-B27-R0-T05-S20261109와 X1 특징 연동
 
 - 기준과 범위: main `1136e03`에서 갈라진 작업 브랜치(main은 바꾸지 않음). 설치본 모델을 D04-E00에서 model-training `experiments/d08_final_model/bundle`(27개 특징, 임계값 0.04010378031560165, 저장된 값 그대로)로 바꾸고, 분석기 고정 커밋을 PR #17(`feat/x1-code-context`)의 병합 커밋인 분석기 main `453d6b5`(tree가 PR head `d56738c`와 같음)로 옮겨 code_context(X1)를 명시적으로 실행한다. 기본 extractor 경로(package_json·obfuscation, registry manifest + tarball)는 그대로이고, X1은 학습과 같이 tarball의 `package.json`으로 추출한다. feature 스키마는 `depbee-features-v2`(v1 29개 + X1 6개).
