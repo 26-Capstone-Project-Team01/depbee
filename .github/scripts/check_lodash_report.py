@@ -33,7 +33,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "src" / "depbee" / "assets"
-# The ruleset and rules of the analyzer that pyproject.toml pins (917ba903, rules/diff_scan.py).
+# The ruleset and rules of the analyzer that pyproject.toml pins (453d6b5, rules/diff_scan.py unchanged since 917ba903).
 RULESET = "2026-11-16.1"
 RULE_IDS = ["R_download_exec", "R_secret_send", "R_ci_secret_send", "R_install_root_wipe",
             "R_remote_admin_auth_override", "R_diff_obfuscation"]  # fmt: skip

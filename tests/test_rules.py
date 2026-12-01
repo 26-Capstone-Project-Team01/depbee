@@ -22,7 +22,7 @@ from test_registry import FakeRegistry, linked_tgz, sri, tarball_url
 from test_workflow import FakePredictor, Fixture
 
 from depbee.analysis import cache, registry, rules
-from depbee.analysis.extractor import ExtractorAnalyzer
+from depbee.analysis.extractor import X1_FAILED, ExtractorAnalyzer
 from depbee.contracts import GuardError
 from depbee.pipeline import scan
 from depbee.service import check_package, scan_project
@@ -250,12 +250,19 @@ class UnpackNamesTests(Fixture):
         else:  # two folders, each holding a package.json: no single package root, as before
             with self.assertRaisesRegex(registry.RegistryError, "no single package root"):
                 self.unpack(*two)
+
         # A folder spelled like the root without a package.json is the root's on every platform.
         root, omitted, _ = self.unpack(("package/package.json", b"{}"), ("Package/notes.txt", b"n"))
         self.assertEqual((root.name, omitted), ("package", ["notes.txt:case"]))
         # An unrelated folder beside a plain root stays outside it, as before.
         root, omitted, _ = self.unpack(("package/package.json", b"{}"), ("docs/readme.md", b"r"))
         self.assertEqual((root.name, omitted), ("package", ["docs/readme.md:outside_root"]))
+
+    def test_a_repeated_manifest_entry_is_reported(self):
+        root = ("package/package.json", b"{}")
+        nested = ("package/examples/package.json", b"{}")
+        _, omitted, _ = self.unpack(root, root, nested, nested)
+        self.assertEqual(omitted, ["package.json:duplicate"])
 
     def test_names_and_folders_spelled_in_two_cases(self):
         data = linked_tgz(("package/package.json", b"{}"), ("package/Src/readme.txt", b"a"),
@@ -469,13 +476,17 @@ class RealFeatureModel(PackagePredictor):
         self.score = score
 
     def encode(self, features):
-        if len(features) != 29:
-            raise GuardError("not the 29 features")
+        if len(features) != 35:
+            raise GuardError("not the 35 features (depbee-features-v2)")
         return [0.0]
 
     def predict(self, features):
         self.encode(features)
         return self.score
+
+
+def x1_failed(row) -> bool:
+    return any(e.startswith(X1_FAILED) for e in row["evidence"])
 
 
 def case_ignored(folder):
@@ -590,7 +601,7 @@ class PinnedRulesTests(Fixture):
                                  ("not_hit", "1.0.1"))  # fmt: skip
                 self.assertEqual((row["status"], row["score"], row["rule_ml_agreement"],
                                   report["exit_code"]), ("not_flagged", 0.1, "neither_hit", 0))  # fmt: skip
-                self.assertEqual(len(row["features"]), 29)
+                self.assertEqual(len(row["features"]), 35)
         self.own_requests.assert_not_called()
 
     def test_review_hits_are_shown_and_never_change_the_verdict(self):
@@ -697,6 +708,22 @@ class PinnedRulesTests(Fixture):
                 self.assertTrue(detail.startswith(f"{rules.UNDETERMINED}: 비교한 package.json의"))
                 self.assertEqual((row["status"], row["reason"], row["score"]),
                                  ("incomplete", "detection_failed", 0.1))  # fmt: skip
+                self.assertTrue(x1_failed(row))  # nor X1 of another package
+
+    def test_a_manifest_with_a_utf8_bom_is_read_by_x1_and_the_rules(self):
+        scripts = {"postinstall": DATA_ARGUMENT}
+        rows = {}
+        for bom in (b"", rules.BOM):
+            self.publish({"package.json": bom + manifest("1.0.1")},
+                         {"package.json": bom + manifest("1.1.0", scripts=scripts),
+                          "verify.js": VERIFY}, scripts)  # fmt: skip
+            rows[bom] = self.scan()["results"][0]
+        plain, with_bom = rows.values()
+        self.assertEqual(self.statuses(with_bom)["R_download_exec"], "hit")  # the scanner read it
+        self.assertEqual(self.statuses(with_bom), self.statuses(plain))
+        self.assertEqual(with_bom["features"], plain["features"])
+        self.assertGreater(with_bom["features"]["installHookNewProgramCount"], 0)  # X1 read it
+        self.assertFalse(x1_failed(with_bom))
 
     def test_a_scan_error_keeps_the_features_and_the_score(self):
         cases = {
@@ -719,7 +746,7 @@ class PinnedRulesTests(Fixture):
                 self.assertEqual(row["rules"], {"status": "failed", "reason": "detector_failed",
                                                 "detail": detail, "checks": []})  # fmt: skip
                 self.assertEqual((row["status"], row["reason"], row["score"], len(row["features"]),
-                                  report["exit_code"]), ("incomplete", "detection_failed", 0.1, 29, 2))  # fmt: skip
+                                  report["exit_code"]), ("incomplete", "detection_failed", 0.1, 35, 2))  # fmt: skip
 
     def test_the_cache_keeps_the_rules_of_a_scan_and_never_a_partial_one(self):
         cache_dir = self.root / "cache"
@@ -846,6 +873,32 @@ class PinnedRulesTests(Fixture):
         self.assertEqual(self.statuses(row), dict.fromkeys(RULE_IDS, "failed"))
         self.assertIn("package.json이 하나로 정해지지 않음", row["rules"]["checks"][0]["detail"])
         self.assertEqual((row["status"], row["score"]), ("incomplete", 0.1))
+        self.assertTrue(x1_failed(row))  # nor X1 of the same manifests
+        # Only PACKAGE.JSON: opening package.json finds it where case is ignored, but no rule
+        # and no X1 reads it on any platform.
+        self.publish({"PACKAGE.JSON": manifest("1.0.1")}, {"package.json": manifest("1.1.0")})
+        row = self.scan()["results"][0]
+        if case_ignored(self.root):
+            self.assertEqual(self.statuses(row), dict.fromkeys(RULE_IDS, "failed"))
+            self.assertTrue(x1_failed(row))
+        else:
+            self.assertEqual((row["reason"], row["score"]), ("analysis_failed", None))
+            self.assertIn("no single package root", row["detail"])
+
+    def test_a_manifest_alias_lost_between_archive_and_scanner_holds_x1_and_rules(self):
+        roots = {"old": self.root / "old", "new": self.root / "new"}
+        for version, root in zip(("1.0.1", "1.1.0"), roots.values(), strict=True):
+            root.mkdir()
+            (root / "package.json").write_bytes(manifest(version))
+        pair = ("example", "1.0.1", "1.1.0")
+        for alias in ("package.json.", "PACKAGE.JSON "):
+            with self.subTest(alias=alias):
+                names = {"old": ["package.json", alias], "new": ["package.json"]}
+                read = rules.read(roots, {}, pair, names)
+                self.assertIn("package.json이 하나로 정해지지 않음", read["problem"])
+                self.assertEqual(
+                    [c["status"] for c in rules.scan(read, pair)["checks"]], ["failed"] * len(RULE_IDS)
+                )
 
     def test_manifests_that_only_a_lenient_reader_accepts_hold_every_rule(self):
         # The scanner decodes package.json leniently (invalid UTF-8 replaced, the last of two
@@ -864,6 +917,9 @@ class PinnedRulesTests(Fixture):
                 self.assertEqual(self.statuses(row), dict.fromkeys(RULE_IDS, "failed"))
                 self.assertIn("엄격한 UTF-8 JSON 객체로 읽을 수 없음",
                               row["rules"]["checks"][0]["detail"])  # fmt: skip
+                # X1 takes the same strict manifests: P3, scored without X1.
+                self.assertIsNotNone(row["score"])
+                self.assertTrue(x1_failed(row))
 
     def test_a_file_an_install_hook_names_but_the_package_lacks_holds_that_rule(self):
         scripts = {"postinstall": "node scripts/setup.js"}
@@ -924,8 +980,11 @@ class PinnedRulesTests(Fixture):
             self.assertEqual(self.statuses(cold), dict.fromkeys(RULE_IDS, "failed"))
             self.assertIn("새 버전의 package.json이 하나로 정해지지 않음",
                           cold["rules"]["checks"][0]["detail"])  # fmt: skip
+            # X1 is not computed from such a package.json either (P3), so nothing is cached.
             self.assertEqual((cold["status"], cold["score"], cold["cache_hit"], warm["cache_hit"]),
-                             ("incomplete", 0.1, False, True))  # fmt: skip
+                             ("incomplete", 0.1, False, False))  # fmt: skip
+            self.assertIn(f"{X1_FAILED}(새 버전의 package.json이 하나로 정해지지 않음",
+                          " ".join(cold["evidence"]))  # fmt: skip
         else:
             self.assertEqual((cold["rules"]["status"], cold["rules"]["reason"], cold["reason"]),
                              ("failed", "input_failed", "analysis_failed"))  # fmt: skip

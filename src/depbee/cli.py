@@ -11,6 +11,7 @@ from pathlib import Path
 
 from . import __version__, config, terminal
 from .actions import plain_number, score_raw, score_text
+from .analysis.extractor import X1_FEATURES
 from .contracts import GuardError
 from .service import (
     APPLY_MODES,
@@ -86,6 +87,13 @@ FEATURE_LABELS = {
     "updateType": "업데이트 종류",
     "updateInterval": "이전 버전과의 배포 간격",
     "obfChangedFileCount": "추가·수정된 JS 파일 수",
+    # code_context (X1, depbee-features-v2)
+    "installHookNewProgramCount": "설치 훅의 새 실행 프로그램 수",
+    "installHookArgsChanged": "설치 훅 명령·인자 변경",
+    "installHookRefFileChanged": "설치 훅이 실행하는 패키지 파일 변경",
+    "installHookNewExternalExecCount": "설치 훅의 새 외부 실행·다운로드 수",
+    "addedProcExecCallCount": "새로 생기거나 바뀐 프로세스 실행 호출 수",
+    "addedNetworkCallCount": "새로 생기거나 바뀐 네트워크 호출 수",
 }
 METRIC_LABELS = {
     "HexIdentRatio": "16진 형태 식별자 비율",
@@ -525,7 +533,7 @@ def _feature_label(name: str) -> str:
 
 def _feature_value(name: str, value: object) -> str:
     if value is None:
-        return "계산 대상 없음"
+        return "판단할 수 없음(결측)" if name in X1_FEATURES else "계산 대상 없음"
     if isinstance(value, bool):
         return "예" if value else "아니오"
     if name == "updateInterval":

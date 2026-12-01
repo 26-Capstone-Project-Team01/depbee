@@ -94,6 +94,7 @@ class BoundedTests(Fixture):
         backend.version, backend.identity, backend.ruleset_version = "stand-in", None, None
         backend._build_snapshot, backend._build_row = bounded_jobs.snapshot, row
         backend._extractors, backend._local_source = [], None
+        backend._x1_features = bounded_jobs.zero_x1  # code_context stand-in (crosses by pickle)
         return backend
 
     def doc(self):
@@ -110,7 +111,8 @@ class BoundedTests(Fixture):
         # Within the budget the same path returns the child's features.
         quick = self.stand_in(bounded_jobs.quick_row)
         features, new_json, found = quick.extract("example", "1.0.1", "1.1.0", self.doc(), None)
-        self.assertEqual(features, {"signal": 0.2, "obfChangedFileCount": 0, "name": "example"})
+        self.assertEqual(features, {"signal": 0.2, "obfChangedFileCount": 0, "name": "example",
+                                    **bounded_jobs.ZERO_X1})  # fmt: skip
         self.assertIsNone(found)  # a backend without a ruleset scans no rules
         self.assertEqual(new_json["version"], "1.1.0")
 
@@ -334,7 +336,7 @@ class BoundedTests(Fixture):
         work.mkdir()
         result = bounded.run(bounded_jobs.real_extract,
                              (files, "example", "1.0.1", "1.1.0", doc, str(work)))  # fmt: skip
-        self.assertEqual(len(result["features"]), 29)
+        self.assertEqual(len(result["features"]), 35)
         self.assertIs(result["features"]["installScriptAdded"], True)  # from the manifest
         self.assertEqual(len(result["unpacked"]), 2)  # both verified tarballs, under work
 

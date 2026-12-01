@@ -20,8 +20,8 @@ ROOT = Path(__file__).resolve().parent / "assets"
 # The shipped folder of each asset, by its settings key.
 DIRS = {key: ROOT / name for key, name in LAYOUT.items()}
 SHA256 = {
-    "model/manifest.json": "24995f63eec3c24f168c8d99bda88badd71738538b62a542e692e76dfa17bdc3",
-    "model/model.txt": "4e3bb5a8678ecc1e12ccb39b9cb1f2c23c5a4d04d6aca2832e69ecd2537623a9",
+    "model/manifest.json": "004626880e3f5018fa99e323dc64ae0c28e5c61303dcf2ed46a8457c27ee85dc",
+    "model/model.txt": "63602caaef2d6fcedd5123643b7ec986798a8187706add713d3c5646695eda57",
     "index/manifest.json": "1e1d7553cbd99b354a29f8f3949c10968682d15b127cd6d8d851b0e0b19857f9",
     "index/index.json": "a59a627f2870f1f270f8e9a91ea9a0ef3bee6081ee372eaaa2451e1ed58ceb7e",
 }

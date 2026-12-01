@@ -2,6 +2,27 @@
 
 아래 기록은 각 날짜의 커밋에서 실행한 결과다. Docker 검증은 당시 배포 방식의 이력이며 현재 설치와 시연은 [사용 안내](usage.md)를 따른다.
 
+## 2026-12-02 분석기 PR #18 반영
+
+제품의 `extract` 설치가 [분석기 PR #18](https://github.com/26-Capstone-Project-Team01/depbee-analyzer/pull/18)의 병합 커밋 `2bc83e16c69c58ac6c31e474e21bb6504acbe35a`을 사용한다. 참조 경로 검사와 파일 이름 인코딩 회귀를 포함한 분석기 테스트가 Windows와 Ubuntu에서 각각 199개 통과했다. Windows에서는 정션, Ubuntu에서는 심볼릭 링크 검사를 실행했다.
+
+Windows 설치본 `69dee21`에서 저장된 특징으로 다시 채점한 D08 Test 684쌍과 정상 A-D 650쌍은 학습팀 결과와 판정이 모두 같았다. 저장 점수와의 최대 절대 차이는 `1.36e-20`이었다.
+
+같은 설치본으로 정상 A-D의 npm 버전 40쌍을 다시 받아 추출했다. 모델 입력 27개와 점수는 39쌍에서 같았고 모델의 임계값 판정은 40쌍 모두 일치했다. 한 쌍은 이전 manifest의 버전이 비교 대상과 달라 X1 여섯 값을 결측으로 두고 경고했다. 이 쌍의 점수는 0.20975에서 0.44477로 바뀌었고 두 점수 모두 임계값을 넘었다. 정적 규칙까지 포함한 제품 결과는 2쌍에서 보류였다.
+
+## 2026-11-30 최종 모델 D08-G2g-B27-R0-T05-S20261109와 X1 특징 연동
+
+- 기준과 범위: main `1136e03`에서 갈라진 작업 브랜치(main은 바꾸지 않음). 설치본 모델을 D04-E00에서 model-training `experiments/d08_final_model/bundle`(27개 특징, 임계값 0.04010378031560165, 저장된 값 그대로)로 바꾸고, 분석기 고정 커밋을 PR #17(`feat/x1-code-context`)의 병합 커밋인 분석기 main `453d6b5`(tree가 PR head `d56738c`와 같음)로 옮겨 code_context(X1)를 명시적으로 실행한다. 기본 extractor 경로(package_json·obfuscation, registry manifest + tarball)는 그대로이고, X1은 학습과 같이 tarball의 `package.json`으로 추출한다. feature 스키마는 `depbee-features-v2`(v1 29개 + X1 6개).
+- 분석기: `453d6b5`(= `d56738c` tree)의 `code_context.py`·`obfuscation.py`·`package_json.py`가 학습 X1 추출 코드와 바이트 단위로 같다. PR #17은 main과 충돌이 없고(병합 tree = PR head tree) 분석기 테스트 170개 통과(main 103개). 고정 커밋 사이의 규칙(`rules/`) 변경은 없다.
+- 단위 테스트(Linux, Python 3.13.18): 전체 1030개 중 1014개 통과, 15개 skip(Windows 전용), 실패 1개는 main에서도 같은 `test_history`의 읽기 전용 하위 테스트(root로 실행해 읽기 전용이 막히지 않음). `ruff check .` 통과. 새 `tests/test_final_model.py` 10개: 설치본 모델 ID·정확한 임계값(hex `0x1.4887b91cd8e7ap-5`)·feature 순서와 자료형·결측 허용, 학습 점수와 비트 단위 일치(정상 A~D 40쌍), X1 결측(code_context가 비워 둔 값) = LightGBM 결측 점수, 학습에 없던 `updateType`·빠진 feature는 점수 없음, 설명(SHAP) 합 = 점수의 log-odds(X1 결측 포함), v1 모델은 v2 분석기와 거부, X1이 tarball `package.json`을 읽음(registry manifest라면 다른 값), code_context가 돌려준 null(하나 또는 여섯 개 모두)은 경고 없이 점수 계산·캐시, code_context 실행 오류·잘못된 결과는 X1 결측 점수 + 경고(오류 종류만) + 규칙 검사 유지 + 캐시 안 함, 기본 특징 추출 실패는 점수 없이 보류(종료 코드 2), 한 패키지의 실패와 관계없이 다른 패키지 분석 계속.
+- 모델 점수 일치(model-training `experiments/d08_final_model`): `LightGBMPredictor`로 읽은 번들이 Test 684행과 정상 A~D 650쌍에서 학습 평가 점수와 비트 단위로 같다. X1 경로는 정상 A~D 650쌍에서 tarball `package.json`과 registry manifest 모두 같은 값이었으나 manifest가 15쌍에서 스크립트를 보강·정규화해 tarball 경로를 택했다.
+- 실제 패키지(실제 npm registry, 정상 A~D 40쌍, `check_package`): 비교 기준 버전 40/40, 모델 feature 27개 40/40, 점수 40/40(비트 단위), 판정 40/40이 학습과 같다. 위험 판정 16쌍은 모두 C1 조건(B·C 그룹)이다.
+- 이전 모델과 비교(lodash 4.17.20 → 4.17.21 lockfile, main 설치본과 이 브랜치): 비교 기준 버전, 규칙 6개 결과, 기지 악성 결과, v1 feature 29개가 같고 X1 6개가 더해졌다. 판정은 둘 다 통과, 점수만 모델에 따라 다르다.
+- X1 추출 실패 정책(2026-12-01): 한때 X1 추출기 실행 오류를 점수 없는 분석 실패로 바꿨다가, P3(X1 6개 결측 + 나머지 특징으로 점수 + 근거의 경고, 캐시 안 함)로 되돌렸다. 정상 추출의 결측(null)은 경고 없이 점수를 계산하고 캐시한다. 실패 여부는 분석 child가 내부 키로 넘겨 값이 같은 두 경우를 구분한다. 규칙 검사와 기지 악성 대조는 X1 실패와 관계없이 그대로 하고, 기본 특징 추출 실패는 점수 없이 보류, 한 패키지의 실패는 다른 패키지 분석을 멈추지 않는다(두 패키지 lockfile로 확인). 전체 테스트 1031개 중 1015개 통과, 15개 skip(Windows 전용), 실패 1개는 main과 같은 root 전용 실패. 실제 패키지 40쌍의 비교 기준·feature·점수·판정 40/40 일치.
+- X1 입력과 결과 검사(2026-12-02, PR #64 검토 반영): X1은 규칙 검사와 같은 한 번의 읽기(`rules.read`)에서 두 `package.json`을 받는다. 엄격한 JSON(앞의 UTF-8 BOM 허용, 중복 키 거부), 그 자리에 빠진 입력 없음(대소문자만 다른 이름, 압축 파일의 이름과 읽힌 이름이 다른 경우, 링크, 크기 제한), 비교한 이름·버전과 같음을 만족할 때만 code_context를 실행하고, 아니면 P3로 처리한다. BOM이 있는 `package.json`은 규칙 스캐너에도 BOM을 뗀 같은 바이트를 주어 여섯 규칙을 판정한다. code_context 결과는 정확히 6개 키, 두 플래그는 bool 또는 null, 네 개수는 0 이상 int(bool 제외) 또는 null이어야 하며 아니면 P3다. 이전 스키마 모델은 실제 분석에서 패키지 파일을 받기 전에 거부하고, 메시지는 그 모델을 정한 설정(옵션, 환경 변수, 저장한 설정)에 맞는 복구 방법만 안내한다. Windows(Python 3.13, 분석기 `453d6b5` 설치본)에서 전체 1033개를 돌려 `_assets` 반환값을 바꾼 데 따른 `test_guard` 대역 7개 오류만 났고, 고친 뒤 `test_guard`·`test_final_model`이 통과했다. `ruff check .` 통과. 한계: 파일 합계가 스캐너의 80MB 한도를 넘어 `package.json`을 읽지 못한 큰 패키지는 규칙과 함께 X1도 P3가 된다. 분석기 고정 커밋은 바꾸지 않았다.
+- 한계: [사용 안내의 설치본 모델의 한계](usage.md#설치본-모델의-한계)(의존성 하나만 추가된 정상 업데이트의 높은 오탐, JS 변경 공격의 낮은 탐지, 서비스 오탐률 미측정).
+- 확인하지 못한 것: Windows·macOS에서의 실행, 설치한 wheel에서의 실행, GitHub Action과 대시보드의 브라우저 화면.
+
 ## 2026-11-28 대시보드 레일(홈, 테마, 물음표)과 프로젝트 등록 해제
 
 - 기준과 범위: main `07d401a` 위의 작업 트리(커밋 전)이고, 같은 작업 트리에서 다른 작업자가 업데이트 검사 흐름과 문구를 함께 바꾸는 중이었다. 이 항목은 레일과 시작 화면, 프로젝트 관리의 등록 해제, 이력 형식 버전 4만 다룬다.

@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
-  "model_id": "D04-E00",
-  "model_sha256": "4e3bb5a8678ecc1e12ccb39b9cb1f2c23c5a4d04d6aca2832e69ecd2537623a9",
+  "model_id": "D08-G2g-B27-R0-T05-S20261109",
+  "model_sha256": "63602caaef2d6fcedd5123643b7ec986798a8187706add713d3c5646695eda57",
   "objective": "binary",
   "positive_class": "malicious",
-  "feature_schema": "depbee-features-v1",
+  "feature_schema": "depbee-features-v2",
   "feature_names": [
     "installScriptPresent",
     "installScriptAdded",
@@ -12,35 +12,35 @@
     "newDependencyAdded",
     "newDependencyCount",
     "updateType",
-    "updateInterval",
     "obfChangedFileCount",
-    "obfHexIdentRatioNew",
     "obfHexIdentRatioChange",
     "obfHexIdentRatioChangedCode",
-    "obfHexNumberRatioNew",
     "obfHexNumberRatioChange",
     "obfHexNumberRatioChangedCode",
-    "obfBracketAccessRatioNew",
     "obfBracketAccessRatioChange",
     "obfBracketAccessRatioChangedCode",
-    "obfEscapeDensityNew",
     "obfEscapeDensityChange",
     "obfEscapeDensityChangedCode",
-    "obfShortIdentRatioNew",
     "obfShortIdentRatioChange",
     "obfShortIdentRatioChangedCode",
-    "obfMeanIdentLengthNew",
     "obfMeanIdentLengthChange",
     "obfMeanIdentLengthChangedCode",
-    "obfWhitespaceRatioNew",
     "obfWhitespaceRatioChange",
-    "obfWhitespaceRatioChangedCode"
+    "obfWhitespaceRatioChangedCode",
+    "installHookNewProgramCount",
+    "installHookArgsChanged",
+    "installHookRefFileChanged",
+    "installHookNewExternalExecCount",
+    "addedProcExecCallCount",
+    "addedNetworkCallCount"
   ],
   "boolean_features": [
     "installScriptPresent",
     "installScriptAdded",
     "scriptEntryAdded",
-    "newDependencyAdded"
+    "newDependencyAdded",
+    "installHookArgsChanged",
+    "installHookRefFileChanged"
   ],
   "categorical_features": {
     "updateType": [
@@ -50,28 +50,27 @@
     ]
   },
   "nullable_features": [
-    "obfHexIdentRatioNew",
     "obfHexIdentRatioChange",
     "obfHexIdentRatioChangedCode",
-    "obfHexNumberRatioNew",
     "obfHexNumberRatioChange",
     "obfHexNumberRatioChangedCode",
-    "obfBracketAccessRatioNew",
     "obfBracketAccessRatioChange",
     "obfBracketAccessRatioChangedCode",
-    "obfEscapeDensityNew",
     "obfEscapeDensityChange",
     "obfEscapeDensityChangedCode",
-    "obfShortIdentRatioNew",
     "obfShortIdentRatioChange",
     "obfShortIdentRatioChangedCode",
-    "obfMeanIdentLengthNew",
     "obfMeanIdentLengthChange",
     "obfMeanIdentLengthChangedCode",
-    "obfWhitespaceRatioNew",
     "obfWhitespaceRatioChange",
-    "obfWhitespaceRatioChangedCode"
+    "obfWhitespaceRatioChangedCode",
+    "installHookNewProgramCount",
+    "installHookArgsChanged",
+    "installHookRefFileChanged",
+    "installHookNewExternalExecCount",
+    "addedProcExecCallCount",
+    "addedNetworkCallCount"
   ],
-  "threshold": 0.5,
-  "note": "0.5 is the training default, not a validated threshold"
+  "threshold": 0.04010378031560165,
+  "note": "D08 G2g no_interval27 final model (calibration seed 20261109), rule R0 at target FPR 5% on 460 final-calibration normals; decision score >= threshold. depbee-features-v2 = depbee-features-v1 (package_json 7 + obfuscation 22) + code_context X1 6 (depbee-analyzer d56738c); this model uses 27 of them."
 }

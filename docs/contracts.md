@@ -1,6 +1,6 @@
 # 연결 규약 v1
 
-확정: LightGBM native 모델을 전달받는다. 내장 분석기(`--extract`)는 depbee-analyzer의 feature를 `depbee-features-v1` 스키마로 낸다.
+확정: LightGBM native 모델을 전달받는다. 내장 분석기(`--extract`)는 depbee-analyzer의 feature를 `depbee-features-v2` 스키마로 낸다(v1의 package_json 7개·obfuscation 22개 + code_context X1 6개, 2026-11-30부터).
 아래 JSON 구조는 지금 구현과 일치한다. 필드를 바꿀 때는 팀 합의 후 `schema_version`을 올린다.
 
 ## 1. CLI → 분석기
@@ -53,7 +53,7 @@
   "schema_version": 1,
   "request_id": "plan 명령이 반환한 값",
   "analyzer_version": "depbee-analyzer 0.1.0",
-  "feature_schema": "depbee-features-v1",
+  "feature_schema": "depbee-features-v2",
   "results": [
     {
       "change_id": "요청의 change_id",
@@ -66,6 +66,7 @@
 }
 ```
 
+- `depbee-features-v2`: depbee-analyzer의 기본 extractor(package_json 7개, obfuscation 22개)는 이전처럼 registry manifest와 tarball로 추출하고, code_context(X1 6개: `installHookNewProgramCount`, `installHookArgsChanged`, `installHookRefFileChanged`, `installHookNewExternalExecCount`, `addedProcExecCallCount`, `addedNetworkCallCount`)는 이름으로 지정해 따로 실행한다. X1의 snapshot은 학습(model-training `extract_x1.py`)과 같이 각 버전 tarball(또는 로컬 사본)의 `package.json`을 쓴다. registry manifest는 암묵적 `install`·`start` 스크립트를 보강할 수 있어 설치 훅 해석이 달라질 수 있기 때문이다. code_context가 정상적으로 끝나며 돌려준 null(판단할 수 없음)은 학습 데이터와 같은 결측이며, 하나든 여섯 개 모두든 그대로 두고 점수를 계산한다. code_context가 예외를 내거나 정확히 X1 6개가 아닌 결과(빠지거나 더 있는 키, 두 플래그 `installHookArgsChanged`·`installHookRefFileChanged`의 true/false·null이 아닌 값, 네 개수의 0 이상 정수·null이 아닌 값)를 돌려주면 X1 추출 실패다(P3). 그 변경은 `complete`이고 X1 6개를 null로 둔 채 나머지 feature로 점수를 계산하며, `evidence`에 "경고: 코드 문맥(X1) 특징 추출 실패(<오류 종류>): 6개를 결측으로 두고 점수를 계산함"을 넣는다(예외 메시지는 로컬 경로를 담을 수 있어 넣지 않음). 같은 두 버전의 규칙 검사와 기지 악성 대조는 그대로 하고, 그 결과는 캐시하지 않는다. X1이 읽는 두 `package.json`은 규칙 검사와 같은 한 번의 읽기(`analysis.rules.read`)에서 온다. 엄격한 UTF-8 JSON 객체(앞의 UTF-8 BOM은 건너뜀, 중복 키는 거부)로 읽히고, 그 자리에 빠진 입력(크기 제한, 링크, 대소문자만 다른 이름, 압축 파일의 이름과 읽힌 이름이 다른 경우)이 없으며, 이름과 `version`이 이 변경과 같을 때만 code_context를 실행한다. 아니면 code_context를 실행하지 않고 X1 추출 실패로 둔다(오류 종류는 규칙의 판정 불가 사유와 같은 고정 문구). 학습 추출과 같은 정상 입력에서는 같은 문서다. 정상 결측과 추출 실패는 값(null)이 같고 근거의 경고로 구분한다. 추출 실패 여부는 분석 child가 내부 키로 넘기며 보고서·캐시·모델 입력에는 들어가지 않는다. 다른 단계(메타데이터, 다운로드·무결성, 압축 해제, 기본 extractor)의 실패는 이전처럼 `failed`다.
 - feature 값은 숫자, true/false, 문자열, null만 쓴다. 어떤 feature가 어떤 자료형을 받는지는 모델 manifest가 정하고 추론기가 검사한다. 특징을 임의로 생략하거나 0으로 채우지 않는다.
 - `baseline_version`(선택)은 새 버전과 비교한 버전이다. 내장 분석기는 같은 release line의 직전 stable을 쓴다. [사용 참고서의 동작 방식](usage.md#동작-방식)
 - `evidence`는 문자열 배열이다. 패키지에서 온 문자열을 담을 수 있으므로 CLI가 출력할 때 제어 문자를 이스케이프한다.
@@ -78,7 +79,7 @@
 
 ## 3. 모델 담당 → 추론 어댑터
 
-모델 폴더 하나에 두 파일이 있다. 설치본 기본 모델은 depbee 패키지의 `assets/model/`(모델 ID `D04-E00`)이고, 직접 준비한 모델은 `models/<model-id>/`처럼 둔 폴더를 `--model-dir`, `DEPBEE_MODEL_DIR`, `depbee setup`으로 지정한다.
+모델 폴더 하나에 두 파일이 있다. 설치본 기본 모델은 depbee 패키지의 `assets/model/`(모델 ID `D08-G2g-B27-R0-T05-S20261109`)이고, 직접 준비한 모델은 `models/<model-id>/`처럼 둔 폴더를 `--model-dir`, `DEPBEE_MODEL_DIR`, `depbee setup`으로 지정한다.
 
 1. `model.txt`: `Booster.save_model()`로 내보낸 native text 모델
 2. `manifest.json`: 아래 메타데이터. `scripts/write_manifest.py`로 만든다.
@@ -90,7 +91,7 @@
   "model_sha256": "model.txt 파일의 실제 SHA-256",
   "objective": "binary",
   "positive_class": "malicious",
-  "feature_schema": "depbee-features-v1",
+  "feature_schema": "depbee-features-v2",
   "feature_names": ["installScriptPresent", "...", "obfWhitespaceRatioChangedCode"],
   "boolean_features": ["installScriptPresent", "installScriptAdded", "scriptEntryAdded", "newDependencyAdded"],
   "categorical_features": {"updateType": ["major", "minor", "patch"]},
@@ -104,7 +105,7 @@
 - 분석기는 `feature_schema`의 feature를 모두 뽑고, 예측기는 그중 `feature_names`에 있는 것만 그 순서로 모델에 넣는다. 그래서 feature 일부만 쓰는 모델(예: package.json feature 7개)도 같은 분석기로 붙는다. 모델 feature가 분석 결과에 없으면 채우지 않고 오류(보류)로 둔다.
 - `boolean_features`(선택): true/false를 1/0으로 넣는다. 학습 CSV의 True/False와 같다.
 - `categorical_features`(선택): 값의 목록 내 위치가 범주 코드다. pandas로 학습한 모델은 범주 순서를 모델 파일에 저장하므로, 그 순서와 다르면 로딩을 거부한다. 목록에 없는 값은 학습 범위 밖으로 보고 점수를 내지 않는다.
-- `nullable_features`(선택): null을 LightGBM 결측값(NaN)으로 넣는다. 학습 데이터에서 계산할 대상이 없어 비어 있던 feature만 여기에 둔다. 나머지 feature의 null은 거부한다.
+- `nullable_features`(선택): null을 LightGBM 결측값(NaN)으로 넣는다. 학습 데이터에서 계산할 대상이 없어 비어 있던 feature(난독화 비율)와 X1 6개(code_context가 판단할 수 없을 때 비워 두는 값과 X1 추출 실패 때 depbee가 비워 두는 값, 학습에도 결측 행이 있음)만 여기에 둔다. 나머지 feature의 null은 거부한다.
 - 임계값은 모델 담당자가 검증 세트에서 정해 전달한다. 학습 기본값 0.5를 쓰면 `note`에 검증 전이라고 적는다.
 - arbitrary Python 객체(pickle·joblib)를 모델에 동봉하지 않는다.
 
@@ -128,11 +129,11 @@ SHA-256은 파일 변조·혼동 확인용이다. 모델은 신뢰하는 팀원�
 - 일치(`match`): 이름은 대소문자까지 정확히 같아야 한다. 질의 버전은 build metadata를 뗀 나머지가 엄격한 SemVer 2.0이고 major·minor·patch가 2^53-1 이하여야 하고(아니면 예외, 그래서 항목은 `failed`/`detector_failed`), 버전 비교는 SemVer 2.0 11절 우선순위다(build 무시, prerelease 숫자 식별자는 정수로 바꾸지 않고 자릿수와 문자열 순으로 수치 비교). `0.0.1-security` 질의는 항상 빈 목록이다. 기록마다 일치 하나를 두고, 버전 목록에 있으면 `listed_version`, 아니면 범위 안일 때 `affected_range`, 여러 기록은 `advisory_id` 순이다. 범위 정책(하람 결정 2026-11-17, 소은 고정 판정표가 오면 다시 맞춘다, `known_malicious._match_ranges`): 버전 목록이 있는 기록은 목록과 상한 있는 구간만, 상한 없는 구간(모든 버전, "X 이상")은 버전 목록이 없는 기록에서만 쓴다.
 - `affected` 꼴: `listed_version`이면 그 기록의 버전 목록을 기록 순서대로 `", "`로 이은 것, `affected_range`이면 적중한 구간 하나를 `>=하한 <상한`, `>=하한 <=상한`, `>=하한`(하한 `0`이면 `>=0`, 모든 버전)으로 쓴 것이다. 256자를 넘으면 앞 253자 뒤에 `...`를 붙인다. 그래서 `>=0`과 상한 없는 `>=X`는 표기만으로 상한 없는 구간임을 알 수 있다.
 - 비교 기준 후보 제외(D-16): 색인이 연결된 `--extract`·`check`·`update` 실행에서만, 같은 색인으로 기록의 버전 목록이나 상한 있는 구간에 든 버전을 `select_baseline` 후보에서 뺀다(고를 순서대로 묻고 빠지면 다음 후보). 모든 버전·상한 없는 구간과 철회 기록은 쓰지 않는다. 뺀 후보는 근거에 "비교 기준 후보에서 뺌: <버전> (기지 악성 기록 <ID>)"로 남고, 모두 빠지면 `no_baseline`이다. 그래서 색인 유무와 교체는 `compared_version`, `features`, 점수, `ml.status`를 바꿀 수 있다(결과 계약 3.2절의 "탐지기 결과로 바뀌지 않는다"는 판정 기준의 뜻이다). 캐시 키는 선택된 비교 기준 버전을 이미 담으므로 색인 정체성을 넣지 않는다. `--analysis` 경로에는 적용되지 않는다. 비교 기준 버전 자체의 기지 악성 표시는 정하지 않았다.
-정적 규칙(`analysis/rules.py`). depbee-analyzer로 추출하는 실행(`scan --extract`, `check`, `update`, `mcp`, `dashboard`)에는 pyproject가 고정한 depbee-analyzer 커밋의 규칙 묶음(`depbee_analyzer.rules.diff_scan`)이 연결되고, `detectors.rules`는 `{"ruleset_version": 그 RULESET_VERSION}`(고정 커밋 `917ba90`에서 `2026-11-16.1`)이다. `--analysis`나 `--extract` 없는 `scan`에는 연결하지 않는다(`null`, 항목 `not_run`·`detector_not_configured`). 규칙은 특징 추출과 같은 자식 프로세스·같은 시간 예산 안에서, 특징 추출이 integrity를 확인하고 상한 안에서 푼 비교 기준 버전과 새 버전 폴더(로컬 사본이면 그 폴더)를 스캐너의 `read_root`(파일 8 MiB, 합계 80 MiB)로 읽어 `scan_pair`로 판정한다. 다시 내려받거나 푼 것이 없고 패키지 코드는 실행하지 않는다. 비교 기준이 없거나 prerelease라 받은 tarball이 없으면 `not_run`(`analysis_unsupported`), 분석이 실패했으면 `failed`(`input_failed`)이다. 스캐너 결과는 여기서 한 번만 계약 값으로 바꾼다.
+정적 규칙(`analysis/rules.py`). depbee-analyzer로 추출하는 실행(`scan --extract`, `check`, `update`, `mcp`, `dashboard`)에는 pyproject가 고정한 depbee-analyzer 커밋의 규칙 묶음(`depbee_analyzer.rules.diff_scan`)이 연결되고, `detectors.rules`는 `{"ruleset_version": 그 RULESET_VERSION}`(이 분석기의 규칙 묶음 버전은 `2026-11-16.1`)이다. `--analysis`나 `--extract` 없는 `scan`에는 연결하지 않는다(`null`, 항목 `not_run`·`detector_not_configured`). 규칙은 특징 추출과 같은 자식 프로세스·같은 시간 예산 안에서, 특징 추출이 integrity를 확인하고 상한 안에서 푼 비교 기준 버전과 새 버전 폴더(로컬 사본이면 그 폴더)를 스캐너의 `read_root`(파일 8 MiB, 합계 80 MiB)로 읽어 `scan_pair`로 판정한다. 다시 내려받거나 푼 것이 없고 패키지 코드는 실행하지 않는다. 비교 기준이 없거나 prerelease라 받은 tarball이 없으면 `not_run`(`analysis_unsupported`), 분석이 실패했으면 `failed`(`input_failed`)이다. 스캐너 결과는 여기서 한 번만 계약 값으로 바꾼다.
 
 - 스캐너 `hit` → `hit`. `evidence`는 `강도: 스캐너 사유` 한 줄이고 강도는 `검토용 적중(review)` 또는 `강한 정적 근거(high_evidence)`다(스캐너의 규칙 정의 그대로). `locations`는 패키지 폴더 안의 상대 경로와 행이며, 스캐너가 행을 찾지 못하면(0) `null`, 절대 경로·드라이브·역슬래시·`..`가 든 경로와 256자를 넘는 경로는 버리고 최대 10개다. 캐시나 자식 프로세스에서 받은 결과도 쓰기 전에 이 형식(적중은 그 규칙의 강도와 비어 있지 않은 사유로 된 근거 한 줄과 이 조건의 위치, 미적중은 근거·위치 없음, 판정 불가는 `판정 불가:` 뒤에 사유가 있는 상세만, 고정 규칙 묶음이면 여섯 규칙이 스캐너의 순서대로 한 번씩)인지 다시 검사하고, 아니면 캐시는 miss, 자식 결과는 스캔 오류로 둔다.
 - 스캐너 `no_hit` → `not_hit`.
-- 판정 불가 → `failed`이고 `detail`이 `판정 불가:`로 시작한다. 스캐너의 `unknown`, 이 규칙이 읽는 입력이 빠져 미적중을 확정할 수 없는 경우, 이전 버전에서 이 규칙이 읽는 입력이 빠져 적중이 새로 생긴 것인지 확정할 수 없는 경우, 어느 버전에서든 이름이 대소문자 등으로 두 가지로 쓰여 적중한 경로를 확정할 수 없는 경우(`package.json`만 읽는 두 규칙은 제외), 그리고 두 `package.json`을 엄격한 UTF-8 JSON 객체(중복 키 없음)로 읽을 수 없거나 그 자리에 빠진 입력(크기 제한, 링크, 대소문자만 다른 이름 등)이 있거나 이름·`version`이 이 변경(이름, 비교 기준 버전, 새 버전)과 다른 경우(여섯 규칙 모두)다. 빠진 입력은 네 가지를 합친다. 압축 해제 단계(`analysis.registry.unpack`)가 쓰지 않은 것(심볼릭 링크, 앞선 파일이 없는 하드 링크, 패키지 폴더 밖 파일)과 앞선 항목과 폴더나 파일 이름의 대소문자만 다른 것(플랫폼과 관계없이, 패키지 루트 폴더가 대소문자만 다르게 두 번 쓰였으면 그 둘을 한 루트로 보아 두 번째 `package.json`도 루트의 `package.json:case`이고 여섯 규칙이 판정 불가다), 압축 파일이 지은 이름과 스캐너가 읽은 이름이 다른 것(폴더 합침 등), 스캐너가 건너뛴 것(크기 제한, 링크, 읽기 오류), 설치 훅이 `node 파일`로 가리키는데 패키지에 없는 것(`R_secret_send`에만)이다. 고정 커밋의 규칙이 `package.json` 밖에서 읽는 파일은 `R_download_exec`·`R_install_root_wipe` 없음, `R_secret_send` 설치 훅(preinstall·install·postinstall) 명령에 이름이 나오는 파일, `R_ci_secret_send` `.github/workflows/` 아래, `R_remote_admin_auth_override` `src/index.js`, `R_diff_obfuscation` 확장자 `.js`·`.cjs`·`.mjs`·`.ts`·`.tsx`·`.jsx`인 파일이다(`rules.READS`). 이 밖의 파일이 빠져도 결과는 그대로다. 스캐너가 건너뛴 파일은 다시 읽지 않으므로 두 버전에서 같은지 알 수 없고, 그 파일을 읽는 규칙은 판정 불가다. 링크처럼 일반 파일이 아닌 누락은 어떤 경로든 될 수 있어 `package.json`만 읽는 두 규칙 밖의 모든 규칙에 영향이 있다. 이 표는 고정 규칙 묶음 버전에만 쓰며, 규칙 이름이 같아도 다른 규칙 묶음 버전이면 모든 누락이 모든 규칙에 영향이 있다.
+- 판정 불가 → `failed`이고 `detail`이 `판정 불가:`로 시작한다. 스캐너의 `unknown`, 이 규칙이 읽는 입력이 빠져 미적중을 확정할 수 없는 경우, 이전 버전에서 이 규칙이 읽는 입력이 빠져 적중이 새로 생긴 것인지 확정할 수 없는 경우, 어느 버전에서든 이름이 대소문자 등으로 두 가지로 쓰여 적중한 경로를 확정할 수 없는 경우(`package.json`만 읽는 두 규칙은 제외), 그리고 두 `package.json`을 엄격한 UTF-8 JSON 객체(중복 키 없음, 앞의 UTF-8 BOM은 건너뛰고 스캐너에도 BOM을 뗀 같은 바이트를 줌)로 읽을 수 없거나 그 자리에 빠진 입력(크기 제한, 링크, 대소문자만 다른 이름 등)이 있거나 이름·`version`이 이 변경(이름, 비교 기준 버전, 새 버전)과 다른 경우(여섯 규칙 모두)다. 빠진 입력은 네 가지를 합친다. 압축 해제 단계(`analysis.registry.unpack`)가 쓰지 않은 것(심볼릭 링크, 앞선 파일이 없는 하드 링크, 패키지 폴더 밖 파일)과 앞선 항목과 폴더나 파일 이름의 대소문자만 다른 것(플랫폼과 관계없이, 패키지 루트 폴더가 대소문자만 다르게 두 번 쓰였으면 그 둘을 한 루트로 보아 두 번째 `package.json`도 루트의 `package.json:case`이고 여섯 규칙이 판정 불가다), 압축 파일이 지은 이름과 스캐너가 읽은 이름이 다른 것(폴더 합침 등), 스캐너가 건너뛴 것(크기 제한, 링크, 읽기 오류), 설치 훅이 `node 파일`로 가리키는데 패키지에 없는 것(`R_secret_send`에만)이다. 고정 커밋의 규칙이 `package.json` 밖에서 읽는 파일은 `R_download_exec`·`R_install_root_wipe` 없음, `R_secret_send` 설치 훅(preinstall·install·postinstall) 명령에 이름이 나오는 파일, `R_ci_secret_send` `.github/workflows/` 아래, `R_remote_admin_auth_override` `src/index.js`, `R_diff_obfuscation` 확장자 `.js`·`.cjs`·`.mjs`·`.ts`·`.tsx`·`.jsx`인 파일이다(`rules.READS`). 이 밖의 파일이 빠져도 결과는 그대로다. 스캐너가 건너뛴 파일은 다시 읽지 않으므로 두 버전에서 같은지 알 수 없고, 그 파일을 읽는 규칙은 판정 불가다. 링크처럼 일반 파일이 아닌 누락은 어떤 경로든 될 수 있어 `package.json`만 읽는 두 규칙 밖의 모든 규칙에 영향이 있다. 이 표는 고정 규칙 묶음 버전에만 쓰며, 규칙 이름이 같아도 다른 규칙 묶음 버전이면 모든 누락이 모든 규칙에 영향이 있다.
 - 스캔 자체의 오류(예외, 또는 규칙 묶음의 여섯 규칙을 한 번씩 돌려주지 않은 응답)는 규칙별 결과가 아니라 `rules.status` `failed`, `reason` `detector_failed`, `checks` 빈 배열이고 `rules.detail`이 `규칙 스캔 오류`로 시작한다. 예외는 종류만 적고 메시지(로컬 경로가 들 수 있음)는 넣지 않는다. 특징과 ML 점수는 그대로 남는다.
 - 판정은 결과 계약 그대로다. 규칙 `hit`은 항목 `status`와 종료 코드를 바꾸지 않는다(D-4). 판정 불가와 스캔 오류는 연결된 탐지기의 `failed`라 D-7로 항목이 `incomplete`·종료 코드 2가 된다. ML 경로가 끝났으면 이유는 `detection_failed`이고 점수는 남으며, ML 경로가 이미 보류였으면 그 이유가 그대로다. 기지 악성 일치가 있으면 D-2가 먼저라 항목은 `flagged`·1이다. 그래서 이 탐지기에서 `rules.checks[].status`의 `failed`는 언제나 판정 불가이고 실행 오류는 `checks` 없이 `rules.detail`에 있다.
 - 결과는 변경(`change_id`)과 비교한 쌍(이름, 비교 기준 버전, 새 버전)별로 그 요청 안에서만 쓴다. 결과가 없거나 다른 쌍의 것이거나, 비었거나 일부 규칙만 있으면 `not_hit`이 아니라 스캔 오류다.

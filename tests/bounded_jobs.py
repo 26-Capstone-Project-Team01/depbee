@@ -114,6 +114,16 @@ def quick_row(name, old, new, label, extractors, *, old_source, new_source):
     return SimpleNamespace(features={"signal": 0.2, "obfChangedFileCount": 0, "name": name})
 
 
+#: The X1 values of zero_x1, a stand-in for FeatureExtractorBackend._x1_features (code_context).
+ZERO_X1 = {"installHookNewProgramCount": 0, "installHookArgsChanged": False,
+           "installHookRefFileChanged": False, "installHookNewExternalExecCount": 0,
+           "addedProcExecCallCount": 0, "addedNetworkCallCount": 0}  # fmt: skip
+
+
+def zero_x1(pair, read):
+    return dict(ZERO_X1)
+
+
 def real_extract(files, name, old, new, packument, work):
     """The installed, pinned depbee-analyzer behind FeatureExtractorBackend._extract_here in
     this child, with tarballs from files ({url: bytes}) instead of the registry."""

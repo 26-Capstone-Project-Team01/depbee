@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .. import __version__
@@ -26,13 +27,25 @@ from . import bounded, cache, registry, rules
 from .artifact import validate
 from .baseline import is_stable, select_baseline
 
-#: Features of depbee-analyzer's package_json (7) and obfuscation (22) extractors.
-FEATURE_SCHEMA = "depbee-features-v1"
+#: Features of depbee-analyzer's package_json (7) and obfuscation (22) extractors, the default
+#: extractors, plus the 6 X1 features of its code_context extractor, run by name (v2).
+FEATURE_SCHEMA = "depbee-features-v2"
+#: code_context's feature names (depbee_analyzer.extractors.code_context.FEATURE_NAMES).
+X1_FEATURES = (
+    "installHookNewProgramCount",
+    "installHookArgsChanged",
+    "installHookRefFileChanged",
+    "installHookNewExternalExecCount",
+    "addedProcExecCallCount",
+    "addedNetworkCallCount",
+)
 BOOLEAN_FEATURES = (
     "installScriptPresent",
     "installScriptAdded",
     "scriptEntryAdded",
     "newDependencyAdded",
+    "installHookArgsChanged",
+    "installHookRefFileChanged",
 )
 CATEGORICAL_FEATURES = ("updateType",)
 _OBF_METRICS = (
@@ -44,15 +57,26 @@ _OBF_METRICS = (
     "MeanIdentLength",
     "WhitespaceRatio",
 )
-#: Empty in the training data when there is no file to measure (e.g. no changed JS).
+#: Empty in the training data when there is no file to measure (e.g. no changed JS), and the X1
+#: features, which code_context itself leaves empty when it cannot tell (a normal missing value,
+#: as in training), and which depbee leaves empty when code_context fails (P3, X1_FAILED).
 NULLABLE_FEATURES = tuple(
     f"obf{metric}{part}" for metric in _OBF_METRICS for part in ("New", "Change", "ChangedCode")
-)
+) + X1_FEATURES
+#: P3: if code_context alone fails, its six features are left empty, the change is scored with
+#: the others, and its evidence carries this warning with the error's type (never its message,
+#: which can hold local paths). Such a result is not cached, so the next run extracts again.
+X1_FAILED = "경고: 코드 문맥(X1) 특징 추출 실패"
+#: The private key by which the extraction child reports a code_context failure to the parent; it
+#: is removed before the features reach a report, the cache or the model.
+_X1_ERROR = "_x1_error"
 #: Same definitions as depbee-analyzer's package_json extractor.
 INSTALL_SCRIPT_KEYS = ("preinstall", "install", "postinstall")
 DEPENDENCY_FIELDS = ("dependencies", "optionalDependencies")
 
 _MAX_EVIDENCE_TEXT = 120
+#: The publish time of the X1 snapshots, as in training (unused by code_context).
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MAX_LISTED_DEPENDENCIES = 5
 
 
@@ -201,8 +225,10 @@ class FeatureExtractorBackend:
         try:
             from depbee_analyzer.core.errors import FeatureExtractorError
             from depbee_analyzer.core.loader import build_snapshot
+            from depbee_analyzer.core.models import PackageVersionSnapshot
             from depbee_analyzer.core.pipeline import build_row, resolve_extractors
             from depbee_analyzer.core.sources import LocalArchiveSnapshotSource
+            from depbee_analyzer.extractors.code_context import FEATURE_NAMES, CodeContextExtractor
             from depbee_analyzer.rules.diff_scan import RULESET_VERSION
         except ImportError as exc:
             raise GuardError(_how_to_get_the_analyzer(exc)) from exc
@@ -217,7 +243,12 @@ class FeatureExtractorBackend:
         self.fetch_packument = registry.packument
         self._build_snapshot = build_snapshot
         self._build_row = build_row
+        # The default extractors, unchanged; code_context is run apart (_x1_features).
         self._extractors = resolve_extractors(None)
+        if tuple(FEATURE_NAMES) != X1_FEATURES:
+            raise GuardError("The pinned depbee-analyzer's code_context features differ from X1")
+        self._code_context = CodeContextExtractor
+        self._snapshot = PackageVersionSnapshot
         self._local_source = LocalArchiveSnapshotSource
         self.ruleset_version = RULESET_VERSION
 
@@ -256,27 +287,91 @@ class FeatureExtractorBackend:
         new_json = (
             new_source.get_snapshot(name, new).package_json if local else packument["versions"][new]
         )
+        pair = (name, old, new)
+        try:  # read once for X1 and the rules: the same package.json files
+            read = _read_pair(pair, source, new_source if local else None)
+        except Exception as exc:  # each of the two reports it as its own failure
+            read = exc
+        features = {**row.features, **self._x1_features(pair, read)}
         found = None
         if self.ruleset_version:
-            found = _scan_rules((name, old, new), source, new_source if local else None)
-        return row.features, new_json, found
+            found = _scan_rules(read, pair)
+        return features, new_json, found
+
+    def _x1_features(self, pair: tuple[str, str, str], read) -> dict:
+        """code_context's 6 features as training extracted them (model-training
+        experiments/d06_x1_extraction/extract_x1.py): each snapshot's package.json is the one in
+        the version's own files (the tarball's, or the local copy's), not the registry manifest
+        build_row read, the source is the same unpacked tree, and the publish time is the fixed
+        1970-01-01 of training (code_context does not read it). Nothing is fetched again.
+
+        The package.json files are rules.read()'s, which the rule scan judges too: strict JSON
+        objects (a UTF-8 BOM is skipped, a duplicate key is refused) that surely are name@old and
+        name@new (nothing else spelled package.json in the archive or on disk, the compared
+        name and versions). Otherwise, or if read() failed, X1 fails (P3) without running.
+
+        Values code_context returns, None included (it cannot tell), are kept as they are: a
+        normal missing value. If it raises, or returns anything but the six features with their
+        types (a bool or None for the two flags, an int of 0 or more or None for the four counts),
+        the six are left None and _X1_ERROR says why (P3). Failures before this point (metadata,
+        downloads, unpacking, the default extractors) fail the whole change."""
+        name, old, new = pair
+        try:
+            if isinstance(read, Exception):
+                raise read
+            if read["problem"]:  # fixed text: no path in it
+                return _x1_failed(read["problem"].removeprefix(f"{rules.UNDETERMINED}: "))
+            snapshots = [
+                self._snapshot(package=name, version=version, published_at=_EPOCH,
+                               package_json=read["manifests"][side], source_dir=read["roots"][side])
+                for side, version in (("old", old), ("new", new))
+            ]  # fmt: skip
+            x1 = self._code_context().extract(*snapshots)
+        except Exception as exc:  # code_context alone; the default features stand (P3)
+            return _x1_failed(type(exc).__name__)
+        if not isinstance(x1, dict) or set(x1) != set(X1_FEATURES):
+            return _x1_failed("결과가 X1 특징 6개와 다름")
+        if not all(_x1_valid(key, value) for key, value in x1.items()):
+            return _x1_failed("값이 X1 형식과 다름")
+        return {key: x1[key] for key in X1_FEATURES}
 
 
-def _scan_rules(pair: tuple[str, str, str], source: _RegistrySource, local) -> dict:
-    """The rule scan of the two package roots build_row read (local: the new version's local
-    copy, read where it is; the scanner reports its links itself). Any error is kept as the result
-    so that the features stand: a GuardError's own message, else the error's type only, since
-    another message can hold local paths."""
+def _x1_failed(kind: str) -> dict:
+    return {**dict.fromkeys(X1_FEATURES), _X1_ERROR: kind}
+
+
+def _x1_valid(name: str, value: object) -> bool:
+    """code_context's types: exactly bool for a flag, int (never bool) of 0 or more for a count."""
+    if value is None:
+        return True
+    if name in BOOLEAN_FEATURES:
+        return type(value) is bool
+    return type(value) is int and value >= 0
+
+
+def _read_pair(pair: tuple[str, str, str], source: _RegistrySource, local) -> dict:
+    """rules.read() of the two package roots build_row read (local: the new version's local
+    copy, read where it is, with no archive names to compare with)."""
     name, old, new = pair
+    old_root, old_missing, old_names = source.unpacked[old]
+    if local is None:
+        new_root, new_missing, new_names = source.unpacked[new]
+    else:
+        new_root = local.get_snapshot(name, new, include_source=True).source_dir
+        new_missing, new_names = [], None
+    return rules.read({"old": old_root, "new": new_root}, {"old": old_missing, "new": new_missing},
+                      pair, {"old": old_names, "new": new_names})  # fmt: skip
+
+
+def _scan_rules(read, pair: tuple[str, str, str]) -> dict:
+    """The rule scan of _read_pair()'s result (or the error that read raised); the scanner
+    reports the links of a local copy itself. Any error is kept as the result so that the
+    features stand: a GuardError's own message, else the error's type only, since another
+    message can hold local paths."""
     try:
-        old_root, old_missing, old_names = source.unpacked[old]
-        if local is None:
-            new_root, new_missing, new_names = source.unpacked[new]
-        else:  # no archive names to compare with
-            new_root = local.get_snapshot(name, new, include_source=True).source_dir
-            new_missing, new_names = [], None
-        missing = {"old": old_missing, "new": new_missing}
-        return rules.scan(old_root, new_root, missing, pair, {"old": old_names, "new": new_names})
+        if isinstance(read, Exception):
+            raise read
+        return rules.scan(read, pair)
     except GuardError as exc:
         return {"error": f"규칙 스캔 오류: {exc}"}
     except Exception as exc:  # any other failure of the scan: the features of the change stand
@@ -341,6 +436,8 @@ class ExtractorAnalyzer:
     against (registry.verify), and the one a cache hit was keyed by. Without it nothing changes.
     """
 
+    feature_schema = FEATURE_SCHEMA  # of every artifact analyze() returns
+
     def __init__(
         self,
         local_sources: dict[tuple[str, str], Path] | None = None,
@@ -392,7 +489,7 @@ class ExtractorAnalyzer:
             "schema_version": SCHEMA_VERSION,
             "request_id": request["request_id"],
             "analyzer_version": self.backend.version,
-            "feature_schema": FEATURE_SCHEMA,
+            "feature_schema": self.feature_schema,
             "results": results,
         }
         return validate(artifact, request)
@@ -500,28 +597,35 @@ class ExtractorAnalyzer:
             if "error" in found:
                 features = None  # an entry without usable rule checks: extract again
         cache_hit = features is not None
+        x1_error = None
         if cache_hit:
             new_json = packument["versions"][new]
         else:
             features, new_json, found = self.backend.extract(
                 name, baseline.version, new, packument, local
             )
+            features = dict(features)
+            x1_error = features.pop(_X1_ERROR, None)  # never in a report, the cache or the model
             if self.rules:
                 found = self._rule_result(found)
         old_json = packument["versions"][baseline.version]
+        evidence = self._evidence(
+            change, baseline, local, old_json, new_json, features, package_input, skipped
+        )
+        if x1_error is not None:  # P3: scored without X1, and said so
+            evidence.append(f"{X1_FAILED}({_short(str(x1_error))}): 6개를 결측으로 두고 점수를 계산함")
         result = {
             "status": "complete",
             "baseline_version": baseline.version,
             "features": features,
-            "evidence": self._evidence(
-                change, baseline, local, old_json, new_json, features, package_input, skipped
-            ),
+            "evidence": evidence,
         }
         # The parent parsed the metadata, read the cache, built the evidence and checks the
         # features itself; none of that is in a child, so the deadline is checked here.
         # A failed or one-off rule result (an unreadable file) is not stored: the next run scans.
         stored = found.get("checks") if self.rules else None
-        if key and not cache_hit and self._model_accepts(features):
+        # A code_context failure is not stored: the next run extracts X1 again.
+        if key and not cache_hit and x1_error is None and self._model_accepts(features):
             if not self.rules or (stored and found.get("cacheable")):
                 bounded.check()  # write nothing for a result already too late
                 cache.store(self.cache_dir, key, features, stored)  # checks before publishing

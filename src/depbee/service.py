@@ -30,7 +30,7 @@ from .inputs.npm import (
     read_dependencies,
 )
 from .known_malicious import load
-from .pipeline import scan
+from .pipeline import check_feature_schema, scan
 
 NPMRC_NOTICE = "프로젝트 .npmrc는 복사하지 않았습니다. 사용자·전역 npm 설정은 적용될 수 있습니다."
 PREVIEW_NOTICE = "미리보기만 했고 프로젝트 파일은 아무것도 바꾸지 않았습니다."
@@ -163,7 +163,7 @@ def scan_project(
         raise GuardError("Use either an analysis file or extraction, not both")
     request = plan_project(project, base_lock, base_ref=base_ref)
     sources = _local_sources(local_sources or [], extract, local_root)
-    predictor, detectors = _assets(model_dir, known_malicious_dir)
+    predictor, detectors, source = _assets(model_dir, known_malicious_dir)
     if not extract:
         analyzer = ArtifactAnalyzer(analysis) if analysis else None
         return scan(request, analyzer, predictor, **detectors)
@@ -174,6 +174,7 @@ def scan_project(
         sources, progress=progress, **_cache_options(predictor, cache_dir, no_cache), **detectors,
         **strict,
     )  # fmt: skip
+    _check_live_schema(analyzer, predictor, source)  # before any download
     report = scan(request, analyzer, predictor, **_with_rules(detectors, analyzer))
     return _timed(report, analyzer, started)
 
@@ -189,20 +190,42 @@ def _with_rules(detectors: dict, analyzer) -> dict:
     return detectors
 
 
+# How to go back to the shipped model, by where a model of another feature_schema came from.
+MODEL_ADVICE = {
+    "option": "; model selection continues with the environment, saved settings or bundled model "
+    "when --model-dir is left out",
+    "environment": "; model selection continues with the saved settings or bundled model "
+    "when DEPBEE_MODEL_DIR is unset",
+    "saved": "; the model folder was saved by depbee setup: save a current one with depbee setup "
+    "DIR, or run depbee setup --clear to use the shipped model (it also clears the saved known "
+    "malicious index). depbee setup alone shows the folders in use and changes nothing",
+}
+
+
+def _check_live_schema(analyzer, predictor, source: str | None) -> None:
+    """check_feature_schema() for the analyzer's own schema before it runs, with MODEL_ADVICE.
+    A stand-in analyzer without a feature_schema text (a mock) is checked after it runs only."""
+    schema = getattr(analyzer, "feature_schema", None)
+    if isinstance(schema, str):
+        check_feature_schema(schema, predictor, MODEL_ADVICE.get(source, ""))
+
+
 def _assets(
     model_dir: Path | None, known_malicious_dir: Path | None
-) -> tuple[LightGBMPredictor | None, dict]:
+) -> tuple[LightGBMPredictor | None, dict, str | None]:
     """The model and the known malicious index of one request: (the predictor or None, the
-    known_malicious keyword for scan() and ExtractorAnalyzer), each from its _sources() folder.
+    known_malicious keyword for scan() and ExtractorAnalyzer, the model's _sources() source),
+    each from its _sources() folder.
 
     The model is loaded first, then the index. Without an index the keyword is empty: scan() and
     ExtractorAnalyzer are then called exactly as before (a caller's own detector, as in tests,
     is not replaced by None)."""
+    found = _sources(model_dir, known_malicious_dir)
     predictor, index = (
-        _load(key, source, folder) if source else None
-        for key, (source, folder) in _sources(model_dir, known_malicious_dir).items()
+        _load(key, source, folder) if source else None for key, (source, folder) in found.items()
     )
-    return predictor, ({"known_malicious": index} if index is not None else {})
+    detectors = {"known_malicious": index} if index is not None else {}
+    return predictor, detectors, found["model_dir"][0]
 
 
 def _sources(
@@ -364,10 +387,11 @@ def check_package(
     check_package_spec(name, version)
     from .analysis.extractor import ExtractorAnalyzer
 
-    predictor, detectors = _assets(model_dir, known_malicious_dir)
+    predictor, detectors, source = _assets(model_dir, known_malicious_dir)
     analyzer = ExtractorAnalyzer(
         progress=progress, **_cache_options(predictor, cache_dir, no_cache), **detectors
     )
+    _check_live_schema(analyzer, predictor, source)  # before the registry is read
     # The metadata read and the analysis of the one change share its time budget.
     with bounded.budget():
         fetch_started = time.monotonic()
