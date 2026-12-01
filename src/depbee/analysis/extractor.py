@@ -59,14 +59,17 @@ _OBF_METRICS = (
 )
 #: Empty in the training data when there is no file to measure (e.g. no changed JS), and the X1
 #: features, which code_context itself leaves empty when it cannot tell (a normal missing value,
-#: as in training). A failure of code_context is not a missing value: it fails the change
-#: (X1_FAILED), which is held without a score like any other failed analysis.
+#: as in training), and which depbee leaves empty when code_context fails (P3, X1_FAILED).
 NULLABLE_FEATURES = tuple(
     f"obf{metric}{part}" for metric in _OBF_METRICS for part in ("New", "Change", "ChangedCode")
 ) + X1_FEATURES
-#: Error of a change whose code_context extraction failed; the error's type follows, never its
-#: message (which can hold local paths).
-X1_FAILED = "코드 문맥(X1) 특징 추출 실패"
+#: P3: if code_context alone fails, its six features are left empty, the change is scored with
+#: the others, and its evidence carries this warning with the error's type (never its message,
+#: which can hold local paths). Such a result is not cached, so the next run extracts again.
+X1_FAILED = "경고: 코드 문맥(X1) 특징 추출 실패"
+#: The private key by which the extraction child reports a code_context failure to the parent; it
+#: is removed before the features reach a report, the cache or the model.
+_X1_ERROR = "_x1_error"
 #: Same definitions as depbee-analyzer's package_json extractor.
 INSTALL_SCRIPT_KEYS = ("preinstall", "install", "postinstall")
 DEPENDENCY_FIELDS = ("dependencies", "optionalDependencies")
@@ -297,9 +300,10 @@ class FeatureExtractorBackend:
         build_row read, the source is the same unpacked tree, and the publish time is the fixed
         1970-01-01 of training (code_context does not read it). Nothing is fetched again.
 
-        Values code_context returns, None included (it cannot tell), are kept as they are. If it
-        raises, or returns something that is not the six features, the change fails (GuardError:
-        status failed, held without a score), as a failure of the other extractors does."""
+        Values code_context returns, None included (it cannot tell), are kept as they are: a
+        normal missing value. If it raises, or returns something that is not the six features,
+        the six are left None and _X1_ERROR names the error's type (P3). Failures before this
+        point (metadata, downloads, unpacking, the default extractors) fail the whole change."""
         try:
             snapshots = []
             for version in (old, new):
@@ -313,13 +317,13 @@ class FeatureExtractorBackend:
                 snapshots.append(self._snapshot(package=name, version=version, published_at=_EPOCH,
                                                 package_json=package_json, source_dir=root))  # fmt: skip
             x1 = self._code_context().extract(*snapshots)
-        except Exception as exc:  # any failure of the extractor itself: no score for this change
-            raise GuardError(f"{X1_FAILED}({type(exc).__name__})") from exc
+        except Exception as exc:  # code_context alone; the default features stand (P3)
+            return {**dict.fromkeys(X1_FEATURES), _X1_ERROR: type(exc).__name__}
         if not isinstance(x1, dict) or not all(key in x1 for key in X1_FEATURES):
-            raise GuardError(f"{X1_FAILED}(결과에 X1 특징 6개가 없음)")
+            return {**dict.fromkeys(X1_FEATURES), _X1_ERROR: "결과에 X1 특징 6개가 없음"}
         values = {key: x1[key] for key in X1_FEATURES}
-        if not all(value is None or isinstance(value, (bool, int, float)) for value in values.values()):
-            raise GuardError(f"{X1_FAILED}(값의 자료형이 맞지 않음)")
+        if not all(v is None or isinstance(v, (bool, int, float)) for v in values.values()):
+            return {**dict.fromkeys(X1_FEATURES), _X1_ERROR: "값의 자료형이 맞지 않음"}
         return values
 
 
@@ -561,18 +565,23 @@ class ExtractorAnalyzer:
             if "error" in found:
                 features = None  # an entry without usable rule checks: extract again
         cache_hit = features is not None
+        x1_error = None
         if cache_hit:
             new_json = packument["versions"][new]
         else:
             features, new_json, found = self.backend.extract(
                 name, baseline.version, new, packument, local
             )
+            features = dict(features)
+            x1_error = features.pop(_X1_ERROR, None)  # never in a report, the cache or the model
             if self.rules:
                 found = self._rule_result(found)
         old_json = packument["versions"][baseline.version]
         evidence = self._evidence(
             change, baseline, local, old_json, new_json, features, package_input, skipped
         )
+        if x1_error is not None:  # P3: scored without X1, and said so
+            evidence.append(f"{X1_FAILED}({_short(str(x1_error))}): 6개를 결측으로 두고 점수를 계산함")
         result = {
             "status": "complete",
             "baseline_version": baseline.version,
@@ -583,7 +592,8 @@ class ExtractorAnalyzer:
         # features itself; none of that is in a child, so the deadline is checked here.
         # A failed or one-off rule result (an unreadable file) is not stored: the next run scans.
         stored = found.get("checks") if self.rules else None
-        if key and not cache_hit and self._model_accepts(features):
+        # A code_context failure is not stored: the next run extracts X1 again.
+        if key and not cache_hit and x1_error is None and self._model_accepts(features):
             if not self.rules or (stored and found.get("cacheable")):
                 bounded.check()  # write nothing for a result already too late
                 cache.store(self.cache_dir, key, features, stored)  # checks before publishing

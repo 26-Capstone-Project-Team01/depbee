@@ -158,29 +158,36 @@ class X1Tests(Fixture):
 
     def setUp(self):
         super().setUp()
-        self.doc = packument({"1.0.0": "2026-01-01T00:00:00Z", "1.0.1": "2026-01-02T00:00:00Z",
-                              "1.1.0": "2026-01-03T00:00:00Z"})  # fmt: skip
-        self.doc["versions"]["1.1.0"]["scripts"] = {"postinstall": "node setup.js"}
         self.served = FakeRegistry()
-        for version in self.doc["versions"]:
-            files = {"package/package.json": json.dumps({"name": "example",
-                                                         "version": version}).encode(),
-                     "package/index.js": b"module.exports = 1;\n"}  # fmt: skip
-            if version == "1.1.0":
-                files["package/lib/added.js"] = b"exports.added = true;\n"
-            data = tgz(files)
-            self.doc["versions"][version]["dist"]["integrity"] = sri(data)
-            self.served.files[tarball_url("example", version)] = data
-        self.served.files["https://registry.npmjs.org/example"] = json.dumps(self.doc).encode()
-        self.new["packages"]["node_modules/example"]["integrity"] = (
-            self.doc["versions"]["1.1.0"]["dist"]["integrity"]
-        )
+        self.doc = self.publish("example")
         self.save_locks()
         own = mock.Mock(side_effect=AssertionError("depbee-analyzer fetched"))
         for patcher in (mock.patch("depbee.analysis.registry._open", self.served),
                         mock.patch("depbee_analyzer.core.loader.requests.get", own)):  # fmt: skip
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    def publish(self, name):
+        """Serve name 1.0.0, 1.0.1, 1.1.0 and put 1.0.0 -> 1.1.0 in the lockfiles."""
+        doc = packument({"1.0.0": "2026-01-01T00:00:00Z", "1.0.1": "2026-01-02T00:00:00Z",
+                         "1.1.0": "2026-01-03T00:00:00Z"}, name=name)  # fmt: skip
+        doc["versions"]["1.1.0"]["scripts"] = {"postinstall": "node setup.js"}
+        for version in doc["versions"]:
+            files = {"package/package.json": json.dumps({"name": name, "version": version}).encode(),
+                     "package/index.js": b"module.exports = 1;\n"}  # fmt: skip
+            if version == "1.1.0":
+                files["package/lib/added.js"] = b"exports.added = true;\n"
+            data = tgz(files)
+            doc["versions"][version]["dist"]["integrity"] = sri(data)
+            self.served.files[tarball_url(name, version)] = data
+        self.served.files[f"https://registry.npmjs.org/{name}"] = json.dumps(doc).encode()
+        for lock, version in ((self.old, "1.0.0"), (self.new, "1.1.0")):
+            entry = {"version": version, "resolved": doc["versions"][version]["dist"]["tarball"],
+                     "integrity": "sha512-test-only-not-an-archive-digest"}  # fmt: skip
+            if lock is self.new:
+                entry["integrity"] = doc["versions"]["1.1.0"]["dist"]["integrity"]
+            lock["packages"][f"node_modules/{name}"] = entry
+        return doc
 
     def run_scan(self, **options):
         return scan_project(self.project, self.base, extract=True,
@@ -221,10 +228,11 @@ class X1Tests(Fixture):
         self.assertEqual({n: features[n] for n in X1_FEATURES}, {n: x1["tarball"][n] for n in X1_FEATURES})
         self.assertEqual(x1["manifest"]["installHookNewProgramCount"], 1)  # what v1's path would give
 
-    def test_an_x1_extractor_failure_is_held_without_a_score(self):
+    def test_an_x1_extractor_failure_is_scored_without_x1_warned_and_not_cached(self):
+        """P3: code_context alone fails; the change is scored with the other features."""
         cache_dir = self.root / "cache"
         target = "depbee_analyzer.extractors.code_context.CodeContextExtractor.extract"
-        for label, effect, detail in (
+        for label, effect, kind in (
             ("raises", {"side_effect": RuntimeError("injected /local/path")}, "RuntimeError"),
             ("not a dict", {"return_value": None}, "결과에 X1 특징 6개가 없음"),
             ("a feature missing", {"return_value": {"installHookNewProgramCount": 0}},
@@ -236,24 +244,25 @@ class X1Tests(Fixture):
             with self.subTest(label), mock.patch(target, **effect):
                 report = self.run_scan(cache_dir=cache_dir)
                 row = report["results"][0]
-                # The ordinary failed-analysis path: no score, held, never passed.
-                self.assertEqual((row["status"], row["score"], row["reason"], row["ml"]["status"],
-                                  report["status"], report["exit_code"]),
-                                 ("incomplete", None, "analysis_failed", "failed", "incomplete", 2))
-                self.assertEqual(row["detail"], f"{X1_FAILED}({detail})")
+                self.assertIn(row["status"], ("flagged", "not_flagged"))  # scored, not held
+                self.assertEqual(row["ml"]["status"], "hit" if row["status"] == "flagged" else "not_hit")
+                self.assertTrue(all(row["features"][n] is None for n in X1_FEATURES))
+                self.assertNotIn("_x1_error", row["features"])
+                self.assertEqual(row["score"], shipped_model().predict(row["features"]))
+                warning = [e for e in row["evidence"] if e.startswith(X1_FAILED)]
+                self.assertEqual(warning, [f"{X1_FAILED}({kind}): 6개를 결측으로 두고 점수를 계산함"])
                 self.assertNotIn("/local/path", json.dumps(report))  # the type only, no message
-                self.assertNotIn("features", row)
-                # The other detectors keep their own slots, as for any failed analysis.
-                self.assertEqual(row["known_malicious"]["status"], "not_run")
-                self.assertEqual((row["rules"]["status"], row["rules"]["reason"]),
-                                 ("failed", "input_failed"))  # fmt: skip
+                # The rule scan of the same pair and the known malicious check still run.
+                self.assertEqual(len(row["rules"]["checks"]), 6)
+                self.assertNotEqual(row["rules"]["reason"], "input_failed")
+                self.assertEqual(row["known_malicious"]["status"], "not_run")  # no index here
                 self.assertEqual(list(cache_dir.glob("*.json")) if cache_dir.exists() else [], [])
         # Without the fault the next run extracts X1, scores with it and caches it.
         row = self.run_scan(cache_dir=cache_dir)["results"][0]
-        self.assertIn(row["status"], ("flagged", "not_flagged"))
+        self.assertFalse(any(e.startswith(X1_FAILED) for e in row["evidence"]))
         self.assertEqual(len(list(cache_dir.glob("*.json"))), 1)
 
-    def test_missing_values_code_context_returns_are_scored(self):
+    def test_missing_values_code_context_returns_are_scored_and_cached(self):
         """None from code_context itself is its "cannot tell", a missing value as in training."""
         target = "depbee_analyzer.extractors.code_context.CodeContextExtractor.extract"
         for label, values in (
@@ -261,11 +270,42 @@ class X1Tests(Fixture):
                      "installHookArgsChanged": False}),
             ("all six", dict.fromkeys(X1_FEATURES)),
         ):  # fmt: skip
+            cache_dir = self.root / f"cache-{label}"
             with self.subTest(label), mock.patch(target, return_value=values):
-                row = self.run_scan(no_cache=True)["results"][0]
+                row = self.run_scan(cache_dir=cache_dir)["results"][0]
                 self.assertIn(row["status"], ("flagged", "not_flagged"))
                 self.assertEqual({n: row["features"][n] for n in X1_FEATURES}, values)
                 self.assertEqual(row["score"], shipped_model().predict(row["features"]))
+                self.assertFalse(any(e.startswith(X1_FAILED) for e in row["evidence"]))
+                self.assertEqual(len(list(cache_dir.glob("*.json"))), 1)  # a normal result
+
+    def test_one_package_failing_does_not_stop_the_others(self):
+        self.publish("second")
+        self.save_locks()
+        target = "depbee_analyzer.extractors.code_context.CodeContextExtractor.extract"
+        from depbee_analyzer.extractors.code_context import CodeContextExtractor
+
+        real = CodeContextExtractor.extract
+
+        def x1_fails_for_example(extractor, old, new):
+            if new.package == "example":
+                raise RuntimeError("injected")
+            return real(extractor, old, new)
+
+        tampered = mock.patch.dict(self.served.files, {
+            tarball_url("example", "1.0.1"): self.served.files[tarball_url("example", "1.0.1")] + b"x"})  # fmt: skip
+        for label, patcher, example_status in (
+            ("X1 of example fails", mock.patch(target, x1_fails_for_example), ("flagged", "not_flagged")),
+            ("default extraction of example fails", tampered, ("incomplete",)),
+        ):  # fmt: skip
+            with self.subTest(label), patcher:
+                report = self.run_scan(no_cache=True)
+                rows = {r["package"]: r for r in report["results"]}
+                self.assertEqual(set(rows), {"example", "second"})
+                self.assertIn(rows["example"]["status"], example_status)
+                self.assertIn(rows["second"]["status"], ("flagged", "not_flagged"))
+                self.assertIsNotNone(rows["second"]["score"])
+                self.assertFalse(any(e.startswith(X1_FAILED) for e in rows["second"]["evidence"]))
 
     def test_a_whole_extraction_failure_is_never_a_score(self):
         from depbee_analyzer.core.errors import FeatureExtractorError
