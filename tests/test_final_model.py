@@ -24,10 +24,9 @@ from depbee.analysis.extractor import (
     CATEGORICAL_FEATURES,
     FEATURE_SCHEMA,
     NULLABLE_FEATURES,
-    X1_FAILED_EVIDENCE,
+    X1_FAILED,
     X1_FEATURES,
     ExtractorAnalyzer,
-    x1_failed,
 )
 from depbee.contracts import GuardError, OutOfScopeError
 from depbee.inference.lightgbm import LightGBMPredictor
@@ -100,7 +99,7 @@ class ShippedModelTests(unittest.TestCase):
                 self.assertEqual(score >= self.model.threshold, row["flagged"])
 
     def test_x1_masked_is_lightgbm_missing(self):
-        """A change scored without X1 (P3) gets exactly LightGBM's score with those six NaN."""
+        """X1 values code_context leaves empty (it cannot tell) are LightGBM's missing values."""
         import numpy as np
 
         changed = 0
@@ -151,14 +150,6 @@ class ShippedModelTests(unittest.TestCase):
         with self.assertRaisesRegex(GuardError, "feature_schema does not match"):
             scan(request, V2Analyzer(), Earlier())
 
-    def test_x1_failure_is_all_six_present_and_empty(self):
-        features = DATA["rows"][0]["features"]
-        self.assertFalse(x1_failed(features))
-        self.assertTrue(x1_failed(masked(features)))
-        self.assertFalse(x1_failed({**features, "installHookRefFileChanged": None}))  # cannot tell
-        self.assertFalse(x1_failed({"signal": 0.2}))  # another backend's features
-
-
 @unittest.skipUnless(PINNED, "Install .[extract] for the pinned analyzer tests")
 class X1Tests(Fixture):
     """The pinned depbee-analyzer on synthetic tarballs: the registry manifest of 1.1.0 adds a
@@ -206,7 +197,6 @@ class X1Tests(Fixture):
         # X1 from the tarballs' package.json, which has no install hook: as in training.
         self.assertEqual((features["installHookNewProgramCount"], features["installHookArgsChanged"],
                           features["installHookNewExternalExecCount"]), (0, False, 0))  # fmt: skip
-        self.assertNotIn(X1_FAILED_EVIDENCE, row["evidence"])
         # Same unpacked trees, the registry manifest instead: code_context sees a new program.
         import io
         import tarfile
@@ -231,24 +221,51 @@ class X1Tests(Fixture):
         self.assertEqual({n: features[n] for n in X1_FEATURES}, {n: x1["tarball"][n] for n in X1_FEATURES})
         self.assertEqual(x1["manifest"]["installHookNewProgramCount"], 1)  # what v1's path would give
 
-    def test_an_x1_failure_is_scored_without_x1_warned_and_not_cached(self):
+    def test_an_x1_extractor_failure_is_held_without_a_score(self):
         cache_dir = self.root / "cache"
-        boom = mock.patch("depbee_analyzer.extractors.code_context.CodeContextExtractor.extract",
-                          side_effect=RuntimeError("injected"))  # fmt: skip
-        with boom:
-            report = self.run_scan(cache_dir=cache_dir)
-        row = report["results"][0]
-        self.assertTrue(all(row["features"][n] is None for n in X1_FEATURES))
-        self.assertIn(X1_FAILED_EVIDENCE, row["evidence"])
-        self.assertIn(row["status"], ("flagged", "not_flagged"))  # scored, not held or failed
-        self.assertEqual(row["score"], shipped_model().predict(row["features"]))
-        self.assertEqual(list(cache_dir.glob("*.json")) if cache_dir.exists() else [], [])
-        # Without the fault the next run extracts X1, scores with it and may cache it.
-        report = self.run_scan(cache_dir=cache_dir)
-        row = report["results"][0]
-        self.assertFalse(x1_failed(row["features"]))
-        self.assertNotIn(X1_FAILED_EVIDENCE, row["evidence"])
+        target = "depbee_analyzer.extractors.code_context.CodeContextExtractor.extract"
+        for label, effect, detail in (
+            ("raises", {"side_effect": RuntimeError("injected /local/path")}, "RuntimeError"),
+            ("not a dict", {"return_value": None}, "결과에 X1 특징 6개가 없음"),
+            ("a feature missing", {"return_value": {"installHookNewProgramCount": 0}},
+             "결과에 X1 특징 6개가 없음"),
+            ("a value of another type", {"return_value": {
+                **dict.fromkeys(X1_FEATURES, 0), "addedNetworkCallCount": "many"}},
+             "값의 자료형이 맞지 않음"),
+        ):  # fmt: skip
+            with self.subTest(label), mock.patch(target, **effect):
+                report = self.run_scan(cache_dir=cache_dir)
+                row = report["results"][0]
+                # The ordinary failed-analysis path: no score, held, never passed.
+                self.assertEqual((row["status"], row["score"], row["reason"], row["ml"]["status"],
+                                  report["status"], report["exit_code"]),
+                                 ("incomplete", None, "analysis_failed", "failed", "incomplete", 2))
+                self.assertEqual(row["detail"], f"{X1_FAILED}({detail})")
+                self.assertNotIn("/local/path", json.dumps(report))  # the type only, no message
+                self.assertNotIn("features", row)
+                # The other detectors keep their own slots, as for any failed analysis.
+                self.assertEqual(row["known_malicious"]["status"], "not_run")
+                self.assertEqual((row["rules"]["status"], row["rules"]["reason"]),
+                                 ("failed", "input_failed"))  # fmt: skip
+                self.assertEqual(list(cache_dir.glob("*.json")) if cache_dir.exists() else [], [])
+        # Without the fault the next run extracts X1, scores with it and caches it.
+        row = self.run_scan(cache_dir=cache_dir)["results"][0]
+        self.assertIn(row["status"], ("flagged", "not_flagged"))
         self.assertEqual(len(list(cache_dir.glob("*.json"))), 1)
+
+    def test_missing_values_code_context_returns_are_scored(self):
+        """None from code_context itself is its "cannot tell", a missing value as in training."""
+        target = "depbee_analyzer.extractors.code_context.CodeContextExtractor.extract"
+        for label, values in (
+            ("one", {**dict.fromkeys(X1_FEATURES, 0), "installHookRefFileChanged": None,
+                     "installHookArgsChanged": False}),
+            ("all six", dict.fromkeys(X1_FEATURES)),
+        ):  # fmt: skip
+            with self.subTest(label), mock.patch(target, return_value=values):
+                row = self.run_scan(no_cache=True)["results"][0]
+                self.assertIn(row["status"], ("flagged", "not_flagged"))
+                self.assertEqual({n: row["features"][n] for n in X1_FEATURES}, values)
+                self.assertEqual(row["score"], shipped_model().predict(row["features"]))
 
     def test_a_whole_extraction_failure_is_never_a_score(self):
         from depbee_analyzer.core.errors import FeatureExtractorError

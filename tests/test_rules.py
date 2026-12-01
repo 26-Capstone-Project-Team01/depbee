@@ -22,7 +22,7 @@ from test_registry import FakeRegistry, linked_tgz, sri, tarball_url
 from test_workflow import FakePredictor, Fixture
 
 from depbee.analysis import cache, registry, rules
-from depbee.analysis.extractor import ExtractorAnalyzer
+from depbee.analysis.extractor import X1_FAILED, ExtractorAnalyzer
 from depbee.contracts import GuardError
 from depbee.pipeline import scan
 from depbee.service import check_package, scan_project
@@ -850,10 +850,16 @@ class PinnedRulesTests(Fixture):
     def test_manifests_that_only_a_lenient_reader_accepts_hold_every_rule(self):
         # The scanner decodes package.json leniently (invalid UTF-8 replaced, the last of two
         # keys), so a pair it calls one package need not be the compared one.
+        # Invalid UTF-8 stops the X1 extraction first, which reads package.json strictly as
+        # training did: the change fails (no score), and the rules get no input.
+        self.publish({"package.json": b'{"name": "ex\xffample", "version": "1.0.1"}'},
+                     {"package.json": b'{"name": "ex\xffample", "version": "1.1.0"}'})  # fmt: skip
+        row = self.scan()["results"][0]
+        self.assertEqual((row["status"], row["score"], row["reason"], row["detail"]),
+                         ("incomplete", None, "analysis_failed",
+                          f"{X1_FAILED}(UnicodeDecodeError)"))  # fmt: skip
+        self.assertEqual((row["rules"]["status"], row["rules"]["reason"]), ("failed", "input_failed"))
         for label, old, new in (
-            ("invalid UTF-8 in the name",
-             b'{"name": "ex\xffample", "version": "1.0.1"}',
-             b'{"name": "ex\xffample", "version": "1.1.0"}'),
             ("a duplicate key",
              b'{"name": "other", "name": "example", "version": "1.0.1"}',
              b'{"name": "other", "name": "example", "version": "1.1.0"}'),

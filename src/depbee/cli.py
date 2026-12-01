@@ -532,7 +532,7 @@ def _feature_label(name: str) -> str:
 
 def _feature_value(name: str, value: object) -> str:
     if value is None:
-        return "확인하지 못함(결측)" if name in X1_FEATURES else "계산 대상 없음"
+        return "판단할 수 없음(결측)" if name in X1_FEATURES else "계산 대상 없음"
     if isinstance(value, bool):
         return "예" if value else "아니오"
     if name == "updateInterval":

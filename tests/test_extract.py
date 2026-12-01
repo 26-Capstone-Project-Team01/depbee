@@ -25,6 +25,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import bounded_jobs
 from test_contract import ExplainingPredictor
 from test_registry import (
     SECRET,
@@ -422,6 +423,7 @@ def stand_in_backend(fetch, snapshots):
     backend.fetch_packument = fetch
     backend._build_snapshot, backend._build_row = build_snapshot, build_row
     backend._extractors, backend._local_source = [], None
+    backend._x1_features = bounded_jobs.zero_x1  # code_context stand-in (test_final_model.py runs it)
     return backend
 
 
