@@ -160,6 +160,21 @@ def _rules(
     return _slot("not_hit", checks=checks)
 
 
+def check_feature_schema(
+    feature_schema: str, predictor: Predictor | None, advice: str = ""
+) -> None:
+    """GuardError unless the model takes features of this schema; advice, the caller's words on
+    where the model came from, ends the message. Also called before a live analysis (service),
+    so that a model of another schema stops it before any download."""
+    if predictor is None or feature_schema == predictor.feature_schema:
+        return
+    raise GuardError(
+        f"Analyzer feature_schema does not match model feature_schema: model "
+        f"{predictor.model_id} takes {predictor.feature_schema}, the analysis has "
+        f"{feature_schema}. Use a model and an analysis of the same feature_schema{advice}"
+    )
+
+
 def scan(
     request: dict,
     analyzer: Analyzer | None,
@@ -175,8 +190,8 @@ def scan(
     }
     list_problem = _list_as_of_problem(detectors["known_malicious"])
     artifact = analyzer.analyze(request) if analyzer else None
-    if artifact and predictor and artifact["feature_schema"] != predictor.feature_schema:
-        raise GuardError("Analyzer feature_schema does not match model feature_schema")
+    if artifact:
+        check_feature_schema(artifact["feature_schema"], predictor)
     records = {r["change_id"]: r for r in artifact["results"]} if artifact else {}
     explain = getattr(predictor, "explain", None)
     results = []

@@ -287,61 +287,91 @@ class FeatureExtractorBackend:
         new_json = (
             new_source.get_snapshot(name, new).package_json if local else packument["versions"][new]
         )
-        features = {**row.features, **self._x1_features(name, old, new, source, new_source, local)}
+        pair = (name, old, new)
+        try:  # read once for X1 and the rules: the same package.json files
+            read = _read_pair(pair, source, new_source if local else None)
+        except Exception as exc:  # each of the two reports it as its own failure
+            read = exc
+        features = {**row.features, **self._x1_features(pair, read)}
         found = None
         if self.ruleset_version:
-            found = _scan_rules((name, old, new), source, new_source if local else None)
+            found = _scan_rules(read, pair)
         return features, new_json, found
 
-    def _x1_features(self, name, old, new, source, new_source, local) -> dict:
+    def _x1_features(self, pair: tuple[str, str, str], read) -> dict:
         """code_context's 6 features as training extracted them (model-training
         experiments/d06_x1_extraction/extract_x1.py): each snapshot's package.json is the one in
         the version's own files (the tarball's, or the local copy's), not the registry manifest
         build_row read, the source is the same unpacked tree, and the publish time is the fixed
         1970-01-01 of training (code_context does not read it). Nothing is fetched again.
 
+        The package.json files are rules.read()'s, which the rule scan judges too: strict JSON
+        objects (a UTF-8 BOM is skipped, a duplicate key is refused) that surely are name@old and
+        name@new (nothing else spelled package.json in the archive or on disk, the compared
+        name and versions). Otherwise, or if read() failed, X1 fails (P3) without running.
+
         Values code_context returns, None included (it cannot tell), are kept as they are: a
-        normal missing value. If it raises, or returns something that is not the six features,
-        the six are left None and _X1_ERROR names the error's type (P3). Failures before this
-        point (metadata, downloads, unpacking, the default extractors) fail the whole change."""
+        normal missing value. If it raises, or returns anything but the six features with their
+        types (a bool or None for the two flags, an int of 0 or more or None for the four counts),
+        the six are left None and _X1_ERROR says why (P3). Failures before this point (metadata,
+        downloads, unpacking, the default extractors) fail the whole change."""
+        name, old, new = pair
         try:
-            snapshots = []
-            for version in (old, new):
-                if version == new and local:
-                    root = new_source.get_snapshot(name, new, include_source=True).source_dir
-                else:
-                    root = source.unpacked[version][0]  # unpacked by build_row
-                package_json = json.loads((root / "package.json").read_text("utf-8"))
-                if not isinstance(package_json, dict):
-                    raise GuardError(f"package.json of {version} is not an object")
-                snapshots.append(self._snapshot(package=name, version=version, published_at=_EPOCH,
-                                                package_json=package_json, source_dir=root))  # fmt: skip
+            if isinstance(read, Exception):
+                raise read
+            if read["problem"]:  # fixed text: no path in it
+                return _x1_failed(read["problem"].removeprefix(f"{rules.UNDETERMINED}: "))
+            snapshots = [
+                self._snapshot(package=name, version=version, published_at=_EPOCH,
+                               package_json=read["manifests"][side], source_dir=read["roots"][side])
+                for side, version in (("old", old), ("new", new))
+            ]  # fmt: skip
             x1 = self._code_context().extract(*snapshots)
         except Exception as exc:  # code_context alone; the default features stand (P3)
-            return {**dict.fromkeys(X1_FEATURES), _X1_ERROR: type(exc).__name__}
-        if not isinstance(x1, dict) or not all(key in x1 for key in X1_FEATURES):
-            return {**dict.fromkeys(X1_FEATURES), _X1_ERROR: "결과에 X1 특징 6개가 없음"}
-        values = {key: x1[key] for key in X1_FEATURES}
-        if not all(v is None or isinstance(v, (bool, int, float)) for v in values.values()):
-            return {**dict.fromkeys(X1_FEATURES), _X1_ERROR: "값의 자료형이 맞지 않음"}
-        return values
+            return _x1_failed(type(exc).__name__)
+        if not isinstance(x1, dict) or set(x1) != set(X1_FEATURES):
+            return _x1_failed("결과가 X1 특징 6개와 다름")
+        if not all(_x1_valid(key, value) for key, value in x1.items()):
+            return _x1_failed("값이 X1 형식과 다름")
+        return {key: x1[key] for key in X1_FEATURES}
 
 
-def _scan_rules(pair: tuple[str, str, str], source: _RegistrySource, local) -> dict:
-    """The rule scan of the two package roots build_row read (local: the new version's local
-    copy, read where it is; the scanner reports its links itself). Any error is kept as the result
-    so that the features stand: a GuardError's own message, else the error's type only, since
-    another message can hold local paths."""
+def _x1_failed(kind: str) -> dict:
+    return {**dict.fromkeys(X1_FEATURES), _X1_ERROR: kind}
+
+
+def _x1_valid(name: str, value: object) -> bool:
+    """code_context's types: exactly bool for a flag, int (never bool) of 0 or more for a count."""
+    if value is None:
+        return True
+    if name in BOOLEAN_FEATURES:
+        return type(value) is bool
+    return type(value) is int and value >= 0
+
+
+def _read_pair(pair: tuple[str, str, str], source: _RegistrySource, local) -> dict:
+    """rules.read() of the two package roots build_row read (local: the new version's local
+    copy, read where it is, with no archive names to compare with)."""
     name, old, new = pair
+    old_root, old_missing, old_names = source.unpacked[old]
+    if local is None:
+        new_root, new_missing, new_names = source.unpacked[new]
+    else:
+        new_root = local.get_snapshot(name, new, include_source=True).source_dir
+        new_missing, new_names = [], None
+    return rules.read({"old": old_root, "new": new_root}, {"old": old_missing, "new": new_missing},
+                      pair, {"old": old_names, "new": new_names})  # fmt: skip
+
+
+def _scan_rules(read, pair: tuple[str, str, str]) -> dict:
+    """The rule scan of _read_pair()'s result (or the error that read raised); the scanner
+    reports the links of a local copy itself. Any error is kept as the result so that the
+    features stand: a GuardError's own message, else the error's type only, since another
+    message can hold local paths."""
     try:
-        old_root, old_missing, old_names = source.unpacked[old]
-        if local is None:
-            new_root, new_missing, new_names = source.unpacked[new]
-        else:  # no archive names to compare with
-            new_root = local.get_snapshot(name, new, include_source=True).source_dir
-            new_missing, new_names = [], None
-        missing = {"old": old_missing, "new": new_missing}
-        return rules.scan(old_root, new_root, missing, pair, {"old": old_names, "new": new_names})
+        if isinstance(read, Exception):
+            raise read
+        return rules.scan(read, pair)
     except GuardError as exc:
         return {"error": f"규칙 스캔 오류: {exc}"}
     except Exception as exc:  # any other failure of the scan: the features of the change stand
@@ -406,6 +436,8 @@ class ExtractorAnalyzer:
     against (registry.verify), and the one a cache hit was keyed by. Without it nothing changes.
     """
 
+    feature_schema = FEATURE_SCHEMA  # of every artifact analyze() returns
+
     def __init__(
         self,
         local_sources: dict[tuple[str, str], Path] | None = None,
@@ -457,7 +489,7 @@ class ExtractorAnalyzer:
             "schema_version": SCHEMA_VERSION,
             "request_id": request["request_id"],
             "analyzer_version": self.backend.version,
-            "feature_schema": FEATURE_SCHEMA,
+            "feature_schema": self.feature_schema,
             "results": results,
         }
         return validate(artifact, request)

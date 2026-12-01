@@ -478,6 +478,10 @@ class RealFeatureModel(PackagePredictor):
         return self.score
 
 
+def x1_failed(row) -> bool:
+    return any(e.startswith(X1_FAILED) for e in row["evidence"])
+
+
 def case_ignored(folder):
     """Whether the file system of folder ignores case in names (Windows, macOS by default)."""
     probe = folder / "case-probe"
@@ -697,6 +701,22 @@ class PinnedRulesTests(Fixture):
                 self.assertTrue(detail.startswith(f"{rules.UNDETERMINED}: 비교한 package.json의"))
                 self.assertEqual((row["status"], row["reason"], row["score"]),
                                  ("incomplete", "detection_failed", 0.1))  # fmt: skip
+                self.assertTrue(x1_failed(row))  # nor X1 of another package
+
+    def test_a_manifest_with_a_utf8_bom_is_read_by_x1_and_the_rules(self):
+        scripts = {"postinstall": DATA_ARGUMENT}
+        rows = {}
+        for bom in (b"", rules.BOM):
+            self.publish({"package.json": bom + manifest("1.0.1")},
+                         {"package.json": bom + manifest("1.1.0", scripts=scripts),
+                          "verify.js": VERIFY}, scripts)  # fmt: skip
+            rows[bom] = self.scan()["results"][0]
+        plain, with_bom = rows.values()
+        self.assertEqual(self.statuses(with_bom)["R_download_exec"], "hit")  # the scanner read it
+        self.assertEqual(self.statuses(with_bom), self.statuses(plain))
+        self.assertEqual(with_bom["features"], plain["features"])
+        self.assertGreater(with_bom["features"]["installHookNewProgramCount"], 0)  # X1 read it
+        self.assertFalse(x1_failed(with_bom))
 
     def test_a_scan_error_keeps_the_features_and_the_score(self):
         cases = {
@@ -846,6 +866,13 @@ class PinnedRulesTests(Fixture):
         self.assertEqual(self.statuses(row), dict.fromkeys(RULE_IDS, "failed"))
         self.assertIn("package.json이 하나로 정해지지 않음", row["rules"]["checks"][0]["detail"])
         self.assertEqual((row["status"], row["score"]), ("incomplete", 0.1))
+        self.assertTrue(x1_failed(row))  # nor X1 of the same manifests
+        # Only PACKAGE.JSON: opening package.json finds it where case is ignored, but no rule
+        # and no X1 reads it on any platform.
+        self.publish({"PACKAGE.JSON": manifest("1.0.1")}, {"package.json": manifest("1.1.0")})
+        row = self.scan()["results"][0]
+        self.assertEqual(self.statuses(row), dict.fromkeys(RULE_IDS, "failed"))
+        self.assertTrue(x1_failed(row))
 
     def test_manifests_that_only_a_lenient_reader_accepts_hold_every_rule(self):
         # The scanner decodes package.json leniently (invalid UTF-8 replaced, the last of two
@@ -864,10 +891,9 @@ class PinnedRulesTests(Fixture):
                 self.assertEqual(self.statuses(row), dict.fromkeys(RULE_IDS, "failed"))
                 self.assertIn("엄격한 UTF-8 JSON 객체로 읽을 수 없음",
                               row["rules"]["checks"][0]["detail"])  # fmt: skip
-                if label == "invalid UTF-8 in the name":
-                    # X1 reads package.json strictly, as training did: P3, scored without X1.
-                    self.assertIsNotNone(row["score"])
-                    self.assertTrue(any(e.startswith(X1_FAILED) for e in row["evidence"]))
+                # X1 takes the same strict manifests: P3, scored without X1.
+                self.assertIsNotNone(row["score"])
+                self.assertTrue(x1_failed(row))
 
     def test_a_file_an_install_hook_names_but_the_package_lacks_holds_that_rule(self):
         scripts = {"postinstall": "node scripts/setup.js"}
@@ -928,8 +954,11 @@ class PinnedRulesTests(Fixture):
             self.assertEqual(self.statuses(cold), dict.fromkeys(RULE_IDS, "failed"))
             self.assertIn("새 버전의 package.json이 하나로 정해지지 않음",
                           cold["rules"]["checks"][0]["detail"])  # fmt: skip
+            # X1 is not computed from such a package.json either (P3), so nothing is cached.
             self.assertEqual((cold["status"], cold["score"], cold["cache_hit"], warm["cache_hit"]),
-                             ("incomplete", 0.1, False, True))  # fmt: skip
+                             ("incomplete", 0.1, False, False))  # fmt: skip
+            self.assertIn(f"{X1_FAILED}(새 버전의 package.json이 하나로 정해지지 않음",
+                          " ".join(cold["evidence"]))  # fmt: skip
         else:
             self.assertEqual((cold["rules"]["status"], cold["rules"]["reason"], cold["reason"]),
                              ("failed", "input_failed", "analysis_failed"))  # fmt: skip

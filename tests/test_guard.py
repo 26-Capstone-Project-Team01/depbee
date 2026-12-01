@@ -894,7 +894,7 @@ class InstallCheckedTests(ApplyFixture):
         self.patch("depbee.analysis.extractor.ExtractorAnalyzer", new=RealExtractorAnalyzer)
         self.patch("depbee.analysis.extractor.FeatureExtractorBackend", return_value=backend)
         self.patch("depbee.service._assets",
-                   return_value=(PackagePredictor(), {"known_malicious": CleanIndex()}))  # fmt: skip
+                   return_value=(PackagePredictor(), {"known_malicious": CleanIndex()}, "option"))  # fmt: skip
         return backend
 
     def doc(self, integrity=None, tarball=None):

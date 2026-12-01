@@ -29,9 +29,12 @@ for every rule that reads more than package.json, as every entry does for anothe
 the scanner skipped is never read again here: whether it changed is not known. Both package.json files
 must read as strict JSON objects naming the compared versions, with nothing missing in their
 place, or no rule is judged: a manifest decoded or chosen differently than the scanner's would
-otherwise decide the six results.
+otherwise decide the six results. A leading UTF-8 BOM is accepted, and the scanner gets the same
+bytes without it (its reader does not skip one). X1 takes the same two manifests from read()
+(analysis.extractor).
 """
 
+import codecs
 import copy
 import re
 from pathlib import Path, PurePosixPath
@@ -72,6 +75,7 @@ DISPOSITIONS = {
     "high_evidence": "강한 정적 근거(high_evidence)",
 }
 UNDETERMINED = "판정 불가"
+BOM = codecs.BOM_UTF8
 KIND_LABELS = {
     "size_limit": "크기 제한",
     "read_error": "읽기 오류",
@@ -88,37 +92,54 @@ MAX_TEXT = 300
 _SHOWN = 3  # missing files named in a detail
 
 
-def scan(
-    old_root: Path,
-    new_root: Path,
+def read(
+    roots: dict[str, Path],
     missing: dict[str, list[str]],
     pair: tuple[str, str, str],
     names: dict[str, list[str] | None] | None = None,
 ) -> dict:
-    """{"checks": [...], "cacheable": bool} for the two package roots of pair (name, old, new).
+    """The two package roots of pair (name, old, new) read once by the scanner's read_root, for
+    scan() and for X1 (analysis.extractor), so that both judge the same package.json files:
+    {"roots", "files", "lost", "manifests", "problem"}. manifests: each side's package.json as
+    a strict JSON object, or None; problem: _identity_problem's text, None if both are surely
+    name@old and name@new.
 
-    missing: {"old": [...], "new": [...]}, the "PATH:KIND" entries unpack left out of each root.
-    names: the files the archive named in each root (unpack's written), None for a root that is
-    no archive (a local copy). cacheable is false when a file could not be read, which may not
-    happen again. Raises for an error of the scan itself (GuardError for an answer that is not
-    the pinned ruleset's)."""
+    roots: {"old": Path, "new": Path}. missing: {"old": [...], "new": [...]}, the "PATH:KIND"
+    entries unpack left out of each root. names: the files the archive named in each root
+    (unpack's written), None for a root that is no archive (a local copy)."""
     from depbee_analyzer.rules import diff_scan
 
     files, lost = {}, {}
-    for side, root in (("old", old_root), ("new", new_root)):
-        files[side], skipped = diff_scan.read_root(root)
+    for side in ("old", "new"):
+        files[side], skipped = diff_scan.read_root(roots[side])
         lost[side] = list(missing.get(side, [])) + list(skipped)
         if (names or {}).get(side) is not None:
             lost[side] += _aliases(names[side], files[side], lost[side])
+    manifests = {side: _manifest(files[side]) for side in files}
+    problem = _identity_problem(manifests, lost, pair)
+    return {"roots": roots, "files": files, "lost": lost, "manifests": manifests,
+            "problem": problem}  # fmt: skip
+
+
+def scan(found: dict, pair: tuple[str, str, str]) -> dict:
+    """{"checks": [...], "cacheable": bool} for the roots read() read for pair (name, old, new).
+
+    cacheable is false when a file could not be read, which may not happen again. Raises for an
+    error of the scan itself (GuardError for an answer that is not the pinned ruleset's)."""
+    from depbee_analyzer.rules import diff_scan
+
+    files, manifests, mismatch = found["files"], found["manifests"], found["problem"]
+    lost = {side: list(entries) for side, entries in found["lost"].items()}  # read() stays as is
     ruleset = diff_scan.RULESET_VERSION
     expected = {rule_id: disposition for rule_id, disposition, _ in diff_scan.RULES}
-    manifests = {side: _manifest(files[side]) for side in files}
-    mismatch = _identity_problem(manifests, lost, pair)
     if mismatch:
         checks = [_failed(rule_id, ruleset, mismatch) for rule_id in expected]
     else:
+        # The manifests read() accepted, BOM and all; the scanner's reader does not skip a BOM.
+        scanned = {side: {**files[side], "package.json": files[side]["package.json"].removeprefix(BOM)}
+                   for side in files}  # fmt: skip
         found = [
-            _finding(f) for f in map(_as_dict, diff_scan.scan_pair(files["old"], files["new"]))
+            _finding(f) for f in map(_as_dict, diff_scan.scan_pair(scanned["old"], scanned["new"]))
         ]
         if [f["rule_id"] for f in found] != list(expected) or any(
             f["disposition"] != expected[f["rule_id"]] for f in found

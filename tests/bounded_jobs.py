@@ -120,7 +120,7 @@ ZERO_X1 = {"installHookNewProgramCount": 0, "installHookArgsChanged": False,
            "addedProcExecCallCount": 0, "addedNetworkCallCount": 0}  # fmt: skip
 
 
-def zero_x1(name, old, new, source, new_source, local):
+def zero_x1(pair, read):
     return dict(ZERO_X1)
 
 

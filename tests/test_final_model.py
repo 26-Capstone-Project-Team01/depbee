@@ -31,7 +31,7 @@ from depbee.analysis.extractor import (
 from depbee.contracts import GuardError, OutOfScopeError
 from depbee.inference.lightgbm import LightGBMPredictor
 from depbee.pipeline import scan
-from depbee.service import scan_project
+from depbee.service import check_package, scan_project
 
 # Taken before any test runs: Fixture leaves the shipped assets out of every other test.
 SHIPPED = dict(bundled.DIRS)
@@ -51,6 +51,11 @@ FEATURES = (
     *X1_FEATURES,
 )  # fmt: skip
 PINNED = importlib.util.find_spec("depbee_analyzer") is not None
+ZERO = {name: False if name in BOOLEAN_FEATURES else 0 for name in X1_FEATURES}  # a valid X1
+
+
+class Earlier:  # D04-E00's contract: 29 features of depbee-features-v1
+    feature_schema, model_id, threshold = "depbee-features-v1", "D04-E00", 0.5
 
 
 def shipped_model() -> LightGBMPredictor:
@@ -139,16 +144,15 @@ class ShippedModelTests(unittest.TestCase):
                         self.assertEqual(item["value"], features[item["feature"]])
 
     def test_a_model_of_the_earlier_schema_is_refused(self):
-        class Earlier:  # D04-E00's contract: 29 features of depbee-features-v1
-            feature_schema, model_id, threshold = "depbee-features-v1", "D04-E00", 0.5
-
         class V2Analyzer:
             def analyze(self, request):
                 return {"feature_schema": FEATURE_SCHEMA, "results": [], "analyzer_version": "x"}
 
         request = {"request_id": "r", "changes": []}
-        with self.assertRaisesRegex(GuardError, "feature_schema does not match"):
+        with self.assertRaisesRegex(GuardError, "feature_schema does not match") as caught:
             scan(request, V2Analyzer(), Earlier())
+        self.assertIn("D04-E00 takes depbee-features-v1, the analysis has depbee-features-v2",
+                      str(caught.exception))  # fmt: skip
 
 @unittest.skipUnless(PINNED, "Install .[extract] for the pinned analyzer tests")
 class X1Tests(Fixture):
@@ -234,12 +238,22 @@ class X1Tests(Fixture):
         target = "depbee_analyzer.extractors.code_context.CodeContextExtractor.extract"
         for label, effect, kind in (
             ("raises", {"side_effect": RuntimeError("injected /local/path")}, "RuntimeError"),
-            ("not a dict", {"return_value": None}, "결과에 X1 특징 6개가 없음"),
+            ("not a dict", {"return_value": None}, "결과가 X1 특징 6개와 다름"),
             ("a feature missing", {"return_value": {"installHookNewProgramCount": 0}},
-             "결과에 X1 특징 6개가 없음"),
-            ("a value of another type", {"return_value": {
-                **dict.fromkeys(X1_FEATURES, 0), "addedNetworkCallCount": "many"}},
-             "값의 자료형이 맞지 않음"),
+             "결과가 X1 특징 6개와 다름"),
+            ("a seventh key", {"return_value": {**ZERO, "extra": 0}}, "결과가 X1 특징 6개와 다름"),
+            ("text for a count", {"return_value": {**ZERO, "addedNetworkCallCount": "many"}},
+             "값이 X1 형식과 다름"),
+            ("2 for a flag", {"return_value": {**ZERO, "installHookArgsChanged": 2}},
+             "값이 X1 형식과 다름"),
+            ("0 for a flag", {"return_value": {**ZERO, "installHookRefFileChanged": 0}},
+             "값이 X1 형식과 다름"),
+            ("true for a count", {"return_value": {**ZERO, "addedNetworkCallCount": True}},
+             "값이 X1 형식과 다름"),
+            ("a negative count", {"return_value": {**ZERO, "addedProcExecCallCount": -1}},
+             "값이 X1 형식과 다름"),
+            ("a float count", {"return_value": {**ZERO, "installHookNewProgramCount": 1.0}},
+             "값이 X1 형식과 다름"),
         ):  # fmt: skip
             with self.subTest(label), mock.patch(target, **effect):
                 report = self.run_scan(cache_dir=cache_dir)
@@ -266,8 +280,7 @@ class X1Tests(Fixture):
         """None from code_context itself is its "cannot tell", a missing value as in training."""
         target = "depbee_analyzer.extractors.code_context.CodeContextExtractor.extract"
         for label, values in (
-            ("one", {**dict.fromkeys(X1_FEATURES, 0), "installHookRefFileChanged": None,
-                     "installHookArgsChanged": False}),
+            ("one", {**ZERO, "installHookRefFileChanged": None, "addedNetworkCallCount": 3}),
             ("all six", dict.fromkeys(X1_FEATURES)),
         ):  # fmt: skip
             cache_dir = self.root / f"cache-{label}"
@@ -306,6 +319,24 @@ class X1Tests(Fixture):
                 self.assertIn(rows["second"]["status"], ("flagged", "not_flagged"))
                 self.assertIsNotNone(rows["second"]["score"])
                 self.assertFalse(any(e.startswith(X1_FAILED) for e in rows["second"]["evidence"]))
+
+    def test_a_model_of_the_earlier_schema_stops_a_live_analysis_before_any_download(self):
+        """The advice names only the setting in use; setup --clear only for a saved model."""
+        runs = {"scan": self.run_scan, "check": lambda: check_package("example", "1.1.0")}
+        for source, advice in (("option", "when --model-dir is left out$"),
+                               ("environment", "when DEPBEE_MODEL_DIR is unset$"),
+                               ("saved", "setup --clear .*changes nothing$")):  # fmt: skip
+            for label, run in runs.items():
+                self.served.opened = []
+                assets = mock.patch("depbee.service._assets", return_value=(Earlier(), {}, source))
+                with (self.subTest(label, source=source), assets,
+                      self.assertRaisesRegex(GuardError, f"takes depbee-features-v1.*{advice}")):  # fmt: skip
+                    run()
+                self.assertEqual(self.served.opened, [])
+                if source != "saved":
+                    with assets, self.assertRaises(GuardError) as caught:
+                        run()
+                    self.assertNotIn("setup", str(caught.exception))
 
     def test_a_whole_extraction_failure_is_never_a_score(self):
         from depbee_analyzer.core.errors import FeatureExtractorError
