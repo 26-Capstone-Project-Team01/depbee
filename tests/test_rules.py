@@ -250,12 +250,17 @@ class UnpackNamesTests(Fixture):
         else:  # two folders, each holding a package.json: no single package root, as before
             with self.assertRaisesRegex(registry.RegistryError, "no single package root"):
                 self.unpack(*two)
+
         # A folder spelled like the root without a package.json is the root's on every platform.
         root, omitted, _ = self.unpack(("package/package.json", b"{}"), ("Package/notes.txt", b"n"))
         self.assertEqual((root.name, omitted), ("package", ["notes.txt:case"]))
         # An unrelated folder beside a plain root stays outside it, as before.
         root, omitted, _ = self.unpack(("package/package.json", b"{}"), ("docs/readme.md", b"r"))
         self.assertEqual((root.name, omitted), ("package", ["docs/readme.md:outside_root"]))
+
+    def test_a_repeated_manifest_entry_is_reported(self):
+        _, omitted, _ = self.unpack(("package/package.json", b"{}"), ("package/package.json", b"{}"))
+        self.assertEqual(omitted, ["package.json:duplicate"])
 
     def test_names_and_folders_spelled_in_two_cases(self):
         data = linked_tgz(("package/package.json", b"{}"), ("package/Src/readme.txt", b"a"),
@@ -871,8 +876,27 @@ class PinnedRulesTests(Fixture):
         # and no X1 reads it on any platform.
         self.publish({"PACKAGE.JSON": manifest("1.0.1")}, {"package.json": manifest("1.1.0")})
         row = self.scan()["results"][0]
-        self.assertEqual(self.statuses(row), dict.fromkeys(RULE_IDS, "failed"))
-        self.assertTrue(x1_failed(row))
+        if case_ignored(self.root):
+            self.assertEqual(self.statuses(row), dict.fromkeys(RULE_IDS, "failed"))
+            self.assertTrue(x1_failed(row))
+        else:
+            self.assertEqual((row["reason"], row["score"]), ("analysis_failed", None))
+            self.assertIn("no single package root", row["detail"])
+
+    def test_a_manifest_alias_lost_between_archive_and_scanner_holds_x1_and_rules(self):
+        roots = {"old": self.root / "old", "new": self.root / "new"}
+        for version, root in zip(("1.0.1", "1.1.0"), roots.values(), strict=True):
+            root.mkdir()
+            (root / "package.json").write_bytes(manifest(version))
+        pair = ("example", "1.0.1", "1.1.0")
+        for alias in ("package.json.", "PACKAGE.JSON "):
+            with self.subTest(alias=alias):
+                names = {"old": ["package.json", alias], "new": ["package.json"]}
+                read = rules.read(roots, {}, pair, names)
+                self.assertIn("package.json이 하나로 정해지지 않음", read["problem"])
+                self.assertEqual(
+                    [c["status"] for c in rules.scan(read, pair)["checks"]], ["failed"] * len(RULE_IDS)
+                )
 
     def test_manifests_that_only_a_lenient_reader_accepts_hold_every_rule(self):
         # The scanner decodes package.json leniently (invalid UTF-8 replaced, the last of two

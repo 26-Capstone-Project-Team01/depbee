@@ -253,6 +253,8 @@ def unpack(
                 if count > MAX_MEMBERS:
                     raise RegistryError(f"{what} has more than {MAX_MEMBERS} members")
                 name = os.path.normpath(member.name)
+                if name in files and Path(name).name.rstrip(". ").casefold() == "package.json":
+                    dropped.append((name, "duplicate"))
                 if member.islnk():
                     # Where os.link fails tarfile copies the latest earlier member of that name
                     # (TarFile._find_link_target): count that file, leave out links to anything else.
@@ -293,7 +295,7 @@ def unpack(
         parts = Path(name).parts
         if inside == ".":
             return parts
-        return parts[1:] if parts[0].casefold() == inside.casefold() else None
+        return parts[1:] if parts[0].rstrip(". ").casefold() == inside.rstrip(". ").casefold() else None
 
     if omitted is not None:
         dropped += [(name, "outside_root") for name, size in files.items()
@@ -309,9 +311,9 @@ def unpack(
 
 def _respelled(spelled: dict, parts: tuple[str, ...]) -> bool:
     """Whether a member path spells a folder or file name that an earlier member spelled in
-    another case. spelled holds each path prefix seen, by its casefold()."""
+    another case or with trailing dots or spaces. Windows can merge these spellings."""
     clash = False
     for end in range(1, len(parts) + 1):
         prefix = parts[:end]
-        clash |= spelled.setdefault(tuple(p.casefold() for p in prefix), prefix) != prefix
+        clash |= spelled.setdefault(tuple(p.rstrip(". ").casefold() for p in prefix), prefix) != prefix
     return clash

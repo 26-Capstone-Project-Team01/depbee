@@ -41,7 +41,7 @@ from pathlib import Path, PurePosixPath
 
 from ..contracts import GuardError, parse_json
 
-# The ruleset of the analyzer that pyproject.toml pins (453d6b5; rules/ unchanged since 917ba903), which READS describes.
+# READS describes the ruleset of the analyzer pinned in pyproject.toml.
 RULESET = "2026-11-16.1"
 CODE_SUFFIXES = (".js", ".cjs", ".mjs", ".ts", ".tsx", ".jsx")
 INSTALL_HOOKS = ("preinstall", "install", "postinstall")
@@ -60,7 +60,7 @@ READS = {
 }
 # Entries whose path may not be the one the scanner read it under, in either version.
 AMBIGUOUS = ("case", "alias")
-# The rules of RULESET in the scanner's order with their strength (diff_scan.RULES at 453d6b5, the same as at 917ba903):
+# The rules of RULESET in the scanner's order with their strength (diff_scan.RULES):
 # a result for RULESET has them in this order, a hit with its own strength (checked).
 PINNED = (
     ("R_download_exec", "review"),
@@ -83,6 +83,7 @@ KIND_LABELS = {
     "link": "하드 링크",
     "case": "대소문자만 다른 이름",
     "alias": "보관된 이름과 읽힌 이름이 다름",
+    "duplicate": "같은 이름의 항목이 여러 개임",
     "outside_root": "패키지 폴더 밖",
     "absent": "설치 훅이 가리키지만 패키지에 없음",
 }
@@ -202,7 +203,8 @@ def _identity_problem(manifests: dict, lost: dict, pair: tuple[str, str, str]) -
     size, a link, or a name that differs only in case, on any platform), or names other values."""
     name, old, new = pair
     for side, label in (("old", "이전 버전"), ("new", "새 버전")):
-        if any(entry.rpartition(":")[0].casefold() == "package.json" for entry in lost[side]):
+        if any(entry.rpartition(":")[0].rstrip(". ").casefold() == "package.json"
+               for entry in lost[side]):
             return (f"{UNDETERMINED}: {label}의 package.json이 하나로 정해지지 않음"
                     "(크기 제한, 링크, 대소문자만 다른 이름 등)")  # fmt: skip
         if manifests[side] is None:

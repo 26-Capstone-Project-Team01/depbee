@@ -2,6 +2,10 @@
 
 아래 기록은 각 날짜의 커밋에서 실행한 결과다. Docker 검증은 당시 배포 방식의 이력이며 현재 설치와 시연은 [사용 안내](usage.md)를 따른다.
 
+## 2026-12-02 분석기 PR #18 반영
+
+제품의 `extract` 설치가 [분석기 PR #18](https://github.com/26-Capstone-Project-Team01/depbee-analyzer/pull/18)의 병합 커밋 `2bc83e16c69c58ac6c31e474e21bb6504acbe35a`을 사용한다. 참조 경로 검사와 파일 이름 인코딩 회귀를 포함한 분석기 테스트가 Windows와 Ubuntu에서 각각 199개 통과했다. Windows에서는 정션, Ubuntu에서는 심볼릭 링크 검사를 실행했다.
+
 ## 2026-11-30 최종 모델 D08-G2g-B27-R0-T05-S20261109와 X1 특징 연동
 
 - 기준과 범위: main `1136e03`에서 갈라진 작업 브랜치(main은 바꾸지 않음). 설치본 모델을 D04-E00에서 model-training `experiments/d08_final_model/bundle`(27개 특징, 임계값 0.04010378031560165, 저장된 값 그대로)로 바꾸고, 분석기 고정 커밋을 PR #17(`feat/x1-code-context`)의 병합 커밋인 분석기 main `453d6b5`(tree가 PR head `d56738c`와 같음)로 옮겨 code_context(X1)를 명시적으로 실행한다. 기본 extractor 경로(package_json·obfuscation, registry manifest + tarball)는 그대로이고, X1은 학습과 같이 tarball의 `package.json`으로 추출한다. feature 스키마는 `depbee-features-v2`(v1 29개 + X1 6개).

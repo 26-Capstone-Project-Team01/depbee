@@ -192,8 +192,10 @@ def _with_rules(detectors: dict, analyzer) -> dict:
 
 # How to go back to the shipped model, by where a model of another feature_schema came from.
 MODEL_ADVICE = {
-    "option": "; the model shipped with depbee is used when --model-dir is left out",
-    "environment": "; the model shipped with depbee is used when DEPBEE_MODEL_DIR is unset",
+    "option": "; model selection continues with the environment, saved settings or bundled model "
+    "when --model-dir is left out",
+    "environment": "; model selection continues with the saved settings or bundled model "
+    "when DEPBEE_MODEL_DIR is unset",
     "saved": "; the model folder was saved by depbee setup: save a current one with depbee setup "
     "DIR, or run depbee setup --clear to use the shipped model (it also clears the saved known "
     "malicious index). depbee setup alone shows the folders in use and changes nothing",
