@@ -259,7 +259,9 @@ class UnpackNamesTests(Fixture):
         self.assertEqual((root.name, omitted), ("package", ["docs/readme.md:outside_root"]))
 
     def test_a_repeated_manifest_entry_is_reported(self):
-        _, omitted, _ = self.unpack(("package/package.json", b"{}"), ("package/package.json", b"{}"))
+        root = ("package/package.json", b"{}")
+        nested = ("package/examples/package.json", b"{}")
+        _, omitted, _ = self.unpack(root, root, nested, nested)
         self.assertEqual(omitted, ["package.json:duplicate"])
 
     def test_names_and_folders_spelled_in_two_cases(self):

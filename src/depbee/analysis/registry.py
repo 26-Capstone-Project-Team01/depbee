@@ -302,6 +302,8 @@ def unpack(
                     if size is not None and relative(name) is None]  # fmt: skip
         for name, kind in dropped:
             parts = relative(name) if kind != "outside_root" else None
+            if kind == "duplicate" and (not parts or len(parts) != 1):
+                continue  # Only the root manifest identifies the package being compared.
             omitted.append(f"{'/'.join(parts or Path(name).parts)}:{kind}")
     if written is not None:
         written += ["/".join(relative(name)) for name, size in files.items()
