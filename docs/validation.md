@@ -4,14 +4,14 @@
 
 ## 2026-11-30 최종 모델 D08-G2g-B27-R0-T05-S20261109와 X1 특징 연동
 
-- 기준과 범위: main `1136e03`에서 갈라진 작업 브랜치(main은 바꾸지 않음). 설치본 모델을 D04-E00에서 model-training `experiments/d08_final_model/bundle`(27개 특징, 임계값 0.04010378031560165, 저장된 값 그대로)로 바꾸고, 분석기 고정 커밋을 PR #17(`feat/x1-code-context`, 미병합) head `d56738c`로 옮겨 code_context(X1)를 명시적으로 실행한다. 기본 extractor 경로(package_json·obfuscation, registry manifest + tarball)는 그대로이고, X1은 학습과 같이 tarball의 `package.json`으로 추출한다. feature 스키마는 `depbee-features-v2`(v1 29개 + X1 6개).
-- 분석기: `d56738c`의 `code_context.py`·`obfuscation.py`·`package_json.py`가 학습 X1 추출 코드와 바이트 단위로 같다. PR #17은 main과 충돌이 없고(병합 tree = PR head tree) 분석기 테스트 170개 통과(main 103개). 고정 커밋 사이의 규칙(`rules/`) 변경은 없다.
+- 기준과 범위: main `1136e03`에서 갈라진 작업 브랜치(main은 바꾸지 않음). 설치본 모델을 D04-E00에서 model-training `experiments/d08_final_model/bundle`(27개 특징, 임계값 0.04010378031560165, 저장된 값 그대로)로 바꾸고, 분석기 고정 커밋을 PR #17(`feat/x1-code-context`)의 병합 커밋인 분석기 main `453d6b5`(tree가 PR head `d56738c`와 같음)로 옮겨 code_context(X1)를 명시적으로 실행한다. 기본 extractor 경로(package_json·obfuscation, registry manifest + tarball)는 그대로이고, X1은 학습과 같이 tarball의 `package.json`으로 추출한다. feature 스키마는 `depbee-features-v2`(v1 29개 + X1 6개).
+- 분석기: `453d6b5`(= `d56738c` tree)의 `code_context.py`·`obfuscation.py`·`package_json.py`가 학습 X1 추출 코드와 바이트 단위로 같다. PR #17은 main과 충돌이 없고(병합 tree = PR head tree) 분석기 테스트 170개 통과(main 103개). 고정 커밋 사이의 규칙(`rules/`) 변경은 없다.
 - 단위 테스트(Linux, Python 3.13.18): 전체 1030개 중 1014개 통과, 15개 skip(Windows 전용), 실패 1개는 main에서도 같은 `test_history`의 읽기 전용 하위 테스트(root로 실행해 읽기 전용이 막히지 않음). `ruff check .` 통과. 새 `tests/test_final_model.py` 10개: 설치본 모델 ID·정확한 임계값(hex `0x1.4887b91cd8e7ap-5`)·feature 순서와 자료형·결측 허용, 학습 점수와 비트 단위 일치(정상 A~D 40쌍), X1 masking = LightGBM 결측 점수, 학습에 없던 `updateType`·빠진 feature는 점수 없음, 설명(SHAP) 합 = 점수의 log-odds(X1 결측 포함), v1 모델은 v2 분석기와 거부, X1이 tarball `package.json`을 읽음(registry manifest라면 다른 값), X1만 실패하면 결측 점수 + 경고 + 캐시 안 함, 전체 추출 실패는 점수 없이 보류(종료 코드 2).
 - 모델 점수 일치(model-training `experiments/d08_final_model`): `LightGBMPredictor`로 읽은 번들이 Test 684행과 정상 A~D 650쌍에서 학습 평가 점수와 비트 단위로 같다. X1 경로는 정상 A~D 650쌍에서 tarball `package.json`과 registry manifest 모두 같은 값이었으나 manifest가 15쌍에서 스크립트를 보강·정규화해 tarball 경로를 택했다.
 - 실제 패키지(실제 npm registry, 정상 A~D 40쌍, `check_package`): 비교 기준 버전 40/40, 모델 feature 27개 40/40, 점수 40/40(비트 단위), 판정 40/40이 학습과 같다. 위험 판정 16쌍은 모두 C1 조건(B·C 그룹)이다.
 - 이전 모델과 비교(lodash 4.17.20 → 4.17.21 lockfile, main 설치본과 이 브랜치): 비교 기준 버전, 규칙 6개 결과, 기지 악성 결과, v1 feature 29개가 같고 X1 6개가 더해졌다. 판정은 둘 다 통과, 점수만 모델에 따라 다르다.
 - 한계: [사용 안내의 설치본 모델의 한계](usage.md#설치본-모델의-한계)(의존성 하나만 추가된 정상 업데이트의 높은 오탐, JS 변경 공격의 낮은 탐지, 서비스 오탐률 미측정).
-- 확인하지 못한 것: Windows·macOS에서의 실행, 설치한 wheel에서의 실행, GitHub Action과 대시보드의 브라우저 화면, 분석기 PR #17 병합 뒤의 재고정.
+- 확인하지 못한 것: Windows·macOS에서의 실행, 설치한 wheel에서의 실행, GitHub Action과 대시보드의 브라우저 화면.
 
 ## 2026-11-28 대시보드 레일(홈, 테마, 물음표)과 프로젝트 등록 해제
 
