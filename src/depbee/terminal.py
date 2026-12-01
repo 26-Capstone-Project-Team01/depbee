@@ -252,24 +252,28 @@ def report_head(paint, verdict: str, status: str, code: int) -> list[str]:
     """The top of a report on an interactive terminal: the bee stamp with REPORT_TITLE and the
     verdict beside it, the verdict on its status's color where the terminal takes colors, and
     the exit code beside the legs. A terminal too narrow for the verdict beside the title gets
-    it on the line under the stamp."""
+    it under the stamp, broken at spaces where it does not fit there either."""
+    columns = shutil.get_terminal_size().columns
     wings, bee, legs = (f" {paint('mark', line)}" for line in STAMP)
     title = f"{bee}  {paint('strong', REPORT_TITLE)}"
-    # Like launch()'s address: a space either side is colored, none is left at the end uncolored.
-    chip = paint(f"chip:{status}", f" {verdict} ").rstrip()
+
+    def chip(text: str) -> str:  # like launch()'s address: a colored space either side
+        return paint(f"chip:{status}", f" {text} ").rstrip()
+
     gap = " " * (len(STAMP[1]) - len(STAMP[2]) + 2)  # the exit code under the title
     legs += gap + paint("dim", EXIT_CODE.format(code=code))
     wide = 1 + len(STAMP[1]) + 2 + _width(REPORT_TITLE) + 2 + _width(verdict) + 1
-    if wide < shutil.get_terminal_size().columns:
-        return [wings, f"{title} {chip}", legs]
-    return [wings, title, legs, f"  {chip}"]
+    if wide < columns:
+        return [wings, f"{title} {chip(verdict)}", legs]
+    return [wings, title, legs, *(f"  {chip(part)}" for part in _wrap(verdict, columns - 5))]
 
 
 def numbered_steps(paint, done: list[tuple[str, list[str]]]) -> list[str]:
     """done as numbered steps, as launch() and a report draw them: the number in the mark's color,
     the name strong and its details dim beside it, broken at spaces to the terminal's width. Where
     a detail does not fit whole and that leaves under STEP_ROOM columns, every step's details go
-    under its name."""
+    under its name. A word wider than the line is left whole, so that an ID or an address is
+    still one piece to copy (the terminal wraps it)."""
     columns = shutil.get_terminal_size().columns
     pad = max(_width(label) for label, _ in done) + 2
     room = columns - 6 - pad  # a line ends before the last column
@@ -288,14 +292,17 @@ def numbered_steps(paint, done: list[tuple[str, list[str]]]) -> list[str]:
 
 
 def _wrap(text: str, limit: int) -> list[str]:
-    """text broken at spaces into lines of at most limit columns; a wider word is left whole."""
-    lines = [""]
+    """text broken at spaces into lines of at most limit columns; a wider word is left whole.
+    Spaces stay where bullets() has always put them: a run of spaces at a break starts the next
+    line, and a line of spaces and dashes alone is never broken off."""
+    lines, words = [], []
     for word in text.split(" "):
-        if lines[-1] and _width(lines[-1]) + 1 + _width(word) > limit:
-            lines.append(word)
-        else:
-            lines[-1] = f"{lines[-1]} {word}" if lines[-1] else word
-    return lines
+        line = " ".join(words)
+        if line.strip(" -") and _width(line) + 1 + _width(word) > limit:
+            lines.append(line)
+            words = []
+        words.append(word)
+    return [*lines, " ".join(words)]
 
 
 def bullets(steps: list[str]) -> list[str]:

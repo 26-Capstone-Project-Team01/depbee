@@ -136,28 +136,37 @@ class ReportScreenTests(FormatFixture):
         _, summary, *notices, model, known, rules, scope = head.splitlines()
         wings, bee, legs = terminal.STAMP
         verdict = "보류(완료하지 못한 항목 있음)"
-        for columns in (100, 60, 40):
+        for columns in (100, 60, 40, 30):
             with self.subTest(columns=columns):
                 code, out, _ = self.scan_cli(report, Terminal(), columns=columns)
                 self.assertEqual(code, report["exit_code"])
                 _, plain, _ = self.scan_cli(report, Terminal(), colors=False, columns=columns)
                 # No color support: the words alone (the verdict's colored end space aside).
-                self.assertEqual(plain, ANSI.sub("", out).replace(f"{verdict} ", verdict))
+                colored = [line.rstrip() for line in ANSI.sub("", out).splitlines()]
+                self.assertEqual(plain.splitlines(), colored)
                 # The stamp with the title and the verdict on its color, the exit code by the legs;
-                # where the verdict does not fit beside the title, under the stamp.
+                # where the verdict does not fit beside the title, under the stamp, broken at
+                # spaces where it does not fit there either.
                 code_line = f" {legs}".ljust(len(f" {bee}  ")) + "종료 코드 2"  # under the title
                 top = [f" {wings}", f" {bee}  {terminal.REPORT_TITLE}", code_line]
+                parts = ["보류(완료하지 못한 항목", "있음)"] if columns == 30 else [verdict]
                 if columns == 100:
                     top[1] += f"  {verdict}"
                 else:
-                    top.append(f"   {verdict}")
+                    top += [f"   {part}" for part in parts]
                 self.assertEqual(plain.splitlines()[: len(top) + 2], ["", *top, ""])
-                self.assertIn(f"\x1b[30;43m {verdict} \x1b[0m", out)
+                for part in parts:
+                    self.assertIn(f"\x1b[30;43m {part} \x1b[0m", out)
                 # Then numbered steps with the plain text's facts, then its notices, each line
-                # within the width.
+                # within the width but for a single word wider than it (left whole to copy).
                 screen = plain.partition("\n\n  [")[0]
                 for line in screen.splitlines():
-                    self.assertLess(terminal._width(line), columns, line)
+                    self.assertTrue(
+                        terminal._width(line) < columns or " " not in line.strip(), line
+                    )
+                # A notice's emphasis keeps its color on every line it is broken onto.
+                lit = re.findall(r"\x1b\[1;31m(.*?)\x1b\[0m", out.partition("\n\n  [")[0])
+                self.assertEqual(" ".join(lit), notices[0].partition(".")[0] + ".")
                 rest = " ".join(screen.split())
                 for part in ("1. 범위", scope.removeprefix("범위: "), "2. 탐지기", model, known,
                              rules, "3. 판정", summary, *(f"- {notice}" for notice in notices)):  # fmt: skip
@@ -169,7 +178,9 @@ class ReportScreenTests(FormatFixture):
                 # What to do next, and the safety note last.
                 body, _, end = plain.partition(f"\n{terminal.NEXT_TITLE}\n")
                 self.assertTrue(body.endswith(f"\n  {blocks[-1].splitlines()[-1]}\n"))
-                self.assertTrue(end.startswith("  - 기지 악성 기록과 일치한 2개 항목은"))
+                self.assertTrue(
+                    " ".join(end.split()).startswith("- 기지 악성 기록과 일치한 2개 항목은")
+                )
                 self.assertTrue(end.endswith(f"\n\n{safety}\n"))
         _, out, _ = self.scan_cli(report, Terminal())
         self.assertIn("  - \x1b[1;31m경고: 기지 악성 기록 일치 2개.\x1b[0m 낮은 ML", out)
@@ -180,6 +191,28 @@ class ReportScreenTests(FormatFixture):
         self.assertIn("\x1b[33m1.\x1b[0m \x1b[1m범위\x1b[0m", out)
         self.assertIn(f"\x1b[1m{terminal.NEXT_TITLE}\x1b[0m\n", out)
         self.assertTrue(all(ord(c) < 128 or "가" <= c <= "힣" for c in terminal.REPORT_TITLE))
+
+    def test_bullets_break_lines_as_they_always_have(self):
+        # What bullets() gave before it shared its breaking with the report's steps.
+        spaced = "abc" + " " * 45 + "def"
+        dashes = "- - - 하이픈 단어 - 다음 줄로 넘어가는 긴 안내 문장입니다"
+        for columns, text, lines in (
+            (30, "  initial spaces", ["  -   initial spaces"]),
+            (30, spaced, [f"  - abc{' ' * 22}", f"{' ' * 26}def"]),
+            (40, spaced, [f"  - abc{' ' * 32}", f"{' ' * 16}def"]),
+            (30, dashes, ["  - - - - 하이픈 단어 - 다음", "    줄로 넘어가는 긴 안내", "    문장입니다"]),
+            (40, "x" * 40 + " tail", [f"  - {'x' * 40}", "    tail"]),
+        ):  # fmt: skip
+            with self.subTest(columns=columns, text=text):
+                size = os.terminal_size((columns, 24))
+                with mock.patch("shutil.get_terminal_size", return_value=size):
+                    self.assertEqual(terminal.bullets([text]), lines)
+
+    def test_a_status_the_labels_do_not_know_gets_no_color(self):
+        report = copy.deepcopy(self.cases()["mixed"])
+        report["results"][0]["status"] = "chip:passed"  # also a tone name: never used as one
+        _, out, _ = self.scan_cli(report, Terminal())
+        self.assertIn("  [chip:passed] ", out)
 
     def test_json_and_markdown_are_the_same_on_a_terminal(self):
         report = self.cases()["mixed"]
@@ -233,6 +266,8 @@ class ReportScreenTests(FormatFixture):
                                Terminal())  # fmt: skip
         self.assertEqual(code, 2)  # refused with a passing report: the apply did not happen
         self.assertIn("depbee 업데이트 반영: \x1b[1;33m반영하지 않음\x1b[0m\n", out)
+        # The exit code by the stamp is the command's own: the apply did not happen.
+        self.assertIn(f"{terminal.STAMP[2]}\x1b[0m    \x1b[2m종료 코드 2\x1b[0m\n", out)
         self.assertNotIn("--apply lockfile을", ANSI.sub("", out))  # an apply was already asked
 
 

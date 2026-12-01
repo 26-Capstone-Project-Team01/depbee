@@ -780,15 +780,16 @@ def _print_text(report: dict) -> None:
     print(SAFETY_NOTE)
 
 
-def _print_screen(report: dict, paint, preview: dict | None) -> None:
+def _print_screen(report: dict, paint, preview: dict | None, code: int) -> None:
     """The report on an interactive terminal (_show), in _print_text's words: the bee stamp with
-    the verdict and the exit code, numbered steps (the update preview, the scope, the detectors,
-    the counts), the notices as bullets, then each result indented under them. paint: colors of
-    the verdict words (terminal.painter). The next steps and the safety note follow (_show)."""
+    the verdict and the command's exit code (code), numbered steps (the update preview, the
+    scope, the detectors, the counts), the notices as bullets, then each result indented under
+    them. paint: colors of the verdict words (terminal.painter). The next steps and the safety
+    note follow (_show)."""
     package_input = report.get("input_kind") == "package"
     status = report["status"]
     verdict = OVERALL_LABELS.get(status, status)
-    lines = ["", *terminal.report_head(paint, verdict, status, report["exit_code"]), ""]
+    lines = ["", *terminal.report_head(paint, verdict, status, code), ""]
     counts = [_summary(report["results"], package_input)]
     if report.get("elapsed_seconds") is not None:
         counts.append(ELAPSED.format(seconds=report["elapsed_seconds"]))
@@ -800,8 +801,11 @@ def _print_screen(report: dict, paint, preview: dict | None) -> None:
         lines.append("")
     for emphasized, rest in notices:
         tone = "flagged" if emphasized.startswith(WARNING) else "incomplete"
-        first, *more = terminal.bullets([f"{emphasized} {rest}"])
-        lines += [first.replace(emphasized, paint(tone, emphasized), 1), *more]
+        left = len(emphasized)  # its characters still to color, on each line it is broken onto
+        for line in terminal.bullets([f"{emphasized} {rest}"]):
+            bullet, text = line[:4], line[4:]
+            lines.append(f"{bullet}{paint(tone, text[:left])}{text[left:]}" if left > 0 else line)
+            left -= len(text) + 1  # and the space at the break
     for row in _ordered(report["results"]):
         lines += ["", *(f"  {line}" for line in _row_lines(row, report, paint))]
     print("\n".join(lines))
@@ -828,7 +832,8 @@ def _setup_lines(report: dict) -> list[str]:
 def _row_lines(row: dict, report: dict, paint=terminal.plain) -> list[str]:
     """One result: its head, then each fact indented. paint: colors on a terminal (the status
     word, the package strong, the location dim); by default none."""
-    label = paint(row["status"], STATUS_LABELS.get(row["status"], row["status"]))
+    known = row["status"] in STATUS_LABELS  # an unknown status is no tone name either
+    label = paint(row["status"] if known else "", STATUS_LABELS.get(row["status"], row["status"]))
     version = row["after_version"] or row["before_version"]
     name = paint("strong", f"{_clean(row['package'])}@{_clean(version)}")
     location = paint("dim", f"({_clean(row['location'])})")
@@ -1157,8 +1162,9 @@ def _show(
     # note last (terminal). A pipe or a file gets the text as it always was.
     human = terminal.interactive(sys.stdout)
     paint = terminal.painter(sys.stdout)
-    if human:
-        _print_screen(report, paint, preview)
+    if human:  # by the stamp, the code this command exits with (2 when an apply did not happen)
+        code = report["exit_code"] if apply is None else _apply_exit(report, apply)
+        _print_screen(report, paint, preview, code)
     else:
         if preview is not None:
             print("depbee 업데이트 미리보기")
