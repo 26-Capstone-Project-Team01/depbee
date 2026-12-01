@@ -20,7 +20,7 @@ from test_output_formats import EXAMPLE_05_TEXT, EXAMPLES, FormatFixture, captur
 from test_workflow import FakePredictor, package
 
 from depbee import __version__, terminal
-from depbee.cli import _print_markdown, _print_text, main
+from depbee.cli import _clean, _preview_lines, _print_markdown, _print_text, main
 from depbee.pipeline import scan
 
 WEB = all(importlib.util.find_spec(name) for name in ("starlette", "jinja2", "uvicorn"))
@@ -129,24 +129,57 @@ class ReportScreenTests(FormatFixture):
         example = json.loads((EXAMPLES / "05-detectors-not-configured.json").read_text("utf-8"))
         self.assertEqual(self.scan_cli(example, io.StringIO())[1], EXAMPLE_05_TEXT)
 
-    def test_a_terminal_gets_the_mark_colors_and_next_steps_around_the_same_text(self):
+    def test_a_terminal_gets_the_stamp_the_steps_and_the_results_in_the_same_words(self):
         report = self.cases()["mixed"]
-        code, out, _ = self.scan_cli(report, Terminal())
-        self.assertEqual(code, report["exit_code"])
-        self.assertTrue(out.startswith(f"\x1b[33m{terminal.MARK}\x1b[0m depbee 검사 결과: "))
-        self.assertIn("\x1b[1;33m보류(완료하지 못한 항목 있음)\x1b[0m (종료 코드 2)", out)
-        self.assertIn("\x1b[1;31m경고: 기지 악성 기록 일치 2개.\x1b[0m 낮은 ML", out)
-        self.assertIn("\x1b[1;33m보류 2개.\x1b[0m 검사를 끝내지 못한", out)
+        text = capture(_print_text, report)
+        head, *blocks, safety = text.rstrip("\n").split("\n\n")
+        _, summary, *notices, model, known, rules, scope = head.splitlines()
+        wings, bee, legs = terminal.STAMP
+        verdict = "보류(완료하지 못한 항목 있음)"
+        for columns in (100, 60, 40):
+            with self.subTest(columns=columns):
+                code, out, _ = self.scan_cli(report, Terminal(), columns=columns)
+                self.assertEqual(code, report["exit_code"])
+                _, plain, _ = self.scan_cli(report, Terminal(), colors=False, columns=columns)
+                # No color support: the words alone (the verdict's colored end space aside).
+                self.assertEqual(plain, ANSI.sub("", out).replace(f"{verdict} ", verdict))
+                # The stamp with the title and the verdict on its color, the exit code by the legs;
+                # where the verdict does not fit beside the title, under the stamp.
+                code_line = f" {legs}".ljust(len(f" {bee}  ")) + "종료 코드 2"  # under the title
+                top = [f" {wings}", f" {bee}  {terminal.REPORT_TITLE}", code_line]
+                if columns == 100:
+                    top[1] += f"  {verdict}"
+                else:
+                    top.append(f"   {verdict}")
+                self.assertEqual(plain.splitlines()[: len(top) + 2], ["", *top, ""])
+                self.assertIn(f"\x1b[30;43m {verdict} \x1b[0m", out)
+                # Then numbered steps with the plain text's facts, then its notices, each line
+                # within the width.
+                screen = plain.partition("\n\n  [")[0]
+                for line in screen.splitlines():
+                    self.assertLess(terminal._width(line), columns, line)
+                rest = " ".join(screen.split())
+                for part in ("1. 범위", scope.removeprefix("범위: "), "2. 탐지기", model, known,
+                             rules, "3. 판정", summary, *(f"- {notice}" for notice in notices)):  # fmt: skip
+                    self.assertIn(part, rest)
+                    rest = rest.partition(part)[2]
+                # Each result as in the plain text, indented under the steps.
+                for block in blocks:
+                    self.assertIn("".join(f"\n  {line}" for line in block.splitlines()), plain)
+                # What to do next, and the safety note last.
+                body, _, end = plain.partition(f"\n{terminal.NEXT_TITLE}\n")
+                self.assertTrue(body.endswith(f"\n  {blocks[-1].splitlines()[-1]}\n"))
+                self.assertTrue(end.startswith("  - 기지 악성 기록과 일치한 2개 항목은"))
+                self.assertTrue(end.endswith(f"\n\n{safety}\n"))
+        _, out, _ = self.scan_cli(report, Terminal())
+        self.assertIn("  - \x1b[1;31m경고: 기지 악성 기록 일치 2개.\x1b[0m 낮은 ML", out)
+        self.assertIn("  - \x1b[1;33m보류 2개.\x1b[0m 검사를 끝내지 못한", out)
         for status, color in (("위험", "1;31"), ("보류", "1;33"), ("통과", "32"), ("삭제", "2")):
-            self.assertIn(f"[\x1b[{color}m{status}\x1b[0m] ", out)
-        report_text, _, steps = ANSI.sub("", out).partition(f"\n{terminal.NEXT_TITLE}\n")
-        # Without the colors, the mark and the last block it is the plain text, to the byte.
-        self.assertEqual(report_text.removeprefix(f"{terminal.MARK} "),
-                         capture(_print_text, report))  # fmt: skip
+            self.assertIn(f"  [\x1b[{color}m{status}\x1b[0m] ", out)
+        self.assertIn("\x1b[1mhigh@1.1.0\x1b[0m  \x1b[2m(node_modules/high)\x1b[0m\n", out)
+        self.assertIn("\x1b[33m1.\x1b[0m \x1b[1m범위\x1b[0m", out)
         self.assertIn(f"\x1b[1m{terminal.NEXT_TITLE}\x1b[0m\n", out)
-        self.assertTrue(steps.startswith("  - 기지 악성 기록과 일치한 2개 항목은 설치하거나"))
-        _, plain, _ = self.scan_cli(report, Terminal(), colors=False)
-        self.assertEqual(plain, ANSI.sub("", out))  # no color support: the words alone
+        self.assertTrue(all(ord(c) < 128 or "가" <= c <= "힣" for c in terminal.REPORT_TITLE))
 
     def test_json_and_markdown_are_the_same_on_a_terminal(self):
         report = self.cases()["mixed"]
@@ -170,14 +203,21 @@ class ReportScreenTests(FormatFixture):
         with mock.patch("depbee.cli.preview_update", return_value=copy.deepcopy(result)), \
                 mock.patch("depbee.cli._record"):  # fmt: skip
             code, out, _ = run(["update", "--project", str(self.project)], Terminal())
+            _, piped, _ = run(["update", "--project", str(self.project)], io.StringIO())
         self.assertEqual(code, 0)
-        self.assertTrue(
-            out.startswith(f"\x1b[33m{terminal.MARK}\x1b[0m depbee 업데이트 미리보기\n")
-        )
-        self.assertIn(
-            "\ndepbee 검사 결과: \x1b[32m통과\x1b[0m (종료 코드 0)\n", out
-        )  # one mark only
-        steps = " ".join(ANSI.sub("", out).partition(f"\n{terminal.NEXT_TITLE}\n")[2].split())
+        preview = _preview_lines(PREVIEW, _clean)
+        self.assertEqual(piped, "\n".join(["depbee 업데이트 미리보기", *preview, "", ""])
+                         + capture(_print_text, report))  # fmt: skip
+        # One stamp over the preview and the report; the preview is the first step.
+        plain = ANSI.sub("", out)
+        self.assertEqual(plain.count(terminal.STAMP[1]), 1)
+        self.assertIn("\x1b[30;42m 통과 \x1b[0m", out)
+        self.assertNotIn("depbee 업데이트 미리보기", plain)
+        rest = " ".join(plain.split())
+        for part in ("1. 미리보기", *preview, "2. 범위", "3. 탐지기", "4. 판정"):
+            self.assertIn(part, rest)
+            rest = rest.partition(part)[2]
+        steps = " ".join(plain.partition(f"\n{terminal.NEXT_TITLE}\n")[2].split())
         self.assertIn("--apply lockfile", steps)
         self.assertIn("확인이 필요한 항목이 1개 있어", steps)
         self.assertIn("--confirm-warnings", steps)
@@ -350,7 +390,7 @@ class LaunchTests(unittest.TestCase):
                     # In reading order: the bee, the address, each step as it was done with
                     # what is known of it, then what to do next.
                     host = URL.removeprefix("http://").rstrip("/")
-                    parts = [terminal.MARK, URL]
+                    parts = [terminal.STAMP[1].strip(), URL]
                     for number, (label, detail) in enumerate(steps, 1):
                         parts += [f"\n  {number}. {label}", detail.format(address=host)]
                     rest = out
@@ -373,7 +413,9 @@ class LaunchTests(unittest.TestCase):
                     out.encode("cp949")
         # The address as it is, whatever the port (--port): shorter here, so the trail still fits.
         out, _ = launched("foreground", columns=51, colors=False, url="http://127.0.0.1:80/")
-        self.assertIn(f"{terminal.TRAIL}  {terminal.MARK}     http://127.0.0.1:80/\n", out)
+        self.assertIn(
+            f"{terminal.TRAIL}  {terminal.STAMP[1].strip()}     http://127.0.0.1:80/\n", out
+        )
         self.assertIn("  1. 포트 열기  127.0.0.1:80\n", out)
 
     def test_a_narrow_terminal_gets_the_title_beside_the_bee_and_the_address_under_it(self):

@@ -101,6 +101,7 @@ STATUS_ORDER = {"flagged": 0, "incomplete": 1, "not_flagged": 2, "removed": 3}
 # --output is always a JSON file; markdown is a stdout format (e.g. a GitHub job summary).
 FORMATS = ("text", "json", "markdown")
 SAFETY_NOTE = "'통과'는 모델의 판정일 뿐 패키지가 안전하다는 보증이 아닙니다."
+ELAPSED = "소요 시간: {seconds:.3f}초"
 # update --apply (service.apply_update): outcome, mode, reason and gate cause labels.
 OUTCOME_LABELS = {
     "applied": "반영함",
@@ -196,7 +197,7 @@ OUTPUT_FAILED = (
     "depbee: 업데이트 반영 결과를 --output 파일에 쓰지 못했습니다. 반영 결과는 출력에 있는 그대로이며, "
     "다음 오류는 이 파일에 관한 것입니다."
 )
-WARNING = "경고:"  # starts the known malicious notice (_notices); _print_text colors by it
+WARNING = "경고:"  # starts the known malicious notice (_notices); _print_screen colors by it
 # Colors of an apply outcome on an interactive terminal (terminal.painter tones).
 OUTCOME_TONES = {
     "applied": "passed", "unchanged": "removed", "refused": "incomplete", "failed": "flagged",
@@ -754,80 +755,120 @@ def _rest_line(row: dict, threshold: object = None) -> str:
     )
 
 
-def _print_text(report: dict, paint=terminal.plain, mark: str = "") -> None:
-    """The report as text. paint and mark are for an interactive terminal (_emit): colors of
-    the verdict words and the bee mark before the first line; by default the text has neither."""
+def _print_text(report: dict) -> None:
+    """The report as text, the same wherever it goes; an interactive terminal gets the same words
+    drawn by _print_screen instead."""
     # A console code page (e.g. cp949) may not encode every character in package data.
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="backslashreplace")
     package_input = report.get("input_kind") == "package"
-    status = paint(report["status"], OVERALL_LABELS.get(report["status"], report["status"]))
-    print(f"{mark}depbee 검사 결과: {status} (종료 코드 {report['exit_code']})")
+    status = OVERALL_LABELS.get(report["status"], report["status"])
+    print(f"depbee 검사 결과: {status} (종료 코드 {report['exit_code']})")
     print(_summary(report["results"], package_input))
     for emphasized, rest in _notices(report):
-        tone = "flagged" if emphasized.startswith(WARNING) else "incomplete"
-        print(f"{paint(tone, emphasized)} {rest}")
-    if report["model_id"]:
-        threshold = plain_number(report.get("threshold"))
-        print(f"모델: {_clean(report['model_id'])}, 판정 기준 점수 {threshold}")
-    for line in _detector_setup(report, _clean):
+        print(f"{emphasized} {rest}")
+    for line in _setup_lines(report):
         print(line)
-    if package_input:
-        print(
-            "범위: lockfile 없이 registry 정보로 이 버전 하나만 검사했습니다. "
-            "프로젝트 전체의 안전성 평가가 아닙니다."
-        )
-    else:
-        print(
-            "범위: lockfile에서 바뀐 의존성만 검사했습니다. 프로젝트 전체의 안전성 평가가 아닙니다."
-        )
+    print(f"범위: {_scope(package_input)}")
     # Only extraction reports (scan --extract, check) carry times.
     if report.get("elapsed_seconds") is not None:
-        print(f"소요 시간: {report['elapsed_seconds']:.3f}초")
+        print(ELAPSED.format(seconds=report["elapsed_seconds"]))
     for row in _ordered(report["results"]):
-        label = paint(row["status"], STATUS_LABELS.get(row["status"], row["status"]))
-        version = row["after_version"] or row["before_version"]
         print()
-        print(f"[{label}] {_clean(row['package'])}@{_clean(version)}  ({_clean(row['location'])})")
-        score = _ml_score(row, _text_label, report)
-        if score is not None:
-            print(f"  ML 위험 점수: {score}")
-        raw = _raw_score(row, report)
-        if raw is not None:
-            print(f"  점수 원값: {raw}")
-        if row.get("reason"):
-            reason = REASON_LABELS.get(row["reason"], row["reason"])
-            print(f"  이유: {_clean(reason)}")
-        alternative = _alternative(row)
-        if alternative:
-            print(f"  대안(안전 보증 아님): {_clean(alternative[0])} ({alternative[1]})")
-        if row.get("detail"):
-            print(f"  상세: {_clean(row['detail'])}")
-        for line, subs in _detector_lines(row, _clean, _text_label, report):
-            print(f"  {line}")
-            for sub in subs:
-                print(f"    - {sub}")
-        if row.get("elapsed_seconds") is not None:
-            cached = " (캐시한 feature 사용)" if row.get("cache_hit") else ""
-            print(f"  분석 시간: {row['elapsed_seconds']:.3f}초{cached}")
-        if row["evidence"]:
-            print("  추출된 사실:")
-            for evidence in row["evidence"]:
-                print(f"    - {_clean(evidence)}")
-        rest = row.get("explanation_rest")
-        if row.get("explanation") or rest:
-            print("  판단에 크게 작용한 특징 (+ 위험 쪽, - 정상 쪽):")
-            for item in row.get("explanation", []):
-                sign = "+" if item["contribution"] > 0 else "-"
-                name = item["feature"]
-                print(
-                    f"    {sign} {_feature_label(name)} = {_feature_value(name, item['value'])}"
-                    f" ({item['contribution']:+.2f})"
-                )
-        if rest:
-            print(f"    {_rest_line(row, report.get('threshold'))}")
+        print("\n".join(_row_lines(row, report)))
     print()
     print(SAFETY_NOTE)
+
+
+def _print_screen(report: dict, paint, preview: dict | None) -> None:
+    """The report on an interactive terminal (_show), in _print_text's words: the bee stamp with
+    the verdict and the exit code, numbered steps (the update preview, the scope, the detectors,
+    the counts), the notices as bullets, then each result indented under them. paint: colors of
+    the verdict words (terminal.painter). The next steps and the safety note follow (_show)."""
+    package_input = report.get("input_kind") == "package"
+    status = report["status"]
+    verdict = OVERALL_LABELS.get(status, status)
+    lines = ["", *terminal.report_head(paint, verdict, status, report["exit_code"]), ""]
+    counts = [_summary(report["results"], package_input)]
+    if report.get("elapsed_seconds") is not None:
+        counts.append(ELAPSED.format(seconds=report["elapsed_seconds"]))
+    done = [("미리보기", _preview_lines(preview, _clean))] if preview is not None else []
+    done += [("범위", [_scope(package_input)]), ("탐지기", _setup_lines(report)), ("판정", counts)]
+    lines += terminal.numbered_steps(paint, done)
+    notices = _notices(report)
+    if notices:
+        lines.append("")
+    for emphasized, rest in notices:
+        tone = "flagged" if emphasized.startswith(WARNING) else "incomplete"
+        first, *more = terminal.bullets([f"{emphasized} {rest}"])
+        lines += [first.replace(emphasized, paint(tone, emphasized), 1), *more]
+    for row in _ordered(report["results"]):
+        lines += ["", *(f"  {line}" for line in _row_lines(row, report, paint))]
+    print("\n".join(lines))
+
+
+def _scope(package_input: bool) -> str:
+    if package_input:
+        return (
+            "lockfile 없이 registry 정보로 이 버전 하나만 검사했습니다. "
+            "프로젝트 전체의 안전성 평가가 아닙니다."
+        )
+    return "lockfile에서 바뀐 의존성만 검사했습니다. 프로젝트 전체의 안전성 평가가 아닙니다."
+
+
+def _setup_lines(report: dict) -> list[str]:
+    """The model and the other detectors (_detector_setup) the report was made with."""
+    lines = []
+    if report["model_id"]:
+        threshold = plain_number(report.get("threshold"))
+        lines.append(f"모델: {_clean(report['model_id'])}, 판정 기준 점수 {threshold}")
+    return lines + _detector_setup(report, _clean)
+
+
+def _row_lines(row: dict, report: dict, paint=terminal.plain) -> list[str]:
+    """One result: its head, then each fact indented. paint: colors on a terminal (the status
+    word, the package strong, the location dim); by default none."""
+    label = paint(row["status"], STATUS_LABELS.get(row["status"], row["status"]))
+    version = row["after_version"] or row["before_version"]
+    name = paint("strong", f"{_clean(row['package'])}@{_clean(version)}")
+    location = paint("dim", f"({_clean(row['location'])})")
+    lines = [f"[{label}] {name}  {location}"]
+    score = _ml_score(row, _text_label, report)
+    if score is not None:
+        lines.append(f"  ML 위험 점수: {score}")
+    raw = _raw_score(row, report)
+    if raw is not None:
+        lines.append(f"  점수 원값: {raw}")
+    if row.get("reason"):
+        reason = REASON_LABELS.get(row["reason"], row["reason"])
+        lines.append(f"  이유: {_clean(reason)}")
+    alternative = _alternative(row)
+    if alternative:
+        lines.append(f"  대안(안전 보증 아님): {_clean(alternative[0])} ({alternative[1]})")
+    if row.get("detail"):
+        lines.append(f"  상세: {_clean(row['detail'])}")
+    for line, subs in _detector_lines(row, _clean, _text_label, report):
+        lines.append(f"  {line}")
+        lines += [f"    - {sub}" for sub in subs]
+    if row.get("elapsed_seconds") is not None:
+        cached = " (캐시한 feature 사용)" if row.get("cache_hit") else ""
+        lines.append(f"  분석 시간: {row['elapsed_seconds']:.3f}초{cached}")
+    if row["evidence"]:
+        lines.append("  추출된 사실:")
+        lines += [f"    - {_clean(evidence)}" for evidence in row["evidence"]]
+    rest = row.get("explanation_rest")
+    if row.get("explanation") or rest:
+        lines.append("  판단에 크게 작용한 특징 (+ 위험 쪽, - 정상 쪽):")
+        for item in row.get("explanation", []):
+            sign = "+" if item["contribution"] > 0 else "-"
+            name = item["feature"]
+            lines.append(
+                f"    {sign} {_feature_label(name)} = {_feature_value(name, item['value'])}"
+                f" ({item['contribution']:+.2f})"
+            )
+    if rest:
+        lines.append(f"    {_rest_line(row, report.get('threshold'))}")
+    return lines
 
 
 def _md(value: object) -> str:
@@ -1112,18 +1153,19 @@ def _show(
                 lines += [f"- {line}", *(f"  - {sub}" for sub in subs)]
             print("\n".join(lines))
         return
-    # On an interactive terminal only: the bee mark, colors and the next steps (terminal). A
-    # pipe or a file gets the text as it always was.
+    # On an interactive terminal only: the stamped screen, colors, the next steps and the safety
+    # note last (terminal). A pipe or a file gets the text as it always was.
     human = terminal.interactive(sys.stdout)
     paint = terminal.painter(sys.stdout)
-    mark = f"{paint('mark', terminal.MARK)} " if human else ""
-    if preview is not None:
-        print(f"{mark}depbee 업데이트 미리보기")
-        for line in _preview_lines(preview, _clean):
-            print(line)
-        print()
-        mark = ""
-    _print_text(report, paint, mark)
+    if human:
+        _print_screen(report, paint, preview)
+    else:
+        if preview is not None:
+            print("depbee 업데이트 미리보기")
+            for line in _preview_lines(preview, _clean):
+                print(line)
+            print()
+        _print_text(report)
     if apply is not None:
         print()
         outcome = paint(
@@ -1142,6 +1184,8 @@ def _show(
             print(paint("strong", terminal.NEXT_TITLE))
             for line in terminal.bullets(steps):
                 print(line)
+        print()
+        print(SAFETY_NOTE)
 
 
 def _record(
