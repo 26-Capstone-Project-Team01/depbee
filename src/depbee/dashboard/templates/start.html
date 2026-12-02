@@ -5,22 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>프로젝트 추가 - depbee</title>
 <link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/overview.css">
 <link rel="icon" type="image/svg+xml" href="/static/icon.svg">
 <script src="/static/app.js" defer></script>
 </head>
-{# The page before the first project (app.home): the one thing to do here, and around it only
-   what every page of the console has at its bottom left, the theme and the question mark
-   (foot.html). The button sends the same form as project management's, the one entry for choosing a
-   folder (app.pick), so whatever chooses the folder behind that address answers here too. A
-   closed dialog comes back to this page; one that cannot be used ends on project management,
-   which says why beside the same button. #}
 <body class="start">
 <main id="main">
+<section class="start-card" aria-labelledby="first-title">
+<svg class="first-folder" viewBox="0 0 48 48" aria-hidden="true"><path d="M6 13h13l4 5h19v20H6z"/><path d="M6 23h36"/></svg>
+<h1 id="first-title">첫 프로젝트 열기</h1>
+<p id="start-hint">이 PC에서 <code>package-lock.json</code>이 있는 npm 프로젝트 폴더를 고르세요.</p>
 <form method="post" action="/projects/pick">
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<button type="submit" aria-describedby="start-hint" data-busy-label="폴더 선택 창을 확인하세요…">프로젝트 추가</button>
+<button type="submit" class="primary" aria-describedby="start-hint" data-busy-label="폴더 선택 창을 확인하세요…">프로젝트 추가</button>
 </form>
-<p class="visually-hidden" id="start-hint">package-lock.json이 있는 npm 프로젝트 폴더를 이 PC에서 고릅니다.</p>
+</section>
+<p class="start-access">{{ safety_note }}<br>이 PC의 다른 계정과 프로그램도 이 주소를 열 수 있습니다.</p>
 </main>
 <div class="rail-foot">
 {% include "foot.html" %}

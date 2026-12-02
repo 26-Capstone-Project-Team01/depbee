@@ -8,6 +8,11 @@
 .confirm-check { max-width: 46rem; padding: 1.1rem 1.25rem 1.2rem; border: 2px solid var(--ink); border-radius: 8px; background: var(--sheet); }
 .confirm-check h1 { margin: 0 0 .35rem; font-size: 1.3125rem; }
 .confirm-check h2 { margin: 1.1rem 0 .4rem; font-size: 1rem; }
+.confirm-sequence { max-width: none; margin: 1rem 0; padding-left: 2.2rem; list-style-type: decimal-leading-zero; }
+.confirm-sequence > li { padding: .7rem 0 .7rem .45rem; border-top: 1px solid var(--line); }
+.confirm-sequence > li::marker { color: var(--muted); font: 700 .9375rem var(--mono); }
+.confirm-sequence > li > h2:first-child { margin-top: 0; }
+.confirm-sequence > li > :last-child { margin-bottom: 0; }
 .confirm-project { margin: 0; }
 .confirm-project .path { margin-left: .4rem; color: var(--muted); font-size: .875rem; overflow-wrap: anywhere; }
 /* The names as npm is handed them. Many of them scroll inside the list, which the keyboard
@@ -16,7 +21,7 @@
 .target-list li { padding: .1rem .55rem; border: 1px solid var(--line-2); border-radius: 4px; background: var(--sheet); font-weight: 600; font-size: .9375rem; overflow-wrap: anywhere; }
 /* Left out of the check: the heading above says so and why; the dashed edge only repeats it. */
 .target-list.left-out li { border-style: dashed; background: transparent; color: var(--muted); }
-.confirm-facts { max-width: none; margin: 1.1rem 0 0; padding-left: 1.15rem; font-size: .9375rem; }
+.confirm-facts { max-width: none; margin: 0; padding-left: 1.15rem; font-size: .9375rem; }
 .confirm-facts li + li { margin-top: .3rem; }
 .confirm-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-top: 1.1rem; }
 .confirm-actions form { margin: 0; }
@@ -31,10 +36,11 @@ dialog.confirm-modal .confirm-check { max-width: none; }
 .check-asked { max-width: none; margin: .25rem 0 0; overflow-wrap: anywhere; }
 .check-asked .note { margin-left: .5rem; white-space: nowrap; }
 .check-progress { max-width: 46rem; margin: 1rem 0; padding: 1.1rem 1.25rem; border: 1px solid var(--line); border-radius: 8px; background: var(--sheet); box-shadow: var(--shadow); }
-.check-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.check-head { display: grid; gap: .5rem; }
 .check-progress h2 { margin: 0; font-size: 1.125rem; }
-.check-count { margin: 0; color: var(--muted); font: 600 1rem/1 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.check-count b { color: var(--ink); font-size: 1.375rem; font-weight: 800; }
+.check-count { margin: 0; color: var(--muted); font: 600 1.3125rem/1.2 var(--mono); font-variant-numeric: tabular-nums; }
+.check-count b { color: var(--ink); font-size: clamp(2.25rem, 7vw, 4rem); font-weight: 800; letter-spacing: -.055em; }
+.check-count span { font: 600 1rem var(--sans); }
 /* The comb, the bar and the cell the bee ends on. The room above the bar is the bee's: it is
    drawn outside the box of its own picture (.air), so nothing around it moves when it does. */
 .flight { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .7rem; margin: 3rem 0 .8rem; }
@@ -88,3 +94,10 @@ dialog.confirm-modal .confirm-check { max-width: none; }
 .scope li { overflow-wrap: anywhere; }
 .scope details > summary { min-height: 2.75rem; display: flex; align-items: center; font-weight: 700; cursor: pointer; }
 .scope .row-tags { margin-left: 0; margin-right: .4rem; }
+
+/* Conditions precede the choice of how to apply. */
+.gate-conditions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .75rem; margin: 1rem 0; }
+.gate-conditions > div { padding: .75rem; border: 1px solid var(--line); border-radius: 6px; }
+.gate-conditions dt { font-weight: 750; }
+.gate-conditions dd { margin: .3rem 0 0; }
+.apply-backup { max-width: none; padding: .8rem 1rem; border: 1px solid var(--line); border-radius: 6px; background: var(--sheet); font-family: var(--mono); overflow-wrap: anywhere; }

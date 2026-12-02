@@ -10,7 +10,6 @@
 {% endfor %}
 </ul>
 {% if run_id is not none %}<p>이력: <a href="/runs/{{ run_id }}">실행 #{{ run_id }}</a></p>{% endif %}
-{% if not_recorded %}<p class="warning">{{ not_recorded }}</p>{% endif %}
 {# Worded for every preview: one that is refused or changes nothing has no way to choose. #}
 <p>프로젝트 파일은 아직 그대로입니다. 아래 요청한 대상과 실제 변경, 검사 결과와 <a href="#apply">업데이트 반영</a> 가능 여부를 확인하세요.</p>
 <p class="note">반영은 한 미리보기에 한 번만 시도할 수 있습니다. <button type="button" class="help" popovertarget="help-kept" aria-label="미리보기는 언제 사라지나요"><span aria-hidden="true">?</span></button></p>
@@ -65,6 +64,8 @@
 </ul>
 {% elif not changed %}
 <p>lockfile에서 바뀐 항목이 없어 반영할 것이 없습니다.</p>
+{% elif project is not none and not project.found %}
+<p class="error">등록한 프로젝트 폴더를 찾을 수 없어 반영할 수 없습니다. <a href="/projects/{{ project.id }}/history">저장된 기록 열기</a></p>
 {% else %}
 {% if required %}
 <div class="confirm">
@@ -74,7 +75,16 @@
 {% endfor %}
 </ul>
 </div>
+{% else %}
+<p class="state"><span class="verdict pass"><span class="cell pass" aria-hidden="true"></span>반영 가능</span> 추가로 확인할 항목이 없습니다. 통과는 안전을 보증하지 않습니다.</p>
 {% endif %}
+<h3>반영 조건</h3>
+<dl class="gate-conditions">
+<div><dt>파일 확인</dt><dd>반영 직전에 package.json·package-lock.json과 미리보기 때의 파일을 대조합니다. 반영할 lockfile도 검사한 것과 같아야 합니다. 다르면 아무것도 바꾸지 않습니다.</dd></div>
+<div><dt>원본 백업</dt><dd>바꾸기 전에 원본 두 파일을 이력 파일 옆 backups 폴더에 백업합니다. depbee는 자동으로 되돌리지 않습니다.</dd></div>
+<div><dt>설치까지</dt><dd>새 lockfile의 모든 항목에 유효한 integrity가 있어야 합니다. 반영 뒤 <code>npm ci --ignore-scripts</code>를 실행합니다. 설치 스크립트는 실행하지 않습니다.</dd></div>
+</dl>
+{% if npmrc %}<p class="warning">{{ npmrc }}</p>{% endif %}
 <form method="post" action="/previews/{{ preview_id }}/apply{{ carried }}">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <fieldset>
@@ -83,19 +93,12 @@
 <p><input type="radio" id="mode-{{ mode }}" name="mode" value="{{ mode }}"{% if mode == "install" and npmrc %} disabled{% endif %}{% if loop.first %} checked{% endif %}> <label for="mode-{{ mode }}">{{ label }} <code>--apply {{ mode }}</code></label></p>
 {% endfor %}
 </fieldset>
-{% if npmrc %}<p class="warning">{{ npmrc }}</p>{% endif %}
 {% if required %}
 <p><input type="checkbox" id="confirm" name="confirm" value="yes" required> <label for="confirm">위 {{ required|length }}개 항목을 검토했고 진행합니다.</label></p>
 {% endif %}
 <p class="warning">아래 버튼을 누르면 프로젝트의 package-lock.json을(npm이 바꿨으면 package.json도) 실제로 바꿉니다. 누르기 전에는 아무것도 바꾸지 않습니다.</p>
 <button type="submit" data-busy-label="반영 중…">고른 방식으로 프로젝트에 반영</button>
 </form>
-<ul class="note">
-<li>반영 직전에 package.json·package-lock.json이 이 미리보기 때와 같은지, 반영할 lockfile이 검사한 것과 같은지 다시 확인하고, 다르면 아무것도 바꾸지 않습니다.</li>
-<li>바꾸기 전에 원본 두 파일을 이력 파일 옆 backups 폴더에 백업합니다. depbee는 자동으로 되돌리지 않습니다.</li>
-<li>설치까지는 lockfile을 반영한 뒤 프로젝트에서 npm ci --ignore-scripts를 실행합니다. 설치 스크립트는 실행하지 않습니다. 새 lockfile의 모든 항목에 유효한 integrity가 있어야 합니다.</li>
-<li>기지 악성 기록 일치는 언제나 거부합니다. 반영이 끝날 때까지 이 화면이 기다립니다.</li>
-</ul>
 {% endif %}
 {# The way out without applying: the packages view as it was when the preview was sent from it
    (back, app._back: its search, filter and open candidate), else the updates view. A link:

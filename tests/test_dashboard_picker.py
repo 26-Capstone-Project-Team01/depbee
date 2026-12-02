@@ -109,7 +109,7 @@ class PickRouteTests(DashboardFixture):
         # No path is typed and no folder is uploaded: no such field or form on the page.
         for absent in TYPED:
             self.assertNotIn(absent, html)
-        self.assertNotIn("<details", add)
+        self.assertIn('<summary>폴더 선택 도움말</summary>', add)
         # The section comes before the list of the registered projects.
         self.assertLess(html.index(PICK_FORM), html.index("등록한 프로젝트 1개"))
         self.assertEqual(self.choose.call_count, 0)  # looking opens no dialog
@@ -169,7 +169,8 @@ class PickRouteTests(DashboardFixture):
                     response = self.pick()
                     self.assertEqual(response.status_code, 503)
                     html = response.text
-                    alert = f'<p class="error" role="alert">{self.app.PICK_ERRORS[outcome]}</p>'
+                    self.assertIn('<a href="#pickerror">폴더 선택에서 원인 확인</a>', html)
+                    alert = f'<p class="error" id="pickerror">{self.app.PICK_ERRORS[outcome]}</p>'
                     # What happened, that nothing was registered, and the button to try again.
                     self.assertIn(alert, html)
                     self.assertIn("프로젝트를 등록하지 않았습니다", alert)
@@ -216,7 +217,7 @@ class PickRouteTests(DashboardFixture):
                 response = self.pick()
                 self.assertEqual(response.status_code, 400)
                 html = response.text
-                self.assertIn('<p class="error" role="alert">' + message, html)
+                self.assertIn('<p class="error" id="pickerror">' + message, html)
                 if len(path) > 10:
                     self.assertNotIn(path, html)  # the answer is not echoed
                 assert_one_script(self, html)

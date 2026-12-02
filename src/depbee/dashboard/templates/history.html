@@ -3,17 +3,33 @@
 {% block main %}
 {% set url = "/projects/" ~ project.id %}
 {% include "project_head.html" %}
-<p class="tally">저장된 실행 {{ runs|length }}개, 업데이트 반영 {{ applies|length }}개. 프로젝트 등록 {{ project.registered_at|when }}.</p>
+<p class="tally">저장된 실행 {{ run_count }}개, 업데이트 반영 {{ applies|length }}개. 프로젝트 등록 {{ project.registered_at|when }}.</p>
+<div class="history-workspace">
 {% include "score_history.html" %}
-<section aria-labelledby="runs-title">
+<section class="history-journal" aria-labelledby="runs-title">
 <h2 id="runs-title">실행 기록(최근순)</h2>
-{% if runs %}
+{% if journal %}
 <p class="note">실행 번호를 누르면 그 실행의 보고서가 열립니다.</p>
-{% include "counts.html" %}
+{% for day, entries in journal.items() %}
+<h3 class="journal-date">{{ day }}</h3>
+<ol class="journal-day">
+{% for run in entries %}
+<li>
+<div class="journal-heading"><a href="/runs/{{ run.id }}">#{{ run.id }}</a> <strong>{{ run.kind }}</strong> <span class="verdict {{ run.cell }}"><span class="cell {{ run.cell }}" aria-hidden="true"></span>{{ run.status }}</span></div>
+{# Only the recent runs have their threshold loaded. Keep older peaks exact. #}
+<div class="journal-data"><span>{{ run.time }}</span> <span>{% if run.peak_score is not none %}최고 점수 <span class="score">{{ run.peak_score|score(run.score_details.threshold) if run.score_details else (run.peak_score or 0)|plain }}</span>{% else %}점수 없음{% endif %}</span>{% if run.exit_code is not none %} <span>종료 코드 {{ run.exit_code }}</span>{% endif %}</div>
+<p class="journal-counts">위험 {{ run.counts.flagged }} · 보류 {{ run.counts.incomplete }} · 통과 {{ run.counts.not_flagged }} · 삭제 {{ run.counts.removed }}</p>
+<p class="journal-model">모델 {{ run.model_id if run.model_id is not none else "기록 없음" }}{% if run.score_details %} · 점수 산출 항목 {{ run.score_details.scored_count }}개{% if run.score_details.threshold is not none %} · 판정 기준 점수 {{ run.score_details.threshold|plain }}{% endif %}{% endif %}</p>
+</li>
+{% endfor %}
+</ol>
+{% endfor %}
+<p class="note">업데이트 미리보기는 아직 설치되지 않은 버전을 임시 사본에서 검사한 기록이며 프로젝트를 바꾸지 않았습니다.</p>
 {% else %}
 <p class="empty">기록된 실행이 없습니다.{% if project.found %} 위의 "전체 업데이트 검사(update)"나 "lockfile 변경 검사(scan)"를 실행하거나, 이 폴더에서 CLI로 depbee update나 depbee scan을 실행하면 기록됩니다.{% endif %}</p>
 {% endif %}
 </section>
+</div>
 <section aria-labelledby="applies-title">
 <h2 id="applies-title">업데이트 반영 이력(최근순)</h2>
 {% if applies %}

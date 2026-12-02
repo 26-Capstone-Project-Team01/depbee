@@ -3,8 +3,7 @@
    the extracted facts) on one side, the ML risk score and its explanation on the other. #}
 {# A band at the top: the overall result and how many results of each status; then one line of
    what the result was made with and its exit code, then the warnings (cli._notices: the known
-   malicious one first, the only one that is a risk), then what was checked. Each result is a
-   card: its verdict, the package and the versions on one line (a removal is the stored status,
+   malicious one first, the only one that is a risk), then what was checked. Each comparison row shows its verdict, the package and the versions on one line (a removal is the stored status,
    and a version the report does not have is never read as new or removed), then the two sides. #}
 {% set known = results|selectattr("known_hit")|list %}
 <div class="summary">
@@ -23,6 +22,7 @@
    what the lockfile was compared with (Git HEAD, another ref, a file, an update preview). #}
 {% if not package_input and counts.removed == counts.all %}<p class="note"><strong>새로 검사한 버전 없음:</strong> {% if counts.all %}삭제만 있어 새로 들어오는 버전이 없습니다.{% else %}바뀐 의존성이 없어 검사할 것이 없습니다.{% endif %}</p>
 {% endif %}
+{% if not_recorded is defined and not_recorded %}<p class="warning">{{ not_recorded }}</p>{% endif %}
 <ul class="meta">
 {% if model_id %}<li>모델: {{ model_id }}, 판정 기준 점수 {{ threshold|plain }}</li>{% else %}<li>모델: 기록 없음</li>{% endif %}
 {% for line in setup %}<li>{{ line }}</li>
@@ -33,6 +33,7 @@
 {% endfor %}
 <p class="note">범위: {% if package_input %}lockfile 없이 registry 정보로 이 버전 하나만{% else %}lockfile에서 바뀐 의존성만{% endif %} 검사했습니다. 프로젝트 전체의 안전성 평가가 아닙니다.</p>
 </div>
+{% if results %}<div class="report-ledger">{% endif %}
 {% for row in results %}
 <section class="result {{ row.status }}{% if row.known_hit %} known{% endif %}" id="r{{ row.position }}">
 <h3 class="result-title"><span class="verdict {{ row.cell }}">{% if row.status != "removed" %}<span class="cell {{ row.cell }}" aria-hidden="true"></span>{% endif %}{{ row.label }}</span> <span class="ident">{{ row.package }}</span> <span class="move">{% if row.status == "removed" %}{% if row.before is not none %}{{ row.before }} <span aria-hidden="true">→</span><span class="visually-hidden">에서</span> {% endif %}삭제{% elif not package_input and row.before is not none and row.after is not none %}{{ row.before }} <span aria-hidden="true">→</span><span class="visually-hidden">에서</span> {{ row.after }}{% elif row.version is not none %}{{ row.version }}{% else %}버전 기록 없음{% endif %}</span></h3>
@@ -62,7 +63,6 @@
 </ul>
 {% endif %}
 </div>
-{% if row.score is not none or row.explanation or row.rest %}
 <div class="scored">
 <p class="side">모델 점수</p>
 {% if row.score is not none %}
@@ -71,7 +71,9 @@
 {# Always on the page as text: the stored value that the line above rounds or shortens. #}
 {% if row.score_raw is not none %}<dt>점수 원값</dt><dd>{{ row.score_raw }}</dd>{% endif %}
 </dl>
-{% endif %}
+{% elif row.status == "removed" %}<p class="quiet">해당 없음(삭제)</p>
+{% else %}<p class="quiet">점수 없음</p>{% endif %}
+{% if row.score_raw is none and row.status != "removed" %}<p class="note">점수가 없는 것은 0점이 아닙니다.</p>{% endif %}
 {% if row.explanation or row.rest %}
 <h4>모델 설명: ML 위험 점수에 크게 작용한 특징(기여도 + 위험 쪽, - 정상 쪽)</h4>
 <table class="bars">
@@ -83,7 +85,7 @@
 {% if row.rest %}<p>{{ row.rest }}</p>{% endif %}
 {% endif %}
 </div>
-{% endif %}
 </div>
 </section>
 {% endfor %}
+{% if results %}</div>{% endif %}

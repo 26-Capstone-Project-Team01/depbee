@@ -184,7 +184,7 @@ NPM_PAGE = "https://www.npmjs.com/package/"
 SHELL_PLAIN = re.compile(r"(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*")
 # The stylesheets and the one script, each under its own route /static/<name>: nothing else of
 # static/ is served, and no file name is ever taken from a request.
-STYLES = ("style.css", "overview.css", "check.css")
+STYLES = ("style.css", "overview.css", "check.css", "workbench.css")
 SCRIPT = "app.js"
 # The two bundled fonts (scripts/build_dashboard_fonts.py), under static/fonts/, each on its own
 # route like the stylesheets: the licences and the coverage list beside them are not served.
@@ -218,7 +218,7 @@ THEME_FAILED_TITLE = "화면 테마를 저장하지 못했습니다"
 THEME_FAILED = "설정 폴더에 쓸 수 없어 지금 화면 테마를 그대로 둡니다."
 # The pages of the console a GET opens: where the theme form may go back to.
 PAGES = re.compile(
-    r"/(?:|model|projects/[0-9]+(?:/updates|/history|/unregister)?|runs/[0-9]+"
+    r"/(?:|model|help|projects/[0-9]+(?:/updates|/history|/unregister)?|runs/[0-9]+"
     r"|previews/[A-Za-z0-9_-]+)"
 )
 # Taking a project off the list (build_app's unregister): what the management page says once it
@@ -306,8 +306,7 @@ PREVIEW_FAILED = "업데이트 검사를 끝내지 못했습니다(파일이나 
 SCAN_TITLE = "lockfile 변경 검사 오류"  # error.html's heading for a scan (default: the update one)
 SCAN_FAILED = "lockfile 변경 검사를 끝내지 못했습니다(파일이나 데이터를 읽거나 쓰지 못함)."
 SCAN_NOT_RECORDED = (
-    "이 검사를 로컬 이력에 기록하지 못했습니다(이력 파일이 없거나 쓰지 못함). 검사 결과는 아래와 "
-    "같습니다."
+    "검사는 끝났지만 로컬 이력에 기록하지 못했습니다. 필요한 검사 결과를 이 화면에서 보관하세요."
 )
 APPLY_FAILED = "반영 중 예기치 않은 오류가 났습니다. 프로젝트 파일과 백업 폴더를 직접 확인하세요."
 TARGETS_TOO_LONG = f"대상 이름이 너무 깁니다({MAX_TARGETS}자 이하)."
@@ -322,14 +321,13 @@ NPMRC_NO_INSTALL = (
     ".npmrc를 직접 검토하고 npm ci --ignore-scripts로 설치합니다."
 )
 PREVIEW_NOT_RECORDED = (
-    "이 미리보기를 로컬 이력에 기록하지 못했습니다(이력 파일이 없거나 쓰지 못함). 반영해도 반영 "
-    "기록은 남지 않습니다."
+    "이 미리보기를 로컬 이력에 기록하지 못했습니다. 이 미리보기로 시도한 반영도 이력에 남지 않습니다."
 )
 APPLY_NOT_RECORDED = (
-    "반영 기록을 로컬 이력에 남기지 못했습니다. 위 결과와 백업 위치는 실제로 일어난 일입니다."
+    "반영 기록을 로컬 이력에 남기지 못했습니다. 필요한 결과를 이 화면에서 보관하세요."
 )
 # A page drawn although the history could not be read for its rail (build_app's finished): what
-# the page says of that above its content, and the state of the one tab it has (_lone_tab).
+# the page says after the result, and the state of the one tab it has (_lone_tab).
 RAIL_UNREAD = "이력을 읽지 못해 다른 프로젝트와 최근 실행 상태는 표시하지 않았습니다."
 RAIL_UNREAD_STATE = "최근 실행을 읽지 못함"
 STARTED = "이 주소를 브라우저에서 여세요. 종료하려면 Ctrl+C를 누르세요."
@@ -483,7 +481,7 @@ def build_app(
         """The page that says what a scan or an apply did on the registered project found,
         once it has run. It cannot be asked for again (the work is not repeated, an applied
         preview is gone), so it does not depend on the history: when the rail cannot be read,
-        it is drawn with that project alone (_lone_tab) and says so above its content
+        it is drawn with that project alone (_lone_tab) and says so after the result
         (RAIL_UNREAD), where every other page ends as the fixed 500 (failed)."""
         try:
             tabs = _tabs(found)
@@ -511,9 +509,14 @@ def build_app(
                  notice: str | None = None) -> Response:  # fmt: skip
         """The management page. error: why the folder dialog registered nothing. notice: what
         was just done here (a project taken off the list)."""
-        # The tabs are the list: each with its recent runs for the trend table.
+        tabs = _tabs(None, RECENT_RUNS)
+        query = request.query_params.get("q", "").strip()
+        needle = query.casefold()
+        listed = [tab for tab in tabs if needle in _clean(tab["name"]).casefold()
+                  or needle in _clean(tab["path"]).casefold()]
         return page(request, "projects.html", status, section="manage",
-                    tabs=_tabs(None, RECENT_RUNS), error=error, notice=notice,
+                    tabs=tabs, listed=listed, query=query, error=error, notice=notice,
+                    query_suffix="?" + urlencode({"q": query}) if query else "",
                     pick_seconds=picker.PICK_SECONDS, switch_keys=SWITCH_KEYS)  # fmt: skip
 
     async def unregister(request: Request) -> Response:
@@ -539,7 +542,10 @@ def build_app(
         if target is None:
             return _text(404, "등록된 프로젝트가 아닙니다.")
         if request.method != "POST":
+            query = request.query_params.get("q", "").strip()
             return page(request, "unregister.html", section="manage", tabs=tabs, target=target,
+                        query_suffix="?" + urlencode({"q": query}) if query else "",
+                        manage_url="/?" + urlencode({"manage": 1, "q": query}) if query else "/?manage=1",
                         runs=history.count_runs(project_id))  # fmt: skip
 
         def running() -> Response:
@@ -625,7 +631,9 @@ def build_app(
         if outcome == "stopped" or ending():
             return _text(503, PICK_STOPPED)
         if outcome == "cancelled":
-            return RedirectResponse("/?manage=1", 303)
+            query = request.query_params.get("q", "").strip()
+            back = "/?" + urlencode({"manage": 1, "q": query}) if query else "/?manage=1"
+            return RedirectResponse(back, 303)
         if outcome != "chosen":
             return projects(request, 503, PICK_ERRORS[outcome])
         return enroll(request, folder)
@@ -779,14 +787,25 @@ def build_app(
         found = _project(request.path_params["project_id"])
         if found is None:
             return _text(404, "등록된 프로젝트가 아닙니다.")
-        runs = [_run_row(run) for run in history.list_runs(found["id"])]
+        runs = history.list_runs(found["id"], with_peak=True)
+        scores = history.list_run_scores(found["id"])
+        recent = {score["id"]: score for score in scores}
+        journal = {}
+        for run in runs:
+            stamp = _when(run["created_at"])
+            dated = stamp != run["created_at"]
+            day = stamp[:10] if dated else "날짜 기록 없음"
+            journal.setdefault(day, []).append({
+                **_run_row(run), "cell": TAB_STATES.get(run["status"], ("none",))[0],
+                "time": stamp[11:] if dated else stamp,
+                "peak_score": run["peak_score"], "score_details": recent.get(run["id"]),
+            })
         applies = [_apply_row(row) for row in history.list_applies(found["id"])]
         head = _head(found, *_dependencies(found["path"]), _update_state(found), len(runs))
-        scores = history.list_run_scores(found["id"])
-        return page(request, "history.html", project=found, section="history", runs=runs,
+        return page(request, "history.html", project=found, section="history", journal=journal,
+                    run_count=len(runs),
                     head=head,
-                    applies=applies, score_history=scores,
-                    score_chart=_score_chart(scores))  # fmt: skip
+                    applies=applies, score_chart=_score_chart(scores))  # fmt: skip
 
     def run(request: Request) -> Response:
         run_id = request.path_params["run_id"]
@@ -1052,6 +1071,9 @@ def build_app(
         return page(request, "model.html", section="model", models=_models(),
                     limits=MODEL_LIMITS)  # fmt: skip
 
+    def help_page(request: Request) -> Response:
+        return page(request, "help.html", section="help")
+
     async def choose_theme(request: Request) -> Response:
         """The rail's theme form (theme.py): save the theme chosen and go back to the page the
         form was on (_way_back). A theme that cannot be saved leaves the one there was, and the
@@ -1102,6 +1124,7 @@ def build_app(
             Route("/previews/{preview_id}/apply", apply, methods=["POST"]),
             Route("/runs/{run_id:int}", run),
             Route("/model", model),
+            Route("/help", help_page),
             Route("/theme", choose_theme, methods=["POST"]),
             *(Route(f"/static/{name}", asset(name, "text/css; charset=utf-8")) for name in STYLES),
             Route(f"/static/{SCRIPT}", asset(SCRIPT, "text/javascript; charset=utf-8")),
@@ -1958,8 +1981,9 @@ def _apply_view(
     the threshold of the report it was decided from."""
     return {
         "outcome": _text_label(OUTCOME_LABELS, applied["outcome"]),
+        "backup": applied["backup"],
         "lines": _apply_lines(
-            applied,
+            {**applied, "backup": None},  # The page shows the backup next to the outcome.
             _clean,
             _text_label,
             reasons=DASHBOARD_REASONS,

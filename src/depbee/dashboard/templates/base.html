@@ -5,9 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}depbee{% endblock %}</title>
 <link rel="stylesheet" href="/static/style.css">
-{% if section == "overview" %}<link rel="stylesheet" href="/static/overview.css">{% endif %}
+{% if section in ("overview", "manage") %}<link rel="stylesheet" href="/static/overview.css">{% endif %}
 {# The update check's screens and its dialog, which a project's views open (project_head.html). #}
-{% if section in ("packages", "updates", "history") %}<link rel="stylesheet" href="/static/check.css">{% endif %}
+{% if section in ("packages", "updates", "history") %}<link rel="stylesheet" href="/static/workbench.css">
+<link rel="stylesheet" href="/static/check.css">{% endif %}
 <link rel="icon" type="image/svg+xml" href="/static/icon.svg">
 {# The one script: it marks a running request and moves the focus after a check. Every page
    works without it. #}
@@ -27,7 +28,8 @@
 <a class="brand" href="/"><span class="comb" aria-hidden="true"><span></span><span></span><span></span></span><span class="wordmark">depbee</span> <span class="brand-note">npm 업데이트 검사</span></a>
 <nav class="aux" aria-label="관리와 정보">
 {# Home is the overview of the registered projects. #}
-<a class="home" href="/" aria-label="홈: 프로젝트 현황판" title="홈: 프로젝트 현황판"{% if section == "overview" %} aria-current="page"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h4.75v-5.5h3.5V20h4.75V9.5"/></svg></a>
+<p class="rail-label">워크스페이스</p>
+<a class="home" href="/"{% if section == "overview" %} aria-current="page"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h4.75v-5.5h3.5V20h4.75V9.5"/></svg>현황판</a>
 <a class="tab manage" href="/?manage=1"{% if section == "manage" %} aria-current="page"{% endif %}>프로젝트 관리</a>
 <a href="/model"{% if section == "model" %} aria-current="page"{% endif %}>모델 정보</a>
 </nav>
@@ -40,7 +42,7 @@
    counts. A run whose result is unknown has the mark of no run and its own word (app._rail).
    rail_unread: the history could not be read for this page (app.RAIL_UNREAD). The rail then has
    no counts and the one tab there is (app._lone_tab) is of an unknown result; the page says why
-   at the top of main, in view at every width (the rail's title is only in the wide layout). #}
+   after the result, in view at every width (the rail's title is only in the wide layout). #}
 <nav class="tabs" aria-label="프로젝트">
 {% if rail_unread is not defined %}<p class="rail-title">프로젝트 {{ tabs|length }}개 · 조치 필요 {{ attention }}</p>
 {% endif %}{% if rail %}
@@ -57,9 +59,13 @@
 {% endif %}
 </nav>
 </header>
-<main id="main">{% if rail_unread is defined %}
-<p class="warning">{{ rail_unread }}</p>{% endif %}
+<main id="main">
 {% block main %}{% endblock %}
+{% if rail_unread is defined %}<p class="warning">{{ rail_unread }}</p>{% endif %}
+{% if section != "help" %}<div class="console-note">
+<p>{{ safety_note }}</p>
+<p>이 화면은 이 PC의 127.0.0.1에서만 열립니다. 이 PC의 다른 계정과 프로그램도 이 주소를 열 수 있습니다.</p>
+</div>{% endif %}
 </main>
 {# What the script says while a request runs and after a check, for a screen reader. #}
 <p class="visually-hidden" id="live" role="status" aria-live="polite"></p>

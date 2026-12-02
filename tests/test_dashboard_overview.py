@@ -16,7 +16,6 @@ import itertools
 import re
 import shutil
 import sqlite3
-from pathlib import Path
 from unittest import mock
 
 import test_dashboard  # the modules: their test classes, imported by name, would run again here
@@ -304,106 +303,84 @@ class OverviewTests(test_dashboard.DashboardFixture):
         (folders["moved"] / "package-lock.json").write_bytes(b"{}")
         shutil.rmtree(folders["gone"])
         html = self.page("/")
-        # The chart: its name, each state in words with its count, and one mark a project.
-        self.assertIn('<h2 id="chart-title">프로젝트 4개의 최근 검사 상태</h2>', html)
-        chart = html.split('<ul class="ov-states">', 1)[1].split("</ul>", 1)[0]
-        states = re.findall(r'<li class="ov-(\w+)"><span class="ov-marks" aria-hidden="true">'
-                            r'((?:<span class="cell \w+"></span>)*)</span>'
-                            r'<span class="ov-label">([^<]+)</span> <b class="ov-count">(\d+)</b>'
-                            r'<span class="visually-hidden">개</span></li>', chart)  # fmt: skip
-        self.assertEqual([(key, marks.count("<span"), label, count)
-                          for key, marks, label, count in states], [
-            ("risk", 1, "위험", "1"), ("hold", 0, "보류", "0"), ("pass", 0, "통과", "0"),
-            ("none", 1, "미검사", "1"), ("stale", 1, "파일 바뀜", "1"),
-            ("gone", 1, "폴더 없음", "1")])  # fmt: skip
-        self.assertEqual(chart.count("<li"), len(states))
-        # A chart of what is stored: no picture, no drawing, nothing fetched. The rail's icons
-        # are the only drawings of the page.
-        for absent in ("<svg", "<canvas", "<img", "<meter"):
-            self.assertNotIn(absent, html.split("<main", 1)[1])
+        self.assertIn('<h2 id="chart-title">최근 검사 분포</h2>', html)
+        self.assertIn('<b>4</b> 프로젝트', html)
+        chart = html.split('<div class="ov-map"', 1)[1].split('<div class="ov-head', 1)[0]
+        labels = ("위험", "미검사", "파일 바뀜", "폴더 없음")
+        for i, (name, label) in enumerate(zip(("project", "fresh", "moved", "gone"), labels, strict=True), 1):
+            self.assertIn(f'href="/#overview-project-{i}" aria-label="{name} · {label}', chart)
+            self.assertIn(f'id="overview-project-{i}"', html)
+        self.assertEqual(chart.count('class="ov-map-link '), 4)
+        counts = re.findall(r'</span>([^<>]+)</span> <b>([0-9]+)<span', chart)
+        self.assertEqual(counts, [("위험", "1"), ("보류", "0"), ("통과", "0"), ("미검사", "1"),
+                                  ("파일 바뀜", "1"), ("폴더 없음", "1")])
 
-        # One line a project, seven columns.
-        self.assertEqual(re.findall(r'<th role="columnheader" scope="col">([^<]*)</th>', html),
-                         ["프로젝트", "최근 검사", "위험", "보류", "검사 시각", "최근 반영 시도",
-                          "마지막 성공 반영"])  # fmt: skip
+        def row(i):
+            return html.split(f'<article class="ov-row" id="overview-project-{i}"', 1)[1].split("</article>", 1)[0]
 
-        def cells(name):
-            """The six cells of the project's row after its name, as text without the markup.
-            Each starts with its column's name, which a narrow page shows beside the value."""
-            row = html.split(f">{name}</a>", 1)[1].split("</tr>", 1)[0]
-            text = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", cell)).strip()
-                    for cell in re.split(r"<td [^>]*>", row)[1:]]  # fmt: skip
-            return [re.sub(r" ([,.])", r"\1", cell) for cell in text]
-
-        # Each project is the way into itself, with its folder under its name.
-        for project_id, name in enumerate(("project", "fresh", "moved", "gone"), 1):
-            self.assertIn(f'<a class="ov-name" href="/projects/{project_id}" title="{name}">{name}</a>', html)
         full = str(self.project.resolve())
-        self.assertIn(
-            f'<span class="ov-path" title="{full}">{self.app._short_path(full)}</span>', html
-        )
-        time = r"2026-11-21 00:\d\d UTC"
-        found = cells("project")
-        self.assertEqual(len(found), 6)
-        self.assertRegex(found[0], rf"^최근 검사 위험, lockfile 변경 검사\(scan\) project 최근 검사 보고서 #{scan}$")
-        self.assertEqual(found[1:3], ["위험 1", "보류 0"])
-        self.assertRegex(found[3], rf"^검사 시각 {time}$")
-        self.assertEqual(found[4:], ["최근 반영 시도 없음", "마지막 성공 반영 없음"])
-        self.assertEqual(cells("fresh"), ["최근 검사 미검사, lockfile 변경 검사나 업데이트 미리보기 기록이 없습니다.",
-                                          "위험 -", "보류 -", "검사 시각 -", "최근 반영 시도 없음",
-                                          "마지막 성공 반영 없음"])  # fmt: skip
-        # Why a state is not the stored result: in the chip's title and for a screen reader,
-        # with the stored result spelled out.
-        moved = "이 미리보기 뒤에 package.json이나 package-lock.json이 바뀌어 지금 파일의 결과가 아닙니다."
-        found = cells("moved")
-        self.assertRegex(found[0], rf"^최근 검사 파일 바뀜, {re.escape(moved)} 업데이트 검사\(update\): 통과 "
-                                   rf"moved 최근 검사 보고서 #{stale}$")  # fmt: skip
-        self.assertIn(f'<span class="verdict stale" title="{moved} 업데이트 검사(update): 통과">', html)
-        self.assertEqual(found[1:3], ["위험 0", "보류 0"])
-        gone = "폴더를 찾을 수 없습니다. 지난 기록은 그대로 열립니다. 업데이트 검사(update): 위험 판정 있음"
-        found = cells("gone")
-        self.assertRegex(found[0], rf"^최근 검사 폴더 없음, {re.escape(gone)} gone 최근 검사 보고서 #{refused}$")
-        self.assertIn(f'<span class="verdict gone" title="{gone}">', html)
-        self.assertEqual(found[1:3], ["위험 1", "보류 0"])
-        # The attempt that was refused, why (in its chip's title and for a screen reader), and
-        # apart from it the last one that succeeded.
-        why = "기지 악성 기록 일치(예외 없이 거부)"
-        self.assertRegex(found[4], rf"^최근 반영 시도 반영하지 않음, {re.escape(why)}, {time} "
-                                   rf"gone 최근 반영 시도 보고서 #{refused}$")  # fmt: skip
-        self.assertRegex(html, rf'<span class="verdict risk" title="{re.escape(why)}, {time}">')
-        self.assertRegex(found[5], rf"^마지막 성공 반영 {time} gone 마지막 성공 반영 보고서 #{done}$")
-        for run in (scan, stale, refused, done):
-            self.assertIn(f'href="/runs/{run}"', html)
-        self.assertIn('<a class="ov-add" href="/?manage=1">프로젝트 추가</a>', html)
+        self.assertIn(f'<span class="ov-path" title="{full}">{self.app._short_path(full)}</span>', row(1))
+        self.assertIn('href="/projects/1" title="project">project</a>', row(1))
+        self.assertIn(f'href="/runs/{scan}"', row(1))
+        self.assertIn("<dt>위험</dt><dd>1</dd>", row(1))
+        self.assertIn("<dt>보류</dt><dd>0</dd>", row(1))
+        self.assertIn("기록이 없습니다.", row(2))
+        self.assertNotIn('href="/runs/', row(2))
+        self.assertIn("지금 파일의 결과가 아닙니다.", row(3))
+        self.assertIn(f'href="/runs/{stale}"', row(3))
+        self.assertIn("폴더를 찾을 수 없습니다. 지난 기록은 그대로 열립니다.", row(4))
+        self.assertIn("위험 판정 있음", row(4))
+        # Both reports and the refusal reason are readable in the folded summary.
+        visible = row(4).split('<summary>', 1)[1].split('</summary>', 1)[0]
+        self.assertIn(self.app.DASHBOARD_REASONS["known_malicious_hit"], visible)
+        self.assertIn(f'href="/runs/{refused}"', visible)
+        self.assertIn(f'href="/runs/{done}"', visible.split("마지막 성공 반영", 1)[1])
+        self.assertIn('<form method="post" action="/projects/pick">', html)
 
     def test_the_last_success_is_the_newest_attempt_when_that_one_changed_the_files(self):
         self.ticking()
         history.register_project(self.project)
         run = history.record("update_preview", self.project, self.scan_with(0.1), PREVIEW,
                              apply=document())  # fmt: skip
-        row = self.page("/").split(">project</a>", 1)[1].split("</tr>", 1)[0]
-        attempt, last = re.split(r"<td [^>]*>", row)[-2:]
-        self.assertIn('<span class="verdict pass" title="방식: lockfile 반영, ', attempt)
+        row = self.page("/").split('<article class="ov-row"', 1)[1].split('</summary>', 1)[0]
+        attempt, last = row.split('<span class="ov-apply">', 1)[1].split('<span class="ov-last">', 1)
+        self.assertIn('class="verdict pass"', attempt)
         self.assertIn(f'href="/runs/{run}"', attempt)
         self.assertIn(f'href="/runs/{run}"', last)
         self.assertNotIn("없음", last)
 
-    def test_a_narrow_overview_stacks_each_project_as_a_card(self):
-        css = (Path(self.app.__file__).parent / "static" / "overview.css").read_text("utf-8")
-        narrow, wide = css.split("@container overview (min-width: 56rem)", 1)
-        # Below it a project is a card whose values each carry their column's name.
-        self.assertIn(".overview .ov-board thead { display: none; }", narrow)
-        self.assertIn(".overview .ov-kind { display: block;", narrow)
-        # Above it, one line of seven columns, and the names are the heads.
-        self.assertRegex(wide, r"\.overview \.ov-cols, \.overview \.ov-row \{ display: grid; "
-                               r"grid-template-columns:(?: minmax\([^)]*\)){7}; \}")  # fmt: skip
-        self.assertIn(".overview .ov-kind { display: none; }", wide)
-        self.assertIn(".overview .ov-row .ov-num { text-align: end; }", wide)  # under its head
-        # The way into a project and to a report: a target a finger can hit, and a pointer's
-        # in the wide table; a long name keeps the line one line there.
-        self.assertRegex(narrow, r"\.overview \.ov-name, \.overview \.ov-rec a, \.overview \.ov-apply a \{[^}]*min-height: 2\.75rem")
-        self.assertRegex(wide, r"\.overview \.ov-name, \.overview \.ov-rec a, \.overview \.ov-apply a \{[^}]*min-height: 2\.25rem")
-        self.assertRegex(wide, r"\.overview \.ov-name \{[^}]*text-overflow: ellipsis")
+    def test_a_narrow_overview_keeps_inspection_details_in_the_native_disclosure(self):
+        history.register_project(self.project)
+        self.record(self.scan_with(0.9))
+        html = self.page("/")
+        heads = html.split('<div class="ov-columns" aria-hidden="true">', 1)[1].split('</div>', 1)[0]
+        self.assertEqual(re.findall(r'<span>(.*?)</span>', heads),
+                         ['프로젝트 / 경로', '최근 검사', '검사 시각', '최근 반영 시도'])
+        row = html.split('<article class="ov-row"', 1)[1].split('</article>', 1)[0]
+        face, more = row.split('</summary>', 1)
+        for title in ("project", "최근 검사", "위험", "최근 반영 시도", "마지막 성공 반영"):
+            self.assertIn(title, face)
+        self.assertIn('<details class="ov-more"><summary>', face)
+        self.assertIn("<dt>검사 시각</dt>", more)
+        self.assertIn("<dt>위험</dt><dd>1</dd>", more)
+
+    def test_management_filters_names_and_absolute_paths_without_filtering_the_rail(self):
+        history.register_project(self.project)
+        folder, target = self.another("Second")
+        _, context = self.view("/?manage=1&q=SeConD")
+        self.assertEqual([p["id"] for p in context["listed"]], [target])
+        self.assertEqual(len(context["rail"]), 2)
+        html = self.get("/", params={"manage": "1", "q": str(folder).upper()}).text
+        self.assertIn("검색 결과 1개", html)
+        self.assertIn('data-confirm-dialog="unregister-2"', html)
+        self.assertNotIn('data-confirm-dialog="unregister-1"', html)
+        empty = self.page("/?manage=1&q=%3Cnothing%3E")
+        self.assertIn('value="&lt;nothing&gt;"', empty)
+        self.assertIn("일치하는 프로젝트가 없습니다.", empty)
+        self.assertIn('href="/projects/1"', empty)
+        html = self.page("/projects/2/unregister?q=SeConD")
+        self.assertIn('href="/?manage=1&amp;q=SeConD"', html)
+        self.assertIn('action="/projects/2/unregister?q=SeConD"', html)
 
     def work(self):
         """(SQLite VM steps, context) of opening the overview once. The steps are counted on
@@ -642,7 +619,7 @@ class OverviewTests(test_dashboard.DashboardFixture):
         self.assertEqual(set(hosts), {"127.0.0.1"})
         # The stylesheets and the one script, each as what it is.
         self.assertEqual((self.app.STYLES, self.app.SCRIPT),
-                         (("style.css", "overview.css", "check.css"), "app.js"))  # fmt: skip
+                         (("style.css", "overview.css", "check.css", "workbench.css"), "app.js"))  # fmt: skip
         served = {**dict.fromkeys(self.app.STYLES, "text/css; charset=utf-8"),
                   self.app.SCRIPT: "text/javascript; charset=utf-8"}  # fmt: skip
         package = self.root / "package"
