@@ -464,6 +464,17 @@ class PageTests(DashboardFixture):
         self.assertNotIn("점수 없음", entries[-4])
         self.assertEqual(len(history.list_run_scores(1)), 10)
 
+    def test_journal_keeps_peaks_on_their_side_of_the_threshold_beyond_ten_runs(self):
+        old = [self.record(self.scan_with(score)) for score in (0.49999, 0.50001)]
+        recent = self.scan_with(0.27)
+        for _ in range(10):
+            self.record(recent)
+        html = self.page("/projects/1/history")
+        journal = html.split('<section class="history-journal"', 1)[1].split("</section>", 1)[0]
+        for run, score in zip(old, ("0.49999", "0.50001"), strict=True):
+            entry = journal.split(f'href="/runs/{run}">#{run}</a>', 1)[1].split("</li>", 1)[0]
+            self.assertIn(f'<span class="score">{score}</span>', entry)
+
     def test_the_history_view_draws_the_chart_and_dates_the_journal(self):
         history.register_project(self.project)
         history.record("scan", self.project, self.scan_with(0.9))

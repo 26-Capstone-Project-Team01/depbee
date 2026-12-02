@@ -16,7 +16,8 @@
 {% for run in entries %}
 <li>
 <div class="journal-heading"><a href="/runs/{{ run.id }}">#{{ run.id }}</a> <strong>{{ run.kind }}</strong> <span class="verdict {{ run.cell }}"><span class="cell {{ run.cell }}" aria-hidden="true"></span>{{ run.status }}</span></div>
-<div class="journal-data"><span>{{ run.time }}</span> <span>{% if run.peak_score is not none %}최고 점수 <span class="score">{{ run.peak_score|score(run.score_details.threshold if run.score_details else none) }}</span>{% else %}점수 없음{% endif %}</span>{% if run.exit_code is not none %} <span>종료 코드 {{ run.exit_code }}</span>{% endif %}</div>
+{# Only the recent runs have their threshold loaded. Keep older peaks exact. #}
+<div class="journal-data"><span>{{ run.time }}</span> <span>{% if run.peak_score is not none %}최고 점수 <span class="score">{{ run.peak_score|score(run.score_details.threshold) if run.score_details else (run.peak_score or 0)|plain }}</span>{% else %}점수 없음{% endif %}</span>{% if run.exit_code is not none %} <span>종료 코드 {{ run.exit_code }}</span>{% endif %}</div>
 <p class="journal-counts">위험 {{ run.counts.flagged }} · 보류 {{ run.counts.incomplete }} · 통과 {{ run.counts.not_flagged }} · 삭제 {{ run.counts.removed }}</p>
 <p class="journal-model">모델 {{ run.model_id if run.model_id is not none else "기록 없음" }}{% if run.score_details %} · 점수 산출 항목 {{ run.score_details.scored_count }}개{% if run.score_details.threshold is not none %} · 판정 기준 점수 {{ run.score_details.threshold|plain }}{% endif %}{% endif %}</p>
 </li>
