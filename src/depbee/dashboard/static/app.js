@@ -8,8 +8,7 @@
      would replace the answer of the first;
    - while such a request runs, the rail's theme form is not sent from this page either: leaving
      would lose the answer of the request, such as the result of an apply;
-   - a project of the rail that takes the focus is brought wholly into view;
-   - Escape puts the bubble of the rail's question mark away.
+   - a project of the rail that takes the focus is brought wholly into view.
    Block comments only: the tests refuse two slashes in a row anywhere in static/. */
 (() => {
   'use strict';
@@ -72,21 +71,6 @@
     rail.addEventListener('focusin', (event) => {
       event.target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     });
-  }
-
-  /* The rail's question mark shows its bubble while the pointer or the focus is on it
-     (style.css .rail-help). Escape puts the bubble away without moving either; it shows again
-     when the pointer or the focus next comes to the question mark. */
-  const help = document.querySelector('.rail-help');
-  if (help) {
-    const open = () => help.classList.remove('shut');
-    document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && help.matches(':hover, :focus-within')) {
-        help.classList.add('shut');
-      }
-    });
-    help.addEventListener('pointerenter', open);
-    help.addEventListener('focusin', open);
   }
 
   /* The update check (templates/confirm.html, check.html). These are the two places where this
@@ -219,3 +203,23 @@
   /* A page the browser's back button brings back as it was left: nothing runs any more. */
   window.addEventListener('pageshow', (event) => { if (event.persisted) stop(); });
 })();
+
+/* Without native dialogs, the link still opens the same confirmation as a page. */
+document.addEventListener('click', (event) => {
+  const link = event.target.closest('a');
+  if (!link || event.defaultPrevented || event.button !== 0 || event.altKey ||
+      event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const opened = link.closest('.remove-modal');
+  if (opened) {
+    event.preventDefault();
+    opened.close();
+    return;
+  }
+  if (!link.dataset.confirmDialog) return;
+  const dialog = document.getElementById(link.dataset.confirmDialog);
+  if (!dialog || typeof dialog.showModal !== 'function') return;
+  event.preventDefault();
+  dialog.addEventListener('close', () => link.focus(), { once: true });
+  dialog.showModal();
+  dialog.querySelector('.unregister-actions a').focus();
+});

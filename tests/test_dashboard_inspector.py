@@ -445,9 +445,9 @@ class InspectorTests(test_dashboard.DashboardFixture):
             marks = ['<div class="ruling risk">',
                      '<p class="decision"><span class="cell risk" aria-hidden="true"></span>'
                      "반영 거부</p>", f'<p class="why">{self.app.REFUSED_WHY}</p>',
-                     '<dl class="detectors">',
+                     '<dl class="detectors" aria-label="반영 근거">',
                      '<dt>기지 악성 색인</dt><dd><span class="cell risk" aria-hidden="true"></span>'
-                     "<b>일치</b>",
+                     "<b>일치</b><small>목록 기준 시점: ",
                      '<dt>정적 규칙</dt><dd><span class="cell none" aria-hidden="true"></span>'
                      "<b>미실행 (탐지기 연결 안 됨)</b>",
                      '<dt>ML 점수</dt><dd><b class="score">&lt;0.001 (기준 미만)</b>',
@@ -460,7 +460,7 @@ class InspectorTests(test_dashboard.DashboardFixture):
             self.assertEqual(places, sorted(places), view)  # in this order
             # The evidence keeps all it said before, each detector on its own.
             marks = ['<h3 id="known-title">기지 악성 색인</h3>',
-                     "EXAMPLE-ADVISORY-0001 (버전 목록에 있음, 영향 버전 1.1.0)", "목록 기준 시점: ",
+                     "EXAMPLE-ADVISORY-0001 (버전 목록에 있음, 영향 버전 1.1.0)",
                      '<h3 id="rules-title">정적 규칙</h3>', '<h3 id="score-title">ML 모델</h3>',
                      "<dt>ML 위험 점수</dt><dd>&lt;0.001 (기준 미만)</dd>",
                      f"<dt>점수 원값</dt><dd>{tiny!r}</dd>", "<dt>판정 기준 점수</dt><dd>0.5</dd>",
@@ -472,7 +472,7 @@ class InspectorTests(test_dashboard.DashboardFixture):
             self.assertNotIn(-1, places, view)
             self.assertEqual(places, sorted(places), view)
             # The status is said once, in the summary.
-            self.assertNotIn("<b>일치</b>", body)
+            self.assertNotIn("<b>일치</b><small>목록 기준 시점: ", body)
             # The versions are the stored strings, each in full.
             self.assertIn("<dt>사용 버전</dt><dd>1.0.0</dd>", top)
             self.assertIn("<dt>후보 버전</dt><dd>1.1.0</dd>", top)

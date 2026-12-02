@@ -31,7 +31,7 @@
 <div class="check-head">
 {% if analyzing %}
 <h2 id="check-step"><span class="check-while">패키지 분석 중</span><span class="check-after" hidden>분석을 마쳤습니다. 결과 화면을 엽니다.</span></h2>
-<p class="check-count" aria-hidden="true"><b class="check-while">{{ done }}</b><b class="check-after" hidden>{{ total }}</b>/{{ total }}</p>
+<p class="check-count" aria-hidden="true"><b class="check-while">{{ done }}</b><b class="check-after" hidden>{{ total }}</b>/{{ total }} <span>완료</span></p>
 {% else %}
 <h2 id="check-step">준비 중: npm이 새 lockfile을 계산하고 있습니다</h2>
 {% endif %}

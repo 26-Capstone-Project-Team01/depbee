@@ -1,13 +1,12 @@
-{% if score_history %}
+{% set chart = score_chart %}
+{% if chart %}
 <section class="score-history" aria-labelledby="score-history-title">
 <h2 id="score-history-title">실행별 최고 ML 위험 점수</h2>
 <p class="note">최근 10회까지 표시합니다. 실행마다 검사한 패키지나 모델이 다를 수 있습니다.</p>
 {# The chart (app._score_chart): one point a run, oldest on the left, joined by a line that breaks
    at a run without a score (an empty point on the axis). The threshold is one dashed line when
    every run shares it, else a short mark on each run; a point at or over it is in the risk
-   colour with its value. The table under it holds the exact values. #}
-{% set chart = score_chart %}
-{% if chart %}
+   colour with its value. The journal below repeats the score in text beside its run. #}
 <div class="scroll chart-scroll" role="region" aria-label="점수 그래프" tabindex="0">
 <svg class="score-chart" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="{{ chart.summary }}">
 <line class="grid" x1="44" x2="420" y1="15" y2="15"/><line class="grid" x1="44" x2="420" y1="70" y2="70"/>
@@ -25,19 +24,5 @@
 </svg>
 </div>
 {% if not chart.inline %}<p class="note chart-values">판정 기준 이상: {% for point in chart.points if point.over %}<span class="ident">#{{ point.id }} {{ point.label }}</span>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
-{% endif %}
-<div class="scroll" role="region" aria-labelledby="score-history-title" tabindex="0">
-<table class="stack">
-<thead><tr><th scope="col">실행</th><th scope="col">모델</th><th scope="col">점수 산출 항목</th><th scope="col">최고 점수</th></tr></thead>
-<tbody>{% for entry in score_history %}
-<tr>
-<th scope="row"><a href="/runs/{{ entry.id }}">#{{ entry.id }}</a> <span class="quiet">{{ entry.created_at|when }}</span></th>
-<td data-label="모델">{{ entry.model_id or '기록 없음' }}</td>
-<td data-label="점수 산출 항목">{{ entry.scored_count }}개</td>
-<td data-label="최고 점수">{% if entry.peak_score is not none %}
-<span class="score">{{ entry.peak_score|score(entry.threshold) }}</span>
-{% else %}점수 없음{% endif %}</td>
-</tr>{% endfor %}</tbody>
-</table></div>
 </section>
 {% endif %}

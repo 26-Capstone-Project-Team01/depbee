@@ -30,8 +30,6 @@
 <p>"간접 의존성"은 그 밖의 모든 항목으로, 루트에 선언되지 않았지만 다른 패키지가 필요로 해서 설치된 패키지입니다. 직접 의존성과 이름이 같아도 다른 패키지 아래(node_modules/a/node_modules/b)에 따로 설치된 사본은 간접 의존성입니다. 예를 들어 mime-types를 선언하면 mime-types가 필요로 하는 mime-db가 간접 의존성으로 함께 설치됩니다. 둘 다 node_modules 바로 아래에 놓일 수 있어 설치 위치로는 구분되지 않고, 선언 여부로 구분합니다. 간접 의존성은 따로 지정해 검사할 수 없으며, 그것을 필요로 하는 직접 의존성을 검사할 때 함께 다시 계산됩니다.</p>
 <p>후보는 package.json이 허용하는 범위 안에서 npm이 고른 버전이며, 지금의 package.json과 package-lock.json으로 만든 업데이트 미리보기(depbee update)의 결과만 보입니다. 후보 옆의 반영 가능·확인 필요·반영 거부는 그 후보 하나를 업데이트 반영 기준으로 본 결과입니다. "검사 전" 항목은 위의 전체 업데이트 검사로 한꺼번에, 직접 의존성은 그 행의 버튼으로 하나씩 검사합니다. 검사는 대상을 확인한 뒤에 시작하고 프로젝트 파일을 바꾸지 않으며, 진행 화면이 끝나면 변경을 검토하고 반영하는 화면이 됩니다. "후보 없음"은 그 미리보기에서 바뀌지 않은 항목입니다. 후보를 누르면 검사 근거가 열리고, 그 안의 "보고서에서 전체 근거 보기"가 그 미리보기를 저장한 보고서의 해당 항목을 엽니다.</p>
 </div>
-{# The direct and indirect counts of the whole lockfile as a split bar; its question mark opens
-   the help above (dep_split.html). #}
 {% include "dep_split.html" %}
 {# The tabs (app.SHOWS): links that keep the search and the kind, each with how many of the
    rows those leave it holds (app.project). A tab with none is words, not a link; before any
@@ -47,13 +45,7 @@
 <div class="grow search-box"><label class="visually-hidden" for="dep-query">패키지 이름</label>
 <input type="search" id="dep-query" name="q" maxlength="{{ max_query }}" value="{{ query }}" placeholder="패키지 검색">
 </div>
-<div><label class="visually-hidden" for="dep-scope">의존성 종류</label>
-<select id="dep-scope" name="scope">
-{% for value, label in (("all", "전체"), ("direct", "직접 의존성"), ("nested", "간접 의존성")) %}
-<option value="{{ value }}"{% if scope == value %} selected{% endif %}>{{ label }}</option>
-{% endfor %}
-</select>
-</div>
+{% if scope != "all" %}<input type="hidden" name="scope" value="{{ scope }}">{% endif %}
 {% if show != "all" %}<input type="hidden" name="show" value="{{ show }}">{% endif %}
 {% if picked is not none %}<input type="hidden" name="item" value="{{ picked.run_id }}.{{ picked.position }}">{% endif %}
 <button type="submit">검색</button>
@@ -88,7 +80,7 @@
 {% set candidate = row.candidate %}
 {% set open = candidate and picked is not none and candidate is sameas(picked) and not shown.inspector %}
 {% set after = (candidate.after if candidate.after is not none else "삭제") if candidate else none %}
-<tr><th scope="row">{{ row.name if row.name is not none else "이름 없음" }}<span class="row-tags"> {% if row.direct %}직접 의존성{% if row.declared %} {{ row.declared }}{% endif %}{% else %}간접 의존성{% endif %}</span>{% if row.declared_as is not none %}<span class="where">선언 이름 {{ row.declared_as }}</span>{% endif %}<span class="where">{{ row.location }}</span></th><td>{{ row.version if row.version is not none else "-" }}{% if candidate %}<span aria-hidden="true"> → </span><span class="visually-hidden">에서 </span>{{ after }}{% endif %}</td>
+<tr><th scope="row">{{ row.name if row.name is not none else "이름 없음" }}<span class="row-tags"> {% if row.direct %}직접 의존성{% if row.declared %} {{ row.declared }}{% endif %}{% else %}간접 의존성{% endif %}</span>{% if row.declared_as is not none %}<span class="where">선언 이름 {{ row.declared_as }}</span>{% endif %}<span class="where">{{ row.location }}</span></th><td>{{ row.version if row.version is not none else "-" }}{% if candidate %}<span aria-hidden="true"> → </span><span class="visually-hidden">에서 </span><strong class="candidate-version">{{ after }}</strong>{% endif %}</td>
 <td>{% if candidate %}
 <a class="pick"{% if open %} id="picked" aria-current="true"{% endif %} href="{{ pick }}{{ candidate.run_id }}.{{ candidate.position }}#candidate-evidence"><span class="verdict {{ candidate.decision.cell }}"><span class="cell {{ candidate.decision.cell }}" aria-hidden="true"></span>{{ candidate.decision.label }}</span><span class="visually-hidden">: {{ row.name if row.name is not none else "이름 없음" }}, {{ row.location }}, 후보 버전 {{ after }}, 검사 근거 열기</span></a>
 {% if candidate.known_hit %}<strong class="known">기지 악성 기록 일치</strong>{% endif %}<span class="chev" aria-hidden="true">›</span>

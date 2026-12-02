@@ -1,6 +1,6 @@
 {# The inspector of a project's packages and updates views: the candidate the view opens (selected,
    one of the listed rows) without leaving the list. First whether it could be applied and why,
-   in one line (app._decision), on the decision's own wash; then one tile per detector, the
+   in one line (app._decision), on the decision's own wash; then one row per detector, the
    known malicious index, the static rules (app._signal) and the ML score with its gauge
    (app._gauge); then the evidence of each, the extracted facts and what the stored report says. It is written right after that row, whose cell holds the id the row's link names, so one
    address opens it under the row on a narrow screen and brings the row beside it on a wide one.
@@ -30,13 +30,13 @@
 <p class="decision"><span class="cell {{ picked.decision.cell }}" aria-hidden="true"></span>{{ picked.decision.label }}</p>
 <p class="why">{{ picked.decision.why }}</p>
 </div>
-{# Each detector's result in a tile of its own. A mark stands only beside a result that is not a
+{# Each detector's result on its own row. A mark stands only beside a result that is not a
    plain "found nothing": a match, a failure, or a detector that did not run. The gauge is the
    score from 0 to 1 with a tick at the threshold; the words beside it say the same. #}
-<dl class="detectors">
-<div><dt>기지 악성 색인</dt><dd>{% if picked.known.cell %}<span class="cell {{ picked.known.cell }}" aria-hidden="true"></span>{% endif %}<b>{{ picked.known.status }}</b></dd></div>
+<dl class="detectors" aria-label="반영 근거">
+<div><dt>기지 악성 색인</dt><dd>{% if picked.known.cell %}<span class="cell {{ picked.known.cell }}" aria-hidden="true"></span>{% endif %}<b>{{ picked.known.status }}</b><small>목록 기준 시점: {{ picked.list_as_of|when if picked.get("list_as_of") is not none else "보고서에 기록 없음" }}</small></dd></div>
 <div><dt>정적 규칙</dt><dd>{% if picked.rules.cell %}<span class="cell {{ picked.rules.cell }}" aria-hidden="true"></span>{% endif %}<b>{{ picked.rules.status }}</b></dd></div>
-<div><dt>ML 점수</dt><dd>{% if picked.score_raw is none and picked.status == "removed" %}<b>해당 없음(삭제)</b>{% elif picked.score_raw is none %}<b>점수 없음</b>{% else %}<b class="score">{{ picked.score }}</b>{% endif %}{% set gauge = picked.gauge %}{% if gauge %}<svg class="gauge" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="10"/><rect class="fill{% if gauge.over %} over{% endif %}" width="{{ gauge.width }}" height="10"/>{% if gauge.tick is not none %}<line class="tick" x1="{{ gauge.tick }}" x2="{{ gauge.tick }}" y1="0" y2="10"/>{% endif %}</svg>{% endif %}</dd></div>
+<div><dt>ML 점수</dt><dd>{% if picked.score_raw is none and picked.status == "removed" %}<b>해당 없음(삭제)</b>{% elif picked.score_raw is none %}<b>점수 없음</b>{% else %}<b class="score">{{ picked.score }}</b>{% endif %}{% set gauge = picked.gauge %}{% if gauge %}<svg class="gauge" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="10"/><rect class="fill{% if gauge.over %} over{% endif %}" width="{{ gauge.width }}" height="10"/>{% if gauge.tick is not none %}<line class="tick" x1="{{ gauge.tick }}" x2="{{ gauge.tick }}" y1="0" y2="10"/>{% endif %}</svg>{% endif %}{% if picked.status != "removed" and picked.get("threshold") is not none %}<small>판정 기준 점수 {{ picked.threshold|plain }}</small>{% endif %}</dd></div>
 </dl>
 {# What must not be misread stays here, in view while the evidence under it is folded. #}
 {% if picked.rules.cell == "none" %}<p class="note">정적 규칙: 실행하지 않은 것은 통과가 아닙니다.</p>{% endif %}
@@ -51,7 +51,7 @@
 <p class="inspect-nav"><a class="when-closed" href="{{ pick }}{{ key }}#candidate-evidence">검사 근거 펼치기<span class="visually-hidden"> {{ picked.package }}</span></a><a class="when-open" href="{{ pick }}{{ key }}#picked">검사 근거 접기</a><a class="when-wide" href="{{ pick }}{{ key }}#picked">목록에서 이 행 보기</a></p>
 </div>
 <div class="inspect-body">
-{# The evidence of each detector, whose result its tile says. #}
+{# The evidence of each detector, whose result the ledger shows. #}
 <section class="signal" aria-labelledby="known-title">
 <h3 id="known-title">기지 악성 색인</h3>
 {% if picked.known.lines %}
@@ -60,7 +60,7 @@
 {% endfor %}
 </ul>
 {% endif %}
-<p class="note">목록 기준 시점: {{ picked.list_as_of|when if picked.get("list_as_of") is not none else "보고서에 기록 없음" }}</p>
+{% if not picked.known.lines %}<p class="quiet">요약 외에 적힌 내용이 없습니다.</p>{% endif %}
 </section>
 <section class="signal" aria-labelledby="rules-title">
 <h3 id="rules-title">정적 규칙</h3>

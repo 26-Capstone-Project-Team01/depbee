@@ -160,9 +160,10 @@ class FocusAndPickTests(unittest.TestCase):
         # A long version breaks inside its cell rather than push a narrow page sideways.
         rule = re.search(r"^\.packages td:nth-child\(2\) \{([^}]*)\}", css, re.M)
         self.assertTrue(rule is None or "nowrap" not in rule.group(1))
-        # The inspector's tiles are its own: the updates list has its own detectors list.
+        css += strip_comments((STATIC / "workbench.css").read_text("utf-8"))
+        # The inspector uses a one-column ledger, scoped away from the updates list.
         self.assertNotRegex(css, r"(?m)^\.detectors")
-        self.assertRegex(css, r"(?m)^\.inspector \.detectors \{")
+        self.assertRegex(css, r"(?m)^\.inspector \.detectors \{[^}]*grid-template-columns: 1fr")
         # The row's mark sits at the row's end, whatever the decision's words; a click on it
         # reaches the row's pick under it, and a narrow row keeps room for it.
         rule = re.search(r"(?m)^\.packages \.chev \{([^}]*)\}", css)

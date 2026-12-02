@@ -1,5 +1,5 @@
 """The console's shell and the way a project leaves it (docs/dashboard-design.md): the rail's way
-home, its foot with the theme button and the question mark's bubble, and taking one registered
+home, its theme button and context guide, and taking one registered
 project off the list (unregister), which may touch nothing but that project's row in the history.
 
 Synthetic only, inside each test run's folder: no npm, registry, package code or folder dialog.
@@ -9,7 +9,6 @@ import re
 import sqlite3
 import unittest
 from html import unescape
-from pathlib import Path
 from unittest import mock
 
 from test_dashboard import (
@@ -27,7 +26,6 @@ from test_history import make_older, sql, tree
 from depbee import history
 from depbee.cli import SAFETY_NOTE
 
-STATIC = Path(__file__).resolve().parents[1] / "src" / "depbee" / "dashboard" / "static"
 ACCESS = (
     "이 화면은 이 PC의 127.0.0.1에서만 열립니다. 이 PC의 다른 계정과 프로그램도 이 주소를 열 수 "
     "있습니다."
@@ -81,81 +79,38 @@ class ShellFixture(ScreenFixture):
 
 
 class RailTests(ShellFixture):
-    def test_home_is_an_icon_named_in_words_and_the_overview_is_its_page(self):
-        overview, model = self.page("/"), self.page("/model")
-        home = ('<a class="home" href="/" aria-label="홈: 프로젝트 현황판" '
-                'title="홈: 프로젝트 현황판"%s><svg viewBox="0 0 24 24" aria-hidden="true">')  # fmt: skip
-        self.assertIn(home % ' aria-current="page"', overview)
-        self.assertIn(home % "", model)
-        self.assertIn("<title>프로젝트 현황판 - depbee</title>", overview)
-        self.assertIn('<h1 class="ov-title" id="overview-title">프로젝트 현황판</h1>', overview)
-        for html in (overview, model, self.page("/?manage=1"), self.page("/projects/1")):
-            rail = html.split('<header class="masthead">', 1)[1].split("</header>", 1)[0]
-            # The overview has no menu entry in words any more: the icon is the way to it.
-            self.assertNotIn("현황판</a>", rail)
-            menu = rail.split('<nav class="aux" aria-label="관리와 정보">', 1)[1].split("</nav>")[0]
-            self.assertEqual(re.findall(r'<a (?:class="[^"]+" )?href="([^"]+)"', menu),
-                             ["/", "/?manage=1", "/model"])  # fmt: skip
-            # Every drawing of the rail is hidden from a screen reader; its control has a name.
-            self.assertEqual(rail.count("<svg"), rail.count('<svg viewBox="0 0 24 24" aria-hidden="true">'))
-            self.assertEqual(rail.count("<svg"), 3)
-            self.assertNotIn("<footer", html)
-        self.assertIn(' aria-current="page">프로젝트 관리</a>', self.page("/?manage=1"))
+    def test_workspace_and_project_index_have_separate_navigation(self):
+        for url, active in (("/", "/"), ("/model", "/model"), ("/?manage=1", "/?manage=1"),
+                            ("/projects/1", None)):
+            with self.subTest(url=url):
+                html = self.page(url)
+                menu = html.split('<nav class="aux" aria-label="관리와 정보">')[1].split("</nav>")[0]
+                self.assertIn('워크스페이스', menu)
+                self.assertEqual(re.findall(r'<a [^>]*href="([^"]+)"', menu),
+                                 ["/", "/?manage=1", "/model"])
+                self.assertIn("</svg>현황판</a>", menu)
+                current = re.findall(r'href="([^"]+)" aria-current="page"', menu)
+                self.assertEqual(current, [active] if active else [])
+                self.assertIn('<nav class="tabs" aria-label="프로젝트">', html)
+                self.assertIn('<a class="help guide-link" href="/help"', html)
 
-    def test_the_question_mark_says_what_a_verdict_does_not_promise_on_every_page(self):
-        pages = ("/", "/?manage=1", "/model", "/projects/1", "/projects/1/updates",
-                 "/projects/1/history", f"/runs/{self.scan}", "/projects/1/unregister")  # fmt: skip
-        for url in pages:
-            html = self.page(url)
-            bubble = re.search(
-                r'<div class="rail-help">\n<button type="button" class="help" '
-                r'aria-label="판정과 접속 안내" aria-describedby="rail-caveat">'
-                r'<span aria-hidden="true">\?</span></button>\n'
-                r'<div class="bubble" id="rail-caveat" role="tooltip">\n'
-                r"<p>(.*?)</p>\n<p>(.*?)</p>\n</div>\n</div>", html,
-            )  # fmt: skip
-            self.assertIsNotNone(bubble, url)
-            # The CLI's own sentence, word for word, then who can open the address.
-            self.assertEqual([unescape(text) for text in bubble.groups()], [SAFETY_NOTE, ACCESS])
-            self.assertEqual(html.count(SAFETY_NOTE.replace("'", "&#39;")), 1, url)
-            self.assertEqual(html.count('id="rail-caveat"'), 1, url)
-            # At the rail's foot, after the theme, before the projects.
-            foot = html.index('<div class="rail-foot">')
-            self.assertLess(foot, html.index('<div class="rail-help">'))
-            self.assertLess(html.index('<div class="rail-help">'), html.index('<nav class="tabs"'))
-        # The page before the first project has no rail: the same foot is its bottom left.
+    def test_safety_notes_are_visible_and_help_groups_them_by_context(self):
+        for url in ("/", "/?manage=1", "/model", "/projects/1", "/projects/1/updates",
+                    "/projects/1/history", f"/runs/{self.scan}", "/projects/1/unregister"):
+            with self.subTest(url=url):
+                note = unescape(self.page(url).split('<div class="console-note">')[1].split("</div>")[0])
+                self.assertIn(SAFETY_NOTE, note)
+                self.assertIn(ACCESS, note)
+        help_page = self.page("/help")
+        self.assertEqual(re.findall(r"<section><h2>([^<]+)</h2>", help_page),
+                         ["판정", "점수와 후보", "로컬 접속"])
+        self.assertIn(SAFETY_NOTE, unescape(help_page))
+        self.assertIn(ACCESS, help_page)
+        self.assertIn('name="back" value="/help"', help_page)
         for project_id in self.listed():
             history.unregister_project(project_id)
-        start = self.page("/")
-        self.assertNotIn("masthead", start)
-        foot = start.split("</main>", 1)[1].strip()
-        self.assertTrue(foot.startswith('<div class="rail-foot">'), foot[:40])
-        self.assertIn('<form class="theme" method="post" action="/theme">', foot)
-        caveat = SAFETY_NOTE.replace("'", "&#39;")
-        self.assertRegex(foot, rf"<p>{re.escape(caveat)}</p>\s*<p>{re.escape(ACCESS)}</p>")
-
-    def test_the_bubble_shows_under_the_pointer_and_the_focus_and_escape_puts_it_away(self):
-        css = re.sub(r"/\*.*?\*/", "", (STATIC / "style.css").read_text("utf-8"), flags=re.S)
-        self.assertRegex(css, r"(?m)^\.bubble \{ display: none; ")
-        # Shown by the pointer or the focus on the button or on the bubble (inside the same
-        # element, and touching the button); the class Escape sets wins over both.
-        shown = ".rail-help:hover .bubble, .rail-help:focus-within .bubble { display: block; }"
-        shut = ".rail-help.shut .bubble { display: none; }"
-        self.assertIn(f"{shown}\n{shut}\n", css)
-        self.assertRegex(css, r"(?m)^\.bubble \{[^}]*position: absolute; top: 100%;")
-        # On the rail the foot stays at the bottom left and the bubble is not cut by the rail.
-        wide = css[css.index("@media (min-width: 80rem)") :]
-        self.assertRegex(wide, r"\.rail-foot \{ position: sticky; bottom: 0; order: 1; ")
-        self.assertRegex(wide, r"\.bubble \{ position: fixed; [^}]*bottom: 3\.5rem; \}")
-        # The icons are targets of 44px.
-        self.assertRegex(css, r"(?m)^\.theme button, \.rail-help \.help \{ width: 2\.75rem; "
-                              r"height: 2\.75rem; ")  # fmt: skip
-        self.assertRegex(css, r"(?m)^\.aux \.home \{[^}]*width: 2\.75rem; ")
-        script = (STATIC / "app.js").read_text("utf-8")
-        self.assertIn("if (event.key === 'Escape' && help.matches(':hover, :focus-within')) {\n"
-                      "        help.classList.add('shut');", script)  # fmt: skip
-        for event in ("pointerenter", "focusin"):
-            self.assertIn(f"help.addEventListener('{event}', open);", script)
+        self.assertIn('href="/help"', self.page("/"))
+        self.assertIn("점수가 없는 것은 0점이 아닙니다.", self.page("/help"))
 
 
 class UnregisterTests(ShellFixture):
@@ -163,13 +118,21 @@ class UnregisterTests(ShellFixture):
         before, files = self.db.read_bytes(), self.outside()
         manage = self.page("/?manage=1")
         for project_id, name in ((self.project_id, "project"), (self.other_id, "other")):
-            self.assertIn(f'<a class="unregister" href="/projects/{project_id}/unregister">'
+            self.assertIn(f'<a class="unregister" href="/projects/{project_id}/unregister" '
+                          f'data-confirm-dialog="unregister-{project_id}">'
                           f'<span class="visually-hidden">{name} </span>등록 해제</a>', manage)  # fmt: skip
         # Only project management offers it, and no page unregisters by a link or a form of
         # its own: the one form is the question's.
         for url in ("/", "/model", "/projects/1", "/projects/1/updates", "/projects/1/history"):
             self.assertNotIn("/unregister", self.page(url), url)
-        self.assertNotIn('method="post" action="/projects/1/unregister"', manage)
+        dialogs = re.findall(r'<dialog class="remove-modal" id="unregister-(\d+)"[^>]*>(.*?)</dialog>', manage, re.S)
+        self.assertEqual(len(dialogs), len(self.listed()))
+        for project_id, inside in dialogs:
+            self.assertEqual(re.findall(r'<form method="post" action="([^"]+)">', inside),
+                             [f"/projects/{project_id}/unregister"])
+            self.assertIn(f'name="csrf" value="{CSRF}"', inside)
+        outside = re.sub(r'<dialog\b.*?</dialog>', "", manage, flags=re.S)
+        self.assertNotIn('method="post" action="/projects/1/unregister"', outside)
         html = self.page(f"/projects/{self.project_id}/unregister")
         self.assertIn("<title>프로젝트 등록 해제 - depbee</title>", html)
         self.assertIn(' aria-current="page">프로젝트 관리</a>', html)
@@ -353,7 +316,7 @@ class UnregisterTests(ShellFixture):
                          (303, f"/projects/{self.project_id}"))  # fmt: skip
         self.assertEqual(self.listed(), [self.project_id, self.other_id])  # its old place
         for run_id in (self.scan, self.applied_run):
-            self.assertIn(f'<a href="/runs/{run_id}">#{run_id}</a>',
+            self.assertIn(f'href="/runs/{run_id}">#{run_id}</a>',
                           self.page("/projects/1/history"))  # fmt: skip
             self.page(f"/runs/{run_id}")
         self.assertIsNotNone(history.record("scan", self.project, self.report))

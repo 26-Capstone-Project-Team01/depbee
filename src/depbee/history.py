@@ -51,6 +51,7 @@ RUN_COLUMNS = (
     "id", "project_id", "kind", "created_at", "depbee_version", "base_ref", "base_lock",
     "status", "exit_code", "model_id", "model_sha256", *STATUSES,
 )  # fmt: skip
+VALID_SCORE = "typeof(item.score) IN ('real', 'integer') AND item.score BETWEEN 0 AND 1"
 SCHEMA = """
 CREATE TABLE projects (
     id INTEGER PRIMARY KEY,
@@ -644,21 +645,31 @@ def count_runs(project_id: int) -> int:
     return rows[0][0] if rows else 0
 
 
-def list_runs(project_id: int, limit: int | None = None, kind: str | None = None) -> list[dict]:
+def list_runs(
+    project_id: int, limit: int | None = None, kind: str | None = None, *, with_peak: bool = False
+) -> list[dict]:
     """A project's runs, newest first, without the stored documents; kind: only its scans or
     only its update previews (KINDS).
 
     Each run has the report's status, exit_code, model_id and model_sha256 as stored, and
-    counts per item status ({flagged, not_flagged, incomplete, removed}) for trends.
+    counts per item status ({flagged, not_flagged, incomplete, removed}) for trends. The history
+    journal also asks for the highest stored numeric score without opening each report.
     """
-    query = f"SELECT {', '.join(RUN_COLUMNS)} FROM runs WHERE project_id = ?"
+    columns = ", ".join(RUN_COLUMNS)
+    if with_peak:
+        columns += f""", (SELECT MAX(item.score) FROM results AS item
+                          WHERE item.run_id = runs.id AND {VALID_SCORE}) AS peak_score"""
+    query = f"SELECT {columns} FROM runs WHERE project_id = ?"
     parameters: tuple = (project_id,)
     if kind is not None:
         query, parameters = query + " AND kind = ?", (*parameters, kind)
     query += " ORDER BY id DESC"
     if limit is not None:
         query, parameters = query + " LIMIT ?", (*parameters, limit)
-    return [_run(row) for row in _read(query, parameters)]
+    rows = _read(query, parameters)
+    if with_peak:
+        return [{**_run(row), "peak_score": row["peak_score"]} for row in rows]
+    return [_run(row) for row in rows]
 
 
 def list_run_scores(project_id: int, limit: int = 10) -> list[dict]:
@@ -666,12 +677,12 @@ def list_run_scores(project_id: int, limit: int = 10) -> list[dict]:
     threshold of that run's stored report (None if it has none): the one a reader compares the
     peak with. Reads the stored reports of these runs alone."""
     rows = _read(
-        """SELECT recent.id, recent.created_at, recent.model_id, recent.report,
+        f"""SELECT recent.id, recent.created_at, recent.model_id, recent.report,
                   MAX(item.score) AS peak_score, COUNT(item.position) AS scored_count
            FROM (SELECT id, created_at, model_id, report FROM runs
                  WHERE project_id = ? ORDER BY id DESC LIMIT ?) AS recent
            LEFT JOIN results AS item ON item.run_id = recent.id
-                AND typeof(item.score) IN ('real', 'integer') AND item.score BETWEEN 0 AND 1
+                AND {VALID_SCORE}
            GROUP BY recent.id ORDER BY recent.id DESC""",
         (project_id, limit),
     )

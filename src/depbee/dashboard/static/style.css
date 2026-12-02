@@ -13,30 +13,30 @@
 :root {
   color-scheme: light;
   /* Ink: the text, and the ring around what is picked. */
-  --ink: #1c1912;
+  --ink: #20291f;
   /* The page, the sheets laid on it, a quiet band, a row under the pointer, a hairline and a
      firmer rule. */
-  --surface: #f6f3eb;
-  --sheet: #fffdf8;
-  --head: #efe8d7;
-  --hover: #faf6ec;
-  --line: #e4dbc5;
-  --line-2: #cbbd9a;
-  --muted: #665e4f;
+  --surface: #f6f6ee;
+  --sheet: #fffef8;
+  --head: #e9ebdf;
+  --hover: #f0f1e7;
+  --line: #d5d8cc;
+  --line-2: #8a9384;
+  --muted: #596456;
   --shadow: 0 1px 0 rgba(60, 45, 10, .07);
   --shadow-pop: 0 10px 30px rgba(28, 25, 18, .2);
   /* Honey: the brand, the filled buttons, and the open project, view, filter and candidate.
      On honey the text is ink (on-honey). */
-  --honey: #f0ae18;
-  --honey-strong: #d99a0c;
-  --honey-wash: #fcefc6;
-  --on-honey: #1c1912;
+  --honey: #f4c544;
+  --honey-strong: #e5b739;
+  --honey-wash: #f9efca;
+  --on-honey: #231e10;
   /* Verdicts: risk, hold (also what needs a decision) and pass; fail is an apply that broke. */
-  --risk: #b02e22;
+  --risk: #a5362c;
   --risk-wash: #f9e5e1;
-  --hold: #5b40a8;
+  --hold: #6347a0;
   --hold-wash: #ede8f8;
-  --pass: #1b6b4c;
+  --pass: #226447;
   --pass-wash: #e2f0e8;
   --fail: #8a4712;
   --fail-wash: #f5e8d9;
@@ -44,24 +44,24 @@
   --glyph: #ffffff;
   /* The rail is ink in both themes: its own text, a quiet line, the open item, and verdict
      colours bright enough to be read on it. */
-  --rail-bg: #1c1912;
-  --rail-ink: #f4ecd8;
-  --rail-muted: #b6aa8b;
-  --rail-line: #3a3428;
-  --rail-current: #312b1e;
-  --rail-risk: #ff7a6e;
-  --rail-hold: #b6a1ff;
-  --rail-pass: #52cc92;
+  --rail-bg: #192820;
+  --rail-ink: #f8f5e6;
+  --rail-muted: #bbc3b5;
+  --rail-line: #3b493d;
+  --rail-current: #304236;
+  --rail-risk: #ffa394;
+  --rail-hold: #d2b8ff;
+  --rail-pass: #a2dcb7;
   --rail-fail: #eea05a;
-  --rail-none: #9ca3af;
-  --rail-glyph: #0f1115;
+  --rail-none: #d4dbce;
+  --rail-glyph: #17221c;
   --sans: "depbee Noto Sans KR", "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", system-ui, sans-serif;
   /* Identifiers (package names, versions, lockfile locations, paths, hashes, exact scores):
      every character has to be told apart, as a look-alike name is how a bad package gets in.
      Hangul in one is drawn by the bundled Noto Sans KR. */
   --mono: "depbee JetBrains Mono", "depbee Noto Sans KR", "Cascadia Mono", "Cascadia Code", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", "Liberation Mono", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR", monospace;
   --hex: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
-  --rail: 15rem;
+  --rail: 14rem;
   --inspect: clamp(20rem, 28vw, 27rem);
   /* What a status cell is drawn on and with; a sheet sets its own. */
   --ground: var(--surface);
@@ -71,78 +71,78 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --ink: #e9ebef;
-    --surface: #0f1115;
-    --sheet: #171a20;
-    --head: #20242c;
-    --hover: #1b1f26;
-    --line: #2a2f38;
-    --line-2: #3b414c;
-    --muted: #9ca3af;
+    --ink: #f1f0e6;
+    --surface: #18211c;
+    --sheet: #202b24;
+    --head: #303b32;
+    --hover: #29352c;
+    --line: #455148;
+    --line-2: #838e80;
+    --muted: #b6bdaf;
     --shadow: none;
     --shadow-pop: 0 10px 30px rgba(0, 0, 0, .55);
-    --honey: #f5b82e;
-    --honey-strong: #f7c552;
-    --honey-wash: #2a2413;
-    --on-honey: #17130a;
-    --risk: #ff7a6e;
+    --honey: #f5ca52;
+    --honey-strong: #ffdb71;
+    --honey-wash: #37321f;
+    --on-honey: #231e10;
+    --risk: #ff9988;
     --risk-wash: #3a1b19;
-    --hold: #b6a1ff;
+    --hold: #c8b3fb;
     --hold-wash: #272042;
-    --pass: #52cc92;
+    --pass: #8ed5ad;
     --pass-wash: #13291f;
     --fail: #eea05a;
     --fail-wash: #33240f;
-    --glyph: #0f1115;
-    --rail-bg: #0a0b0e;
-    --rail-ink: #e9ebef;
-    --rail-muted: #8e95a1;
-    --rail-line: #20242b;
-    --rail-current: #1c2027;
-    --rail-risk: #ff7a6e;
-    --rail-hold: #b6a1ff;
-    --rail-pass: #52cc92;
+    --glyph: #101912;
+    --rail-bg: #101912;
+    --rail-ink: #f8f5e6;
+    --rail-muted: #bbc3b5;
+    --rail-line: #36433a;
+    --rail-current: #28372d;
+    --rail-risk: #ffa394;
+    --rail-hold: #d2b8ff;
+    --rail-pass: #a2dcb7;
     --rail-fail: #eea05a;
-    --rail-none: #9ca3af;
-    --rail-glyph: #0f1115;
+    --rail-none: #d4dbce;
+    --rail-glyph: #101912;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --ink: #e9ebef;
-  --surface: #0f1115;
-  --sheet: #171a20;
-  --head: #20242c;
-  --hover: #1b1f26;
-  --line: #2a2f38;
-  --line-2: #3b414c;
-  --muted: #9ca3af;
+  --ink: #f1f0e6;
+  --surface: #18211c;
+  --sheet: #202b24;
+  --head: #303b32;
+  --hover: #29352c;
+  --line: #455148;
+  --line-2: #838e80;
+  --muted: #b6bdaf;
   --shadow: none;
   --shadow-pop: 0 10px 30px rgba(0, 0, 0, .55);
-  --honey: #f5b82e;
-  --honey-strong: #f7c552;
-  --honey-wash: #2a2413;
-  --on-honey: #17130a;
-  --risk: #ff7a6e;
+  --honey: #f5ca52;
+  --honey-strong: #ffdb71;
+  --honey-wash: #37321f;
+  --on-honey: #231e10;
+  --risk: #ff9988;
   --risk-wash: #3a1b19;
-  --hold: #b6a1ff;
+  --hold: #c8b3fb;
   --hold-wash: #272042;
-  --pass: #52cc92;
+  --pass: #8ed5ad;
   --pass-wash: #13291f;
   --fail: #eea05a;
   --fail-wash: #33240f;
-  --glyph: #0f1115;
-  --rail-bg: #0a0b0e;
-  --rail-ink: #e9ebef;
-  --rail-muted: #8e95a1;
-  --rail-line: #20242b;
-  --rail-current: #1c2027;
-  --rail-risk: #ff7a6e;
-  --rail-hold: #b6a1ff;
-  --rail-pass: #52cc92;
+  --glyph: #101912;
+  --rail-bg: #101912;
+  --rail-ink: #f8f5e6;
+  --rail-muted: #bbc3b5;
+  --rail-line: #36433a;
+  --rail-current: #28372d;
+  --rail-risk: #ffa394;
+  --rail-hold: #d2b8ff;
+  --rail-pass: #a2dcb7;
   --rail-fail: #eea05a;
-  --rail-none: #9ca3af;
-  --rail-glyph: #0f1115;
+  --rail-none: #d4dbce;
+  --rail-glyph: #101912;
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -156,7 +156,7 @@ a:hover { text-decoration-thickness: 2px; }
 .masthead :focus-visible { outline-color: var(--rail-ink); }
 .masthead [aria-current]:focus-visible { box-shadow: inset 4px 0 0 var(--honey), 0 0 0 2px var(--honey); }
 h1, h2, h3, h4 { line-height: 1.3; letter-spacing: -.015em; overflow-wrap: anywhere; }
-h1 { margin: 0 0 .15rem; font-size: 1.5rem; font-weight: 800; }
+h1 { margin: 0 0 .4rem; font-size: clamp(1.8rem, 3.1vw, 3rem); font-weight: 800; letter-spacing: -.055em; }
 h2 { margin: 0 0 .5rem; font-size: 1.125rem; }
 h3 { margin: 1rem 0 .35rem; font-size: 1rem; }
 h4 { margin: .8rem 0 .25rem; font-size: .875rem; }
@@ -200,10 +200,12 @@ code { font-family: var(--mono); font-size: .9375em; overflow-wrap: anywhere; }
 .masthead .cell.pass { --mark: var(--rail-pass); }
 .masthead .cell.fail, .masthead .cell.stale { --mark: var(--rail-fail); }
 .verdict, .unknown { display: inline-flex; align-items: center; gap: .35rem; font-size: .875rem; white-space: nowrap; }
-.verdict { padding: .1rem .5rem .1rem .4rem; border-radius: 3px; background: var(--ground); color: var(--tone); font-weight: 700; --ground: var(--head); --tone: var(--muted); }
+.verdict { padding: .2rem .55rem; border-radius: .4rem; background: var(--ground); color: var(--tone); font-weight: 700; --ground: var(--head); --tone: var(--muted); }
 .verdict.risk { --ground: var(--risk-wash); --tone: var(--risk); }
 .verdict.hold { --ground: var(--hold-wash); --tone: var(--hold); }
 .verdict.pass { --ground: var(--pass-wash); --tone: var(--pass); }
+.verdict.gone { --ground: var(--risk-wash); --tone: var(--risk); }
+.verdict.fail, .verdict.stale { --ground: var(--fail-wash); --tone: var(--fail); }
 .unknown { font-weight: 600; }
 strong.known, .flag { color: var(--risk); font-weight: 700; }
 
@@ -223,6 +225,11 @@ button, input, select { color: inherit; font: inherit; }
 button, .action { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; min-height: 2.75rem; padding: .4rem .9rem; border: 1px solid var(--line-2); border-radius: 6px; background: var(--sheet); color: var(--ink); font-weight: 700; text-decoration: none; white-space: nowrap; cursor: pointer; }
 button:hover, .action:hover { border-color: var(--ink); background: var(--head); }
 button.primary, .gate form > button { border-color: var(--honey); background: var(--honey); color: var(--on-honey); }
+button.primary:not([aria-disabled=true])::after, .gate form > button:not([aria-disabled=true])::after {
+  content: ""; flex: none; width: .95em; height: .8em; background: currentColor;
+  clip-path: polygon(0 42%, 72% 42%, 43% 10%, 55% 0, 100% 50%, 55% 100%, 43% 90%, 72% 58%, 0 58%);
+}
+button:not([aria-disabled=true]):active, .action:active { box-shadow: inset 0 0 0 1px currentColor; }
 button.primary:hover, .gate form > button:hover { border-color: var(--honey-strong); background: var(--honey-strong); }
 /* A request is running (app.js): the button that sent it says so, and every button that would
    send another is set aside until the answer comes. The ring turns only where motion is wanted. */
@@ -261,13 +268,12 @@ body.start { display: grid; grid-template-columns: minmax(0, 1fr); place-items: 
 .masthead a { text-decoration: none; }
 .brand { display: inline-flex; align-items: center; gap: .55rem; min-height: 2.75rem; }
 .wordmark { font-size: 1.25rem; font-weight: 800; letter-spacing: -.03em; }
-.brand-note, .rail-title { display: none; }
+.brand-note, .rail-title, .rail-label { display: none; }
 /* The brand: three cells of a comb, one honey, one outlined, one ink. */
 .comb { position: relative; flex: none; width: 1.75rem; height: 1.75rem; }
 .comb span { position: absolute; width: .82rem; height: .95rem; background: var(--honey); clip-path: var(--hex); }
-.comb span:nth-child(2) { left: .93rem; background: var(--rail-ink); }
-.comb span:nth-child(2)::after { content: ""; position: absolute; inset: 1.5px; background: var(--rail-bg); clip-path: var(--hex); }
-.comb span:nth-child(3) { top: .78rem; left: .465rem; background: var(--rail-ink); }
+.comb span:nth-child(2) { left: .77rem; top: .44rem; }
+.comb span:nth-child(3) { top: .88rem; }
 /* A question mark that opens an explanation (popover, no script). The button is a target a
    finger can hit around a small ring. A browser without popovers ignores the attribute and
    shows the explanation in place, so nothing here hides a popover itself. */
@@ -284,7 +290,7 @@ body.start { display: grid; grid-template-columns: minmax(0, 1fr); place-items: 
 /* The rail's icons: the way home, the theme and the question mark. Each is a target a finger can
    hit around a sign drawn in the rail's ink, and has its name in words (base.html). */
 .home svg, .theme svg { display: block; width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
-.aux .home { justify-content: center; width: 2.75rem; padding: 0; }
+.aux .home { gap: .45rem; }
 /* The rail's foot: the theme and the question mark. On the bar it is always the right end of a
    row, so that the bubble, which opens leftwards from it, stays inside the page: the end of the
    open project's row on a narrow page (order: drawn after the projects, which take the room that
@@ -292,8 +298,8 @@ body.start { display: grid; grid-template-columns: minmax(0, 1fr); place-items: 
    (below, at 80rem). */
 .rail-foot { display: flex; align-items: center; gap: .25rem; order: 1; margin-left: auto; }
 .theme { display: flex; margin: 0; }
-.theme button, .rail-help .help { width: 2.75rem; height: 2.75rem; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--rail-ink); }
-.theme button:hover, .rail-help .help:hover { border: 0; background: var(--rail-current); color: var(--rail-ink); }
+.theme button, .guide-link { width: 2.75rem; height: 2.75rem; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--rail-ink); }
+.theme button:hover, .guide-link:hover { border: 0; background: var(--rail-current); color: var(--rail-ink); }
 .theme button[aria-disabled=true] { background: transparent; color: var(--rail-muted); }
 /* One theme button is drawn: the one that turns the page to the theme it does not have now, the
    system's while nothing is chosen. The conditions are those of the dark tokens above. */
@@ -304,25 +310,12 @@ body.start { display: grid; grid-template-columns: minmax(0, 1fr); place-items: 
 }
 :root[data-theme="dark"] .theme .to-light { display: inline-flex; }
 :root[data-theme="dark"] .theme .to-dark { display: none; }
-/* The question mark's bubble: what a verdict does not promise and who can open this address.
-   It shows while the pointer or the focus is on the question mark or on the bubble itself, which
-   touches the button so that the pointer can move onto it; Escape puts it away (app.js adds
-   shut). On the bar it opens under the button, kept inside the page's width. */
-.rail-help { position: relative; display: flex; }
-.bubble { display: none; position: absolute; top: 100%; right: 0; z-index: 3; width: min(21rem, calc(100vw - 1.5rem)); padding: .8rem 1rem .85rem; border: 1px solid var(--line-2); border-radius: 8px; background: var(--sheet); color: var(--ink); box-shadow: var(--shadow-pop); font-size: .875rem; line-height: 1.55; }
-.rail-help:hover .bubble, .rail-help:focus-within .bubble { display: block; }
-.rail-help.shut .bubble { display: none; }
-.bubble p { max-width: none; margin: 0; }
-.bubble p:first-child { font-weight: 700; }
-.bubble p + p { margin-top: .45rem; color: var(--muted); }
 /* On the page before the first project the foot is the page's bottom left, in ink on honey,
    and the bubble opens above the question mark. */
 .start .rail-foot { position: fixed; bottom: .75rem; left: .75rem; margin: 0; padding: 0; background: none; }
-.start .theme button, .start .rail-help .help { color: var(--on-honey); }
-.start .theme button:hover, .start .rail-help .help:hover { background: var(--honey-strong); color: var(--on-honey); }
+.start .theme button, .start .guide-link { color: var(--on-honey); }
+.start .theme button:hover, .start .guide-link:hover { background: var(--honey-strong); color: var(--on-honey); }
 .start .theme button[aria-disabled=true] { background: transparent; color: var(--on-honey); opacity: .55; }
-.start .rail-help { position: static; }
-.start .bubble { position: absolute; top: auto; right: auto; bottom: 100%; left: 0; }
 .tabs { flex: 1 1 15rem; min-width: 0; }
 .tabs ul { display: flex; gap: .25rem; max-width: none; margin: 0; padding: 0; list-style: none; }
 .tabs li { display: none; min-width: 0; }
@@ -343,10 +336,19 @@ body.start { display: grid; grid-template-columns: minmax(0, 1fr); place-items: 
 .tab:hover, .aux a:hover { background: var(--rail-current); --ground: var(--rail-current); }
 .tab, .aux a { border-radius: 6px; }
 .tab[aria-current], .aux a[aria-current] { background: var(--rail-current); box-shadow: inset 0 -3px 0 var(--honey); font-weight: 800; --ground: var(--rail-current); }
+.aux a[aria-current] { background: var(--honey); color: var(--on-honey); }
 .aux { display: flex; flex-wrap: wrap; gap: .25rem; }
 .aux a { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.75rem; padding: .3rem .5rem; font-size: .8125rem; font-weight: 600; }
 /* Project management is where a project is added: a drawn plus, the link's name stays its text. */
 .aux .manage::before { content: ""; width: .7rem; height: .7rem; background: linear-gradient(currentColor, currentColor) 50% / 100% 2px no-repeat, linear-gradient(currentColor, currentColor) 50% / 2px 100% no-repeat; }
+@media (max-width: 45.99rem) {
+  .masthead { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .15rem .5rem; }
+  .masthead .brand { grid-row: 1; justify-self: start; }
+  .masthead .rail-foot { grid-column: 2; grid-row: 1; }
+  .masthead .aux { grid-column: 1 / -1; grid-row: 2; }
+  .masthead .tabs { grid-column: 1 / -1; }
+  .masthead .tabs:not(:has(.here)) { display: none; }
+}
 main { max-width: 104rem; padding: 1rem .75rem 1.5rem; }
 
 /* The head of a project's views, and the way back from a page under them. */
@@ -404,30 +406,6 @@ main { max-width: 104rem; padding: 1rem .75rem 1.5rem; }
 .search-box::after { content: ""; position: absolute; top: 50%; left: 1.35rem; width: .4rem; height: 2px; margin-top: .25rem; background: var(--muted); transform: rotate(45deg); pointer-events: none; }
 .state { max-width: none; margin: .75rem 0 0; padding: .55rem .8rem; border-left: 3px solid var(--ink); background: var(--head); font-size: .9375rem; }
 .filter-summary { font-size: .875rem; }
-/* The direct and indirect split above the packages list (dep_split.html): two keys over the two
-   ends of one bar. Direct is solid ink and indirect is hatched, in the key's swatch and in the
-   bar, so the two differ without colour and in both themes. The bar's own ground is the hatch;
-   the direct share is drawn over it. A key is a link that lists its kind alone: honey under an
-   ink border while it does, as every picked thing is. */
-.dep-split { margin-top: .6rem; }
-.dep-keys { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .5rem; }
-.dep-key { display: flex; flex-wrap: wrap; align-items: baseline; align-content: flex-start; gap: .1rem .4rem; min-height: 2.75rem; padding: .3rem .5rem; border: 1px solid transparent; border-radius: 6px; text-decoration: none; }
-.dep-key.nested { justify-content: flex-end; text-align: right; }
-a.dep-key:hover { border-color: var(--line-2); background: var(--hover); }
-a.dep-key .dep-name { text-decoration: underline; text-underline-offset: .2em; }
-.dep-key[aria-current] { border-color: var(--ink); background: var(--honey-wash); }
-.dep-swatch { align-self: center; flex: none; width: .75rem; height: .75rem; border: 1.5px solid var(--ink); border-radius: 2px; background: var(--ink); }
-.nested .dep-swatch { background: repeating-linear-gradient(-45deg, var(--ink) 0 1.5px, var(--sheet) 1.5px 4px); }
-.dep-name { font-size: .9375rem; font-weight: 700; }
-.dep-count { font: 800 1.25rem/1.1 var(--mono); font-variant-numeric: tabular-nums; }
-.dep-unit { margin-left: .1em; font: 700 .875rem/1 var(--sans); }
-.dep-share { color: var(--muted); font: 700 .8125rem/1 var(--mono); font-variant-numeric: tabular-nums; }
-.dep-means { flex-basis: 100%; color: var(--muted); font-size: .8125rem; }
-.dep-bar { display: block; width: 100%; height: .875rem; margin-top: .25rem; border: 1.5px solid var(--ink); border-radius: 3px; background: repeating-linear-gradient(-45deg, var(--muted) 0 1.5px, var(--sheet) 1.5px 6px); color: var(--ink); }
-.dep-bar .direct { fill: currentColor; }
-.dep-bar .gap { fill: var(--sheet); }
-.dep-split.none .dep-bar { border-style: dashed; border-color: var(--muted); background: none; }
-/* The line under the bar and its question mark, which keeps its size without making the line taller. */
 .dep-basis { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem; max-width: none; margin: .35rem 0 0; }
 .dep-basis .help { flex: none; margin: -.65rem -.5rem -.65rem 0; }
 .reading { max-width: none; }
@@ -517,12 +495,6 @@ ul.detectors { margin: .3rem 0 0; padding: 0; color: var(--muted); font-size: .8
 .decision { display: flex; align-items: center; gap: .5rem; margin: 0; color: var(--tone); font-size: 1.375rem; font-weight: 800; line-height: 1.3; letter-spacing: -.02em; }
 .decision .cell { width: 1.25rem; height: 1.44rem; }
 .why { margin: .3rem 0 0; }
-/* One tile per detector, side by side; the ML tile's gauge is the score from 0 to 1 with a
-   tick at the threshold, filled in the risk colour at or over it. */
-.inspector .detectors { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; max-width: none; margin: .6rem 0 .2rem; }
-.inspector .detectors div { display: flex; flex-direction: column; gap: .2rem; min-width: 0; padding: .45rem .55rem; border: 1px solid var(--line); border-radius: 6px; }
-.inspector .detectors dt { color: var(--muted); font-size: .75rem; font-weight: 600; }
-.inspector .detectors dd { margin: 0; font-size: .875rem; line-height: 1.35; }
 .inspector .detectors dd .cell { margin-right: .3rem; vertical-align: -.2em; }
 .inspector .detectors .score { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .gauge { display: block; width: 100%; height: .5rem; margin-top: .15rem; overflow: visible; }
@@ -579,10 +551,7 @@ ul.detectors { margin: .3rem 0 0; padding: 0; color: var(--muted); font-size: .8
 .previews > li > a { font-weight: 700; }
 
 /* Project management: adding a project, compact, and the registered ones. */
-.desk { display: grid; gap: 1.5rem 2rem; align-items: start; margin-top: 1rem; }
-.desk > section { min-width: 0; margin-top: 0; }
 .add { padding: 1.1rem 1.25rem 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--sheet); box-shadow: var(--shadow); }
-.first .add h2 { font-size: 1.5rem; font-weight: 800; }
 .lead { margin: 0 0 .9rem; }
 .add form { margin-top: .8rem; }
 .add .primary { gap: .6rem; width: 100%; max-width: 20rem; min-height: 3rem; }
@@ -592,7 +561,6 @@ ul.detectors { margin: .3rem 0 0; padding: 0; color: var(--muted); font-size: .8
 .projects { display: grid; gap: .75rem; max-width: none; margin: .75rem 0 0; padding: 0; list-style: none; }
 .projects li { padding: .9rem 1.1rem 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--sheet); box-shadow: var(--shadow); --ground: var(--sheet); }
 .projects h3 { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .55rem; margin: 0; }
-.project-state { color: var(--muted); font-family: var(--sans); font-size: .8125rem; font-weight: 600; }
 .projects details { max-width: none; }
 .latest { display: flex; flex-wrap: wrap; gap: .4rem 1.5rem; max-width: none; margin: .6rem 0; }
 .latest dt { font-size: .8125rem; }
@@ -614,9 +582,19 @@ ul.detectors { margin: .3rem 0 0; padding: 0; color: var(--muted); font-size: .8
 .unregister-actions button:hover { border-color: var(--risk); background: var(--risk-wash); }
 
 /* The model page: what decides a verdict first, then what identifies the model. */
-.model-sheet { padding: 1rem 1.1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--sheet); box-shadow: var(--shadow); }
+.model-sheet { max-width: 58rem; padding: 1rem 1.1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--sheet); box-shadow: var(--shadow); }
 .model-sheet h2 { font-family: var(--mono); }
-.identity { max-width: none; }
+.model-sheet .identity { display: grid; grid-template-columns: minmax(8rem, 28%) minmax(0, 1fr); gap: 0; max-width: none; }
+.identity dt, .identity dd { padding: .65rem .25rem; border-top: 1px solid var(--line); margin: 0; }
+.guide-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1rem; max-width: 66rem; margin-top: 1.5rem; }
+.guide-cards section { margin: 0; padding: 1.15rem 1.25rem; border: 1px solid var(--line); border-radius: .65rem; background: var(--sheet); }
+.guide-cards h2 { margin-bottom: .7rem; }
+.guide-cards p:last-child { margin-bottom: 0; }
+.console-note { margin-top: 2rem; padding-top: .9rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .8125rem; }
+.console-note p { margin: .15rem 0; }
+.guide-link { text-decoration: none; }
+.guide-link[aria-current] { box-shadow: inset 0 -2px var(--honey); }
+
 .identity dd { font-family: var(--mono); font-size: .8125rem; }
 
 /* A report: the overall result, then each item with what was found beside what was scored. */
@@ -647,7 +625,6 @@ ul.detectors { margin: .3rem 0 0; padding: 0; color: var(--muted); font-size: .8
 .result-title .ident { font: 700 1rem/1.4 var(--mono); }
 .result-title .move { color: var(--muted); font: 600 .875rem/1.4 var(--mono); }
 .result .ident { font-family: var(--mono); font-size: .875rem; }
-.score-history .score { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .evidence { display: grid; gap: 1rem 2rem; }
 .evidence > * { min-width: 0; }
 .side { margin: 0 0 .5rem; padding-bottom: .25rem; border-bottom: 2px solid var(--ink); font-size: .8125rem; font-weight: 700; }
@@ -666,7 +643,6 @@ ul.detectors { margin: .3rem 0 0; padding: 0; color: var(--muted); font-size: .8
   .stack th, .stack td { display: block; padding: 0; border: 0; }
   .stack td[data-label]::before { content: attr(data-label) " "; color: var(--muted); font-size: .8125rem; }
   .scroll .stack { min-width: 0; }
-  .score-history tr { grid-template-columns: minmax(0, 1fr); }
   .packages tbody th { grid-area: 1 / 1; }
   .packages tbody tr:not(.inspect) { padding-right: 2rem; }
   /* The picked row is a block here: its honey edge runs down the whole of it. */
@@ -699,7 +675,7 @@ ul.detectors { margin: .3rem 0 0; padding: 0; color: var(--muted); font-size: .8
   #candidate-evidence:target .when-closed { display: none; }
 }
 @media (min-width: 46rem) {
-  main { padding: 1.5rem 1.5rem 2rem; }
+  main { padding: clamp(1.5rem, 2.8vw, 3rem); }
   .masthead { padding-inline: 1.5rem; }
   .views a { flex: none; padding-inline: .5rem; }
   .aux a { padding-inline: .7rem; font-size: .875rem; }
@@ -732,8 +708,6 @@ ul.detectors { margin: .3rem 0 0; padding: 0; color: var(--muted); font-size: .8
   html { scroll-padding-block: 1.5rem; }
 }
 @media (min-width: 60rem) {
-  .desk { grid-template-columns: minmax(0, 22rem) minmax(0, 1fr); }
-  .desk.first { grid-template-columns: minmax(0, 26rem); }
   .evidence { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
 }
 /* Wide: the inspector is a panel beside the list, and its cell under the picked row has no
@@ -755,25 +729,19 @@ ul.detectors { margin: .3rem 0 0; padding: 0; color: var(--muted); font-size: .8
      focus stops above it (scroll-padding). */
   .masthead { position: sticky; top: 0; flex-flow: column nowrap; align-items: stretch; gap: 0; height: 100vh; padding: 1.1rem .75rem 0; overflow-y: auto; border-right: 1px solid var(--rail-line); border-bottom: 0; scroll-padding-block: 1rem 4.75rem; }
   .brand, .aux { flex: none; }
-  /* Home stands beside the brand, at the rail's top right. */
-  .brand { flex-wrap: wrap; gap: .1rem .6rem; padding: 0 3rem 1.1rem .35rem; }
-  .aux .home { position: absolute; top: 1.1rem; right: .75rem; }
-  .aux .home[aria-current] { box-shadow: inset 0 -3px 0 var(--honey); }
+  .brand { flex-wrap: wrap; gap: .1rem .6rem; padding: .5rem .5rem 1.4rem; }
   /* Written before the projects, drawn after them: the bottom left of the page. */
   .rail-foot { position: sticky; bottom: 0; order: 1; margin: auto 0 0; padding: .5rem 0 .75rem; background: var(--rail-bg); }
-  /* The bubble opens over the page, above the question mark: fixed, so that the rail, which
-     scrolls, does not cut it. Its left is where the button is. */
-  .bubble { position: fixed; top: auto; right: auto; bottom: 3.5rem; }
-  .wordmark { font-size: 1.375rem; }
-  .brand-note { display: block; flex-basis: 100%; color: var(--rail-muted); font-size: .8125rem; }
+  .wordmark { font: 800 1.75rem/1.25 var(--mono); letter-spacing: -.07em; }
+  .rail-label { display: block; margin: 0 .75rem .3rem; color: var(--rail-muted); font-size: .8125rem; font-weight: 600; }
   .rail-title { display: block; margin: 0 .35rem .35rem; color: var(--rail-muted); font-size: .8125rem; font-weight: 600; }
   .tabs { flex: none; }
   .tabs ul { flex-direction: column; gap: 2px; }
   .tabs li { display: block; }
   .tab { padding: .45rem .6rem .5rem .8rem; }
-  .tab[aria-current], .aux a[aria-current] { box-shadow: inset 4px 0 0 var(--honey); }
+  .tab[aria-current] { box-shadow: inset 4px 0 0 var(--honey); }
   .aux { flex-direction: column; margin: 0 0 .9rem; padding-bottom: .9rem; border-bottom: 1px solid var(--rail-line); }
-  .aux a { padding-left: .8rem; }
+  .aux a { justify-content: flex-start; padding-left: .8rem; }
   main { grid-column: 2; }
 }
 @media (prefers-reduced-motion: no-preference) {

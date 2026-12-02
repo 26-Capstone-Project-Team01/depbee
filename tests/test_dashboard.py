@@ -440,12 +440,37 @@ class PageTests(DashboardFixture):
         self.assertFalse(crosses((21, 0), (21, 30), box))  # beside it
         self.assertFalse(crosses((0, 30), (9, 0), box))  # ends before it
 
-    def test_the_history_view_draws_the_chart_above_the_table(self):
+    def test_journal_keeps_old_peak_scores_and_groups_runs_by_utc_date(self):
+        report = self.scan_with(0.27)
+        ids = [self.record(report) for _ in range(13)]
+        with contextlib.closing(sqlite3.connect(self.db)) as db:
+            db.execute("UPDATE runs SET created_at = '2026-11-30T23:40:00Z'")
+            db.execute("UPDATE runs SET created_at = '2026-12-02T00:30:00+09:00' WHERE id = ?",
+                       (ids[-1],))
+            # Legacy and out-of-range values have no numeric peak. Stored zero does.
+            for run_id, score in zip(ids[:3], ("unknown", 1.2, 0), strict=True):
+                db.execute("UPDATE results SET score = ? WHERE run_id = ?", (score, run_id))
+            db.commit()
+        html = self.page("/projects/1/history")
+        journal = html.split('<section class="history-journal"', 1)[1].split("</section>", 1)[0]
+        self.assertEqual(re.findall(r'<h3 class="journal-date">([^<]+)</h3>', journal),
+                         ["2026-12-01", "2026-11-30"])
+        self.assertIn("15:30 UTC", journal)
+        self.assertEqual([int(i) for i in re.findall(r'href="/runs/(\d+)"', journal)], ids[::-1])
+        entries = re.findall(r'<li>\s*<div class="journal-heading".*?</li>', journal, re.S)
+        self.assertIn("점수 없음", entries[-1])
+        self.assertIn("점수 없음", entries[-2])
+        self.assertIn('<span class="score">0</span>', entries[-3])
+        self.assertNotIn("점수 없음", entries[-4])
+        self.assertEqual(len(history.list_run_scores(1)), 10)
+
+    def test_the_history_view_draws_the_chart_and_dates_the_journal(self):
         history.register_project(self.project)
         history.record("scan", self.project, self.scan_with(0.9))
         one = self.page("/projects/1/history")
-        self.assertNotIn('class="score-chart"', one)  # one run: the table alone
-        self.assertIn('class="score-history"', one)
+        self.assertNotIn('class="score-chart"', one)  # one run: the journal alone
+        self.assertNotIn('class="score-history"', one)
+        self.assertIn('class="history-journal"', one)
         history.record("scan", self.project, self.scan_with(0.1))
         html = self.page("/projects/1/history")
         self.assertRegex(
@@ -453,7 +478,7 @@ class PageTests(DashboardFixture):
         )
         self.assertLess(
             html.index('class="score-chart"'),
-            html.index('<table class="stack">', html.index("score-history")),
+            html.index('<section class="history-journal"'),
         )
         self.assertNotIn("<meter", html)
         # Never drawn smaller than its own size: a narrow page scrolls it inside its box.
@@ -508,7 +533,10 @@ class PageTests(DashboardFixture):
                      "<dd>0.900 (기준 이상, 참고값)</dd>"):  # fmt: skip
             self.assertIn(line, text)
         self.assertNotIn("미적중", text)
-        self.assertIn("이 보고서에는 provenance가 없어", self.page("/model"))
+        model = self.page("/model")
+        self.assertIn("이 보고서에는 provenance가 없어", model)
+        for field in ("model_sha256", "manifest_sha256"):
+            self.assertIn(f"<dt>{field}</dt><dd>보고서에 기록 없음</dd>", model)
         rules = Rules((rule("hit"), rule("failed", "R2", detail="t")))
         text = self.page(f"/runs/{self.record(self.scan_with(0.1, rules=rules))}")
         self.assertIn("<dd>연결된 탐지기 실패</dd>", text)
@@ -531,8 +559,9 @@ class PageTests(DashboardFixture):
         self.save_locks()
         history.register_project(self.project)
         text = self.page("/projects/1")
-        # The direct and the indirect count of the split above the list (dep_split.html).
-        self.assertEqual(re.findall(r'<strong class="dep-count">(\d+)<', text), ["1", "1"])
+        # The counts in the scope controls are for the entire lockfile.
+        scope = text.split('<nav class="scope-counts"', 1)[1].split("</nav>", 1)[0]
+        self.assertEqual(re.findall(r"<strong>(\d+)<small>", scope), ["2", "1", "1"])
         self.assertIn(("inner", "간접 의존성", "", "node_modules/example/node_modules/inner", "2.0.0"),
                       [row[:5] for row in package_rows(text)])  # fmt: skip
         for url in ("/projects/2", "/projects/2/updates", "/projects/2/history", "/runs/1",
@@ -617,16 +646,16 @@ class PageTests(DashboardFixture):
             "app.js", "check.css", "fonts/JetBrainsMono-depbee.woff2",
             "fonts/NotoSansKR-depbee.woff2",
             "fonts/OFL-JetBrainsMono.txt", "fonts/OFL-NotoSansKR.txt", "fonts/coverage.txt",
-            "overview.css", "style.css"])  # fmt: skip
+            "overview.css", "style.css", "workbench.css"])  # fmt: skip
         files = [*package_dir.glob("templates/*.html"),
                  *(p for p in static.glob("*") if p.is_file())]  # fmt: skip
         self.assertEqual(sorted(p.name for p in files), [
             "app.js", "applied.html", "apply_lines.html", "base.html", "check.css",
-            "check.html", "confirm.html", "counts.html", "dep_split.html", "error.html", "foot.html", "history.html", "inspector.html", "model.html",
+            "check.html", "confirm.html", "counts.html", "dep_split.html", "error.html", "foot.html", "help.html", "history.html", "inspector.html", "model.html",
             "overview.css", "overview.html", "preview.html", "project.html",
             "project_head.html", "projects.html", "report.html", "run.html", "scanned.html",
             "score_history.html", "start.html", "style.css", "trail.html", "unregister.html",
-            "updates.html"])  # fmt: skip
+            "unregister_sheet.html", "updates.html", "workbench.css"])  # fmt: skip
         for path in files:
             self.assertIsNone(re.search(r"https?:|//", path.read_text("utf-8")), path.name)
         # The bundled fonts, their licences and the list of what they cover; nothing else.
@@ -785,32 +814,22 @@ class ConsoleTests(DashboardFixture):
     def test_without_a_project_the_first_page_is_one_button_that_adds_it(self):
         for url in ("/", "/?manage=1"):  # nothing to manage yet: the same page
             html = self.page(url)
-            elements = Elements(html).found
-            body = elements[[tag for tag, _ in elements].index("body") :]
-            # One form with one button, and nothing of the console around it: no bar, no
-            # heading, no count, no chart, no link. After it only what every page has at
-            # its bottom left, the theme and the question mark (test_dashboard_shell).
-            foot = [tag for tag, _ in body].index("div")
-            self.assertEqual(body[foot][1], {"class": "rail-foot"})
-            self.assertEqual(body[-1], ("p", {"class": "visually-hidden", "id": "live",
-                                              "role": "status", "aria-live": "polite"}))  # fmt: skip
-            body = [*body[:foot], body[-1]]
-            self.assertEqual([tag for tag, _ in body],
-                             ["body", "main", "form", "input", "button", "p", "p"], url)  # fmt: skip
-            self.assertEqual(body[0][1], {"class": "start"})
-            self.assertEqual(body[2][1], {"method": "post", "action": "/projects/pick"})
-            self.assertEqual(body[3][1], {"type": "hidden", "name": "csrf", "value": CSRF})
-            self.assertEqual(body[4][1]["type"], "submit")
-            self.assertEqual(body[4][1]["data-busy-label"], "폴더 선택 창을 확인하세요…")
-            self.assertIn(">프로젝트 추가</button>", html)
-            # What else the page says is for a screen reader only: what the button opens, and
-            # the line the script speaks through.
-            self.assertEqual([attrs["class"] for tag, attrs in body if tag == "p"],
-                             ["visually-hidden"] * 2)  # fmt: skip
-            self.assertEqual(body[4][1]["aria-describedby"], body[5][1]["id"])
-            self.assertIn("npm 프로젝트 폴더를 이 PC에서 고릅니다.", html)
-            for absent in ("등록한 프로젝트", "프로젝트 0개", "<header", "<nav", "<h1", "<a "):
-                self.assertNotIn(absent, html)
+            main = html.split('<main id="main">', 1)[1].split('</main>', 1)[0]
+            elements = Elements(main).found
+            self.assertIn('<section class="start-card" aria-labelledby="first-title">', main)
+            self.assertIn('<h1 id="first-title">첫 프로젝트 열기</h1>', main)
+            self.assertIn('<code>package-lock.json</code>', main)
+            self.assertIn('이 PC의 다른 계정과 프로그램도', main)
+            self.assertEqual([attrs for tag, attrs in elements if tag == "form"],
+                             [{"method": "post", "action": "/projects/pick"}])
+            self.assertEqual([attrs for tag, attrs in elements if tag == "input"],
+                             [{"type": "hidden", "name": "csrf", "value": CSRF}])
+            [button] = [attrs for tag, attrs in elements if tag == "button"]
+            self.assertEqual(button["aria-describedby"], "start-hint")
+            self.assertEqual(button["data-busy-label"], "폴더 선택 창을 확인하세요…")
+            self.assertIn('>프로젝트 추가</button>', main)
+            self.assertNotIn("masthead", html)
+            self.assertNotIn("프로젝트 0개", html)
             self.assertIn("<title>프로젝트 추가 - depbee</title>", html)
         self.assertFalse(self.db.exists())  # looking creates no history
         # Every page names the tab icon: a browser then never asks for /favicon.ico.
@@ -865,8 +884,8 @@ class ConsoleTests(DashboardFixture):
         for view, mark in marks.items():
             html = self.page(f"/projects/{flagged}{view}")
             self.assertEqual(self.tab(html, flagged)[0], mark, view)
-            # The rail tab and the view link; the packages view also marks its list tab.
-            self.assertEqual(html.count("aria-current="), 3 if view == "" else 2, view)
+            # The rail tab and the view link; the packages view also marks its scope and status tab.
+            self.assertEqual(html.count("aria-current="), 4 if view == "" else 2, view)
             self.assertEqual(self.tab(html, passed)[0], "", view)
         html = self.page(f"/runs/{run}")
         self.assertEqual(self.tab(html, flagged)[0], ' aria-current="true"')
@@ -1154,6 +1173,7 @@ class CandidateTests(DashboardFixture):
         self.assertIn("전체 업데이트 검사에서 후보 1개를 찾았습니다.", html)
         cells = self.cells(html)
         candidate = cells["node_modules/example"]
+        self.assertIn('<strong class="candidate-version">1.2.0</strong>', html)
         self.assertIn('<span class="visually-hidden">: example, node_modules/example, 후보 버전 1.2.0, '
                       "검사 근거 열기</span>", candidate)  # fmt: skip
         # Whether the candidate could be applied, as the update gate decides it: an ML hit that
@@ -1538,7 +1558,7 @@ class CandidateTests(DashboardFixture):
         )
         self.assertIn('<input type="hidden" name="show" value="candidates">', on)
         self.assertIn('name="q" maxlength="214" value="e"', on)
-        self.assertIn('<option value="direct" selected>직접 의존성</option>', on)
+        self.assertIn('<input type="hidden" name="scope" value="direct">', on)
         self.assertIn(f'검색 결과 <strong>1개</strong>. <a href="{url}">필터 초기화</a>', on)
         self.assertEqual(listed(on), ["example"])
         self.assertIn(f'href="{url}?q=e&amp;scope=direct&amp;show=candidates&amp;item={run}.0'
@@ -1580,7 +1600,7 @@ class CandidateTests(DashboardFixture):
 
 
 class SecurityTests(DashboardFixture):
-    URLS = ("/", "/?manage=1", "/model", "/static/style.css", "/static/overview.css",
+    URLS = ("/", "/?manage=1", "/model", "/help", "/static/style.css", "/static/overview.css", "/static/workbench.css",
             "/static/app.js", "/static/icon.svg", "/projects/1", "/projects/1/updates",
             "/projects/1/history", "/runs/1")  # fmt: skip
 
@@ -2024,8 +2044,9 @@ class EscapeTests(DashboardFixture):
             shown += [(text, named), (text, nested)]
         self.save_locks()
         html = self.page("/projects/1")
-        self.assertEqual(re.findall(r'<strong class="dep-count">(\d+)<', html),
-                         ["0", str(len(shown) + 1)])  # fmt: skip
+        scope = html.split('<nav class="scope-counts"', 1)[1].split("</nav>", 1)[0]
+        total = str(len(shown) + 1)
+        self.assertEqual(re.findall(r"<strong>(\d+)<small>", scope), [total, "0", total])
         for name, location in shown:
             with self.subTest(name=name):
                 # Present, as _clean then HTML escaping made it: the row was really rendered.
@@ -2349,7 +2370,7 @@ class ScreenFixture(DashboardFixture):
         html = response.text
         self.assertEqual(response.status_code, status, html)
         assert_one_script(self, html)
-        said = f'<p class="warning">{self.app.RAIL_UNREAD}</p>\n'
+        said = f'<p class="warning">{self.app.RAIL_UNREAD}</p>'
         main = main_of(html)
         self.assertEqual((html.count(self.app.RAIL_UNREAD), main.count(said)), (1, 1))
         self.assertNotIn("rail-title", html)
@@ -2644,6 +2665,9 @@ class CheckFlowTests(ScreenFixture):
         self.assertEqual(asked.status_code, 200)
         assert_one_script(self, asked.text)
         html = main_of(asked.text)
+        steps = html.split('<ol class="confirm-sequence">', 1)[1].split("</ol>", 1)[0]
+        headings = re.findall(r'<li>\s*<h2>([^<]+)</h2>', steps)
+        self.assertEqual(headings, ["프로젝트", "npm에 넘길 대상: 직접 의존성 2개", "검사와 반영"])
         # What the npm call is given, and each name that was left out with its reason: one
         # package.json does not declare, one it declares as a peer only, and text that is no name.
         self.assertEqual(self.lists(html), [
@@ -3059,6 +3083,7 @@ class PreviewOpensTests(ScreenFixture):
         "lockfile 변경 검사(scan)": "lockfile 변경 검사 중…",
         "고른 방식으로 프로젝트에 반영": "반영 중…",
         "프로젝트 폴더 선택": "폴더 선택 창을 확인하세요…",
+        "프로젝트 추가": "폴더 선택 창을 확인하세요…",
     }
 
     # The buttons that ask for an update check. None is marked as running: each opens the
@@ -3252,7 +3277,7 @@ class PreviewOpensTests(ScreenFixture):
         run = history.list_runs(self.project_id, 1)[0]["id"]
         html = self.page(self.way_out(self.page(self.send(f"q=ex&scope=direct&item={run}.0")))[1])
         self.assertIn('value="ex" placeholder="패키지 검색">', html)
-        self.assertIn('<option value="direct" selected>', html)
+        self.assertIn('<input type="hidden" name="scope" value="direct">', html)
         self.assertIn('<a class="pick" id="picked" aria-current="true"', html)
         self.assertEqual(self.apply_preview.call_count, 0)
         self.assertEqual(history.list_applies(self.project_id), [])
@@ -3409,6 +3434,9 @@ class PreviewOpensTests(ScreenFixture):
                 if label in self.CHECKING:
                     found.setdefault(label, set()).add(name)
                     continue
+                if name == "manage" and label == "project 등록 해제":
+                    self.assertIn(button, html.split('<dialog class="remove-modal"', 1)[1].split("</dialog>", 1)[0])
+                    continue
                 self.assertRegex(button, r'>검색</button>|name="theme"|class="help"', name)
             visible = unescape(re.sub(r"<[^>]+>", " ", html))
             for word in ("검사만", "후보 확인", "업데이트 확인", "패키지 확인", "후보 다시 확인",
@@ -3487,6 +3515,8 @@ class ScanScreenTests(ScreenFixture):
                 self.assertEqual(response.status_code, 200)
                 self.assertIn(self.app.SCAN_NOT_RECORDED, response.text)
                 self.assertIn("검사 결과: ", response.text)
+                self.assertLess(response.text.index("검사 결과: "),
+                                response.text.index(self.app.SCAN_NOT_RECORDED))
                 self.assertNotIn("/runs/", response.text)
                 self.assertIn(f'href="/projects/{self.project_id}"', response.text)
         self.assertEqual(history.list_runs(self.project_id), [])
@@ -3635,6 +3665,9 @@ class GateDisplayTests(ScreenFixture):
         html = self.page(f"/previews/{self.preview_id()}")
         self.assert_form(html, True)
         self.assertIn("<strong>확인이 필요한 항목 1개:</strong>", html)
+        gate = html.split('id="apply"', 1)[1]
+        self.assertLess(gate.index("확인이 필요한 항목"), gate.index("<dt>원본 백업</dt>"))
+        self.assertLess(gate.index("<dt>원본 백업</dt>"), gate.index("<legend>반영 방식</legend>"))
         self.assertIn("<li>[위험] example@1.1.0 (node_modules/example): ML 위험 점수 기준 이상; "
                       "기지 악성 목록 미확인; ML 위험 점수 0.900</li>", html)  # fmt: skip
         self.assertIn('name="confirm" value="yes" required> <label for="confirm">위 1개 항목을 '
@@ -3742,6 +3775,11 @@ class ApplyScreenTests(ScreenFixture):
         self.assertIn("업데이트 반영: 반영함", response.text)
         self.assertIn(f"원본 백업: {BACKUP}", response.text)
         self.assertIn(self.app.APPLY_NOT_RECORDED, response.text)
+        self.assertLess(response.text.index("업데이트 반영: 반영함"),
+                        response.text.index(f"원본 백업: {BACKUP}"))
+        self.assertLess(response.text.index(f"원본 백업: {BACKUP}"),
+                        response.text.index(self.app.APPLY_NOT_RECORDED))
+        self.assertEqual(response.text.count(f"원본 백업: {BACKUP}"), 1)
         self.assertEqual(history.list_applies(self.project_id), [])
 
     def test_an_apply_is_shown_when_the_history_breaks_while_it_runs(self):
@@ -3855,7 +3893,9 @@ class ApplyScreenTests(ScreenFixture):
         self.assertEqual(response.status_code, 400)
         self.assertIn(self.app.PROJECT_MISSING, response.text)
         self.assertEqual(self.apply_preview.call_count, 0)
-        self.page(f"/previews/{preview_id}")
+        saved = self.page(f"/previews/{preview_id}")
+        self.assert_form(saved, False)
+        self.assertIn(f'href="/projects/{self.project_id}/history">저장된 기록 열기</a>', saved)
 
     def test_cli_applies_are_shown_with_neutral_wording(self):
         document = applied_document(confirmation_required=[
