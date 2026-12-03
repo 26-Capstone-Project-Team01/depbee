@@ -25,7 +25,8 @@ from . import bounded
 # 3: the entry holds the rule checks too (rules), so an entry without them is a miss.
 # 4: rule checks hold more missing inputs undetermined (files an install hook names, strict
 # package.json, names spelled two ways, no second read of skipped files); a 3 can say not_hit.
-FORMAT = 4
+# 5: keep oversized paths in the rule inventory and use each rule's actual hook references.
+FORMAT = 5
 MAX_ENTRY_BYTES = 1024 * 1024
 
 

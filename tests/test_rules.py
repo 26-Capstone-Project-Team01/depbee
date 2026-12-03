@@ -50,7 +50,8 @@ def finding(rule_id, status="no_hit", paths=(), lines=(), reason="synthetic reas
 
 def convert(rule_id, status="no_hit", old=(), new=(), refs=(), ruleset=rules.RULESET, **found):
     lost = {"old": list(old), "new": list(new)}
-    return rules.convert(finding(rule_id, status, **found), ruleset, lost, set(refs))
+    return rules.convert(finding(rule_id, status, **found), ruleset, lost,
+                         {"old": set(refs), "new": set(refs)})
 
 
 class ConversionTests(unittest.TestCase):
@@ -141,7 +142,8 @@ class ConversionTests(unittest.TestCase):
                 )
                 (roots[side] / "large.js").write_bytes(b"x" * (MAX_FILE + 1))
             found = rules.read(roots, {"old": [], "new": []}, ("sample", "1.0.0", "1.0.1"))
-            self.assertEqual(found["lost"], {"old": [], "new": []})
+            self.assertEqual(found["lost"], {
+                "old": ["large.js:unchanged_size_limit"], "new": ["large.js:unchanged_size_limit"]})
             with (roots["new"] / "large.js").open("r+b") as stream:
                 stream.seek(-1, 2)
                 stream.write(b"y")
@@ -189,19 +191,21 @@ class ConversionTests(unittest.TestCase):
     def test_new_install_hook_ignores_unreachable_old_large_file(self):
         hit = finding("R_install_encoded_file_exec", "hit", paths=("setup.js",), lines=(1,))
         lost = {"old": ["setup.js:size_limit"], "new": []}
-        self.assertEqual(rules.convert(hit, rules.RULESET, lost, {"setup.js"},
-                                       old_refs=set(), new_refs={"setup.js"})["status"], "hit")
-        self.assertEqual(rules.convert(hit, rules.RULESET, lost, {"setup.js"},
-                                       old_refs={"setup.js"}, new_refs={"setup.js"})["status"],
+        self.assertEqual(rules.convert(hit, rules.RULESET, lost,
+                                       {"old": set(), "new": {"setup.js"}})["status"], "hit")
+        self.assertEqual(rules.convert(hit, rules.RULESET, lost,
+                                       {"old": {"setup.js"}, "new": {"setup.js"}})["status"],
                          "failed")
 
+    @unittest.skipUnless(PINNED, NO_PIN)
     def test_the_hook_files_are_found_as_the_pinned_scanner_finds_them(self):
         manifest = {"scripts": {
             "postinstall": "node ./scripts/a.js && NODE_ENV=x node lib/B.CJS --flag; nodex c.js",
             "install": "node d.mjs", "preinstall": ["node e.js"], "test": "node f.js",
         }}  # fmt: skip
-        self.assertEqual(rules._node_files(manifest), {"scripts/a.js", "lib/B.CJS", "d.mjs"})
-        self.assertEqual(rules._node_files({"scripts": "node a.js"}), set())
+        paths = {"scripts/a.js", "lib/B.CJS", "d.mjs"}
+        self.assertEqual(rules._hook_files(manifest), (paths, paths))
+        self.assertEqual(rules._hook_files({"scripts": "node a.js"}), (set(), set()))
 
     def test_the_two_manifests_must_be_the_compared_pair_read_strictly(self):
         pair = ("example", "1.0.1", "1.1.0")
@@ -242,7 +246,7 @@ class ConversionTests(unittest.TestCase):
 
     def test_rules_this_table_does_not_know_count_every_missing_file(self):
         lost = {"old": [], "new": ["x.wasm:size_limit"]}
-        check = rules.convert(finding("R_new_rule"), "9.9.9", lost, set())
+        check = rules.convert(finding("R_new_rule"), "9.9.9", lost, {"old": set(), "new": set()})
         self.assertEqual((check["status"], check["rule_version"]), ("failed", "9.9.9"))
         # The pinned rule names under another ruleset version: READS may not describe them.
         statuses = {r: convert(r, new=["x.wasm:size_limit"], ruleset="9.9.9")["status"]
@@ -764,6 +768,57 @@ class PinnedRulesTests(Fixture):
         with mock.patch("depbee_analyzer.rules.diff_scan.MAX_FILE", 1024):
             row = self.scan()["results"][0]
         self.assertEqual(self.statuses(row)["R_new_gyp_command_exec"], "failed")
+
+    def test_implicit_gyp_enabled_with_an_unchanged_oversized_root(self):
+        gyp = b"{}" + b" " * 2048
+        self.publish(
+            {"package.json": manifest("1.0.1", gypfile=False), "binding.gyp": gyp},
+            {"package.json": manifest("1.1.0"), "binding.gyp": gyp},
+        )
+        with mock.patch("depbee_analyzer.rules.diff_scan.MAX_FILE", 1024):
+            report = self.scan()
+        row = report["results"][0]
+        self.assertEqual(self.statuses(row), {**dict.fromkeys(RULE_IDS, "not_hit"),
+                                             "R_new_gyp_command_exec": "failed"})
+        self.assertEqual((row["status"], report["exit_code"]), ("incomplete", 2))
+
+    def test_hook_output_does_not_require_a_script_file(self):
+        scripts = {"postinstall": "echo bun notes.js && echo node readme.cjs"}
+        self.publish({"package.json": manifest("1.0.1")},
+                     {"package.json": manifest("1.1.0", scripts=scripts)}, scripts)
+        report = self.scan()
+        row = report["results"][0]
+        self.assertEqual(self.statuses(row), dict.fromkeys(RULE_IDS, "not_hit"))
+        self.assertEqual((row["status"], report["exit_code"]), ("not_flagged", 0))
+
+    def test_missing_bun_target_holds_only_the_install_chain_rules(self):
+        scripts = {"preinstall": "env MODE=docs bun prepare.cjs",
+                   "postinstall": 'echo ready && bun run "./setup.js"'}
+        self.publish({"package.json": manifest("1.0.1")},
+                     {"package.json": manifest("1.1.0", scripts=scripts)}, scripts)
+        row = self.scan()["results"][0]
+        checks = {c["rule_id"]: c for c in row["rules"]["checks"]}
+        self.assertEqual(row["status"], "incomplete")
+        for rule_id, check in checks.items():
+            with self.subTest(rule_id=rule_id):
+                if rule_id.startswith("R_install_"):
+                    self.assertEqual(check["status"], "failed")
+                    self.assertIn("setup.js(설치 훅이 가리키지만 패키지에 없음)", check["detail"])
+                    self.assertIn("prepare.cjs(설치 훅이 가리키지만 패키지에 없음)", check["detail"])
+                else:
+                    self.assertEqual(check["status"], "not_hit")
+
+    def test_new_hook_for_an_unchanged_oversized_script_reports_the_size_limit(self):
+        script = b"//" + b" " * 2048
+        scripts = {"postinstall": "node setup.js"}
+        self.publish({"package.json": manifest("1.0.1"), "setup.js": script},
+                     {"package.json": manifest("1.1.0", scripts=scripts), "setup.js": script}, scripts)
+        with mock.patch("depbee_analyzer.rules.diff_scan.MAX_FILE", 1024):
+            row = self.scan()["results"][0]
+        checks = {c["rule_id"]: c for c in row["rules"]["checks"]}
+        self.assertEqual(row["status"], "incomplete")
+        self.assertEqual(checks["R_diff_obfuscation"]["status"], "not_hit")
+        self.assertIn("새 버전: setup.js(크기 제한)", checks["R_secret_send"]["detail"])
 
     def test_a_hit_against_a_link_left_out_of_the_earlier_version_is_held(self):
         self.publish({"package.json": manifest("1.0.1"), "real.js": LINKED_EVAL,
