@@ -297,6 +297,70 @@ def scan(
     }
 
 
+# Locations an inventory keeps one by one, beyond its counts; the rest are only counted.
+INVENTORY_KEPT = 50
+INVENTORY_SCOPE = (
+    "every version package-lock.json installs, matched against the known malicious index only; "
+    "no package code, npm, Git, rules or ML"
+)
+
+
+def inventory(entries: dict, detector: KnownMaliciousDetector) -> dict:
+    """Every installed lock entry (inputs.npm.read_lock_entries: location -> entry) matched
+    against the known malicious index alone, as scan() matches a change it cannot analyze (D-5):
+    only an exact npm registry name and version is looked up, anything else is unchecked with
+    the reason registry_version_problem() gives. Each location counts, so a version installed
+    in two places is two locations (versions counts each name@version once).
+
+    status: hit (a match, whatever else), incomplete (a lookup failed), no_targets (nothing could
+    be looked up) or not_hit. Hits are kept whole; unchecked and failed locations only up to
+    INVENTORY_KEPT each, beside their counts. GuardError for a malformed list identity."""
+    info = _detector_info(detector, KNOWN_MALICIOUS_INFO, "list identity")
+    if info is None:
+        raise GuardError("A known malicious index is required")
+    list_problem = _list_as_of_problem(info)
+    hits, failed, unchecked, reasons, checked = [], [], [], {}, set()
+    not_hit = 0
+    for location, entry in sorted(entries.items()):
+        where = {"location": location, "name": entry["name"], "version": entry["version"]}
+        try:
+            problem = registry_version_problem(entry)
+        except GuardError as exc:
+            failed.append({**where, "reason": "input_failed", "detail": str(exc)})
+            continue
+        if problem:
+            reasons[problem] = reasons.get(problem, 0) + 1
+            unchecked.append({**where, "reason": problem})
+            continue
+        change = {"kind": "added", "analyzable": True, "after": entry}
+        slot = _known_malicious(detector, change, list_problem)
+        if slot["status"] == "failed":
+            failed.append({**where, "reason": slot["reason"], "detail": slot["detail"]})
+            continue
+        checked.add((entry["name"], entry["version"]))
+        if slot["status"] == "hit":
+            hits.append({**where, "matches": slot["matches"]})  # no resolved URL: it can hold a query
+        else:
+            not_hit += 1
+    status = (
+        "hit" if hits else "incomplete" if failed else "no_targets" if not checked else "not_hit"
+    )
+    return {
+        "scope": INVENTORY_SCOPE,
+        "status": status,
+        "detector": info,
+        "counts": {
+            "locations": len(entries), "checked": len(hits) + not_hit, "hit": len(hits),
+            "not_hit": not_hit, "unchecked": len(unchecked), "failed": len(failed),
+            "versions": len(checked), "hit_versions": len({(h["name"], h["version"]) for h in hits}),
+        },
+        "unchecked_reasons": reasons,
+        "hits": hits,
+        "unchecked": unchecked[:INVENTORY_KEPT],
+        "failed": failed[:INVENTORY_KEPT],
+    }  # fmt: skip
+
+
 def _identity(value: object, keys: tuple[str, ...]) -> dict | None:
     """Those keys of a verified identity; null unless every one is a string (contract 3.1)."""
     if isinstance(value, dict) and all(isinstance(value.get(key), str) for key in keys):

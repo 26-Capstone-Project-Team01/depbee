@@ -147,6 +147,24 @@ SCHEMA_4 = """
 ALTER TABLE projects ADD COLUMN unregistered_at TEXT;
 ALTER TABLE projects ADD COLUMN generation INTEGER NOT NULL DEFAULT 0
 """
+# The installed-version checks of the known malicious index (service.check_installed), one row
+# each with its summary as JSON: counts, the hits and at most a few unchecked or failed
+# locations, never a row per version that did not match. Made by the first such check that is
+# recorded, without raising user_version, so that the older depbee releases that share the file
+# still open it; a file without the table has no such check.
+INVENTORIES = """
+CREATE TABLE IF NOT EXISTS inventories (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects (id),
+    created_at TEXT NOT NULL,
+    depbee_version TEXT NOT NULL,
+    status TEXT NOT NULL,
+    list_as_of TEXT,
+    summary TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS inventories_by_project ON inventories (project_id, id)
+"""
+INVENTORY_COLUMNS = ("id", "project_id", "created_at", "depbee_version", "status", "list_as_of")
 # In a query _read() runs: the condition that a projects row is registered, and its
 # generation. A file older than version 4 has neither column: every project in it is
 # registered, at generation 0.
@@ -600,6 +618,73 @@ def record_apply(run_id: int, preview: dict, apply: dict) -> int | None:
             return _insert_apply(connection, run_id, preview, apply)
 
 
+def record_inventory(project: Path | str, summary: dict) -> int | None:
+    """Store one installed-version check (service.check_installed) for a registered project and
+    return its id. None without touching anything, as record(), if there is no home directory,
+    no database file or the project is not registered. Raises sqlite3.Error, HistoryError,
+    OSError or ValueError if the database cannot be read or written."""
+    try:
+        path = db_path()
+    except RuntimeError:
+        return None
+    if not path.exists():
+        return None
+    key, _ = _project(project)
+    detector = summary.get("detector") or {}
+    with _connect(path, create=False) as connection:
+        _check(connection)
+        with _write(connection):
+            _upgrade(connection, _check(connection))
+            found = connection.execute(
+                "SELECT id FROM projects WHERE key = ? AND unregistered_at IS NULL", (key,)
+            ).fetchone()
+            if found is None:
+                return None
+            for statement in INVENTORIES.split(";"):
+                connection.execute(statement)
+            return connection.execute(
+                "INSERT INTO inventories (project_id, created_at, depbee_version, status, "
+                "list_as_of, summary) VALUES (?, ?, ?, ?, ?, ?)",
+                (found[0], _now(), __version__, _text(summary.get("status")),
+                 _text(detector.get("list_as_of")), _json(summary)),
+            ).lastrowid  # fmt: skip
+
+
+def _inventories(query: str, parameters: tuple) -> list[dict]:
+    """Rows of the inventories table with their summary read; none without a database, without
+    the table, or for a project that is not registered."""
+    path = db_path()
+    if not path.exists():
+        return []
+    with _connect(path, create=False, read_only=True) as connection:
+        version = _check(connection)
+        if not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'inventories'"
+        ).fetchone():
+            return []
+        registered = "1" if version < 4 else "unregistered_at IS NULL"
+        connection.row_factory = sqlite3.Row
+        rows = connection.execute(
+            f"SELECT {', '.join(INVENTORY_COLUMNS)}, summary FROM inventories WHERE {query} "
+            f"AND project_id IN (SELECT id FROM projects WHERE {registered}) ORDER BY id DESC",
+            parameters,
+        ).fetchall()
+    return [{**{name: row[name] for name in INVENTORY_COLUMNS},
+             "summary": json.loads(row["summary"])} for row in rows]  # fmt: skip
+
+
+def list_inventories(project_id: int) -> list[dict]:
+    """A project's installed-version checks, newest first, each with its stored summary."""
+    return _inventories("project_id = ?", (project_id,))
+
+
+def get_inventory(inventory_id: int) -> dict | None:
+    """One installed-version check with its summary; None for none, or one of a project that is
+    not registered (it stays stored, as get_run())."""
+    found = _inventories("id = ?", (inventory_id,))
+    return found[0] if found else None
+
+
 def _read(query: str, parameters: tuple = (), since: int = 1) -> list[sqlite3.Row]:
     """Rows of a read-only query; none if there is no database (it is not created) or it is
     older than version since (a version 1 file has no applies table and is not upgraded here).
@@ -652,10 +737,18 @@ def list_runs(
     only its update previews (KINDS).
 
     Each run has the report's status, exit_code, model_id and model_sha256 as stored, and
-    counts per item status ({flagged, not_flagged, incomplete, removed}) for trends. The history
-    journal also asks for the highest stored numeric score without opening each report.
+    counts per item status ({flagged, not_flagged, incomplete, removed}) for trends, and of its
+    flagged rows: known_hits, those whose known malicious slot is hit, and known_unknown, those
+    whose slot said neither hit nor not_hit (a report without the slot, a list not connected, a
+    failed lookup). The history journal also asks for the highest stored numeric score without
+    opening each report.
     """
-    columns = ", ".join(RUN_COLUMNS)
+    flagged = "FROM results AS item WHERE item.run_id = runs.id AND item.status = 'flagged'"
+    columns = ", ".join(RUN_COLUMNS) + (
+        f", (SELECT COUNT(*) {flagged} AND item.known_malicious_status = 'hit') AS known_hits"
+        f", (SELECT COUNT(*) {flagged} AND (item.known_malicious_status IS NULL OR "
+        "item.known_malicious_status NOT IN ('hit', 'not_hit'))) AS known_unknown"
+    )
     if with_peak:
         columns += f""", (SELECT MAX(item.score) FROM results AS item
                           WHERE item.run_id = runs.id AND {VALID_SCORE}) AS peak_score"""
@@ -667,9 +760,8 @@ def list_runs(
     if limit is not None:
         query, parameters = query + " LIMIT ?", (*parameters, limit)
     rows = _read(query, parameters)
-    if with_peak:
-        return [{**_run(row), "peak_score": row["peak_score"]} for row in rows]
-    return [_run(row) for row in rows]
+    known = ("known_hits", "known_unknown", *("peak_score",) * with_peak)
+    return [{**_run(row), **{name: row[name] for name in known}} for row in rows]
 
 
 def list_run_scores(project_id: int, limit: int = 10) -> list[dict]:

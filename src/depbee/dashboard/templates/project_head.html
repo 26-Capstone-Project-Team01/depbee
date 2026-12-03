@@ -3,7 +3,8 @@
    do, each named with its CLI command: check the update of everything (depbee update), which
    is confirmed first (confirm.html) and ends on the page where it is reviewed and applied,
    or scan the lockfile's uncommitted change
-   (depbee scan). Under it the links between the views, each with how many it holds (app._head:
+   (depbee scan), and match every installed version against the known malicious index alone
+   (no CLI command; its results are in the history view). Under it the links between the views, each with how many it holds (app._head:
    lockfile entries, current candidates, stored runs). A preview sent from the packages view
    says what that view showed (back, app._back: kept and picked are that view's), so that the
    preview's page can lead back to it. #}
@@ -23,6 +24,9 @@
 </form>
 <form method="post" action="{{ url }}/scans">
 <input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" data-busy-label="lockfile 변경 검사 중…">lockfile 변경 검사(scan)</button>
+</form>
+<form method="post" action="{{ url }}/inventories">
+<input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" data-busy-label="lockfile 전체 버전 확인 중…">lockfile 전체 버전 기지 악성 확인</button>
 </form>
 </div>
 {% endif %}

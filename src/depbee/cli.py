@@ -37,6 +37,8 @@ OVERALL_LABELS = {
     "passed": "통과",
     "incomplete": "보류(완료하지 못한 항목 있음)",
 }
+# The verdict of a passed lockfile report with no incoming version (_nothing_inspected).
+NOTHING_INSPECTED = "검사한 버전 없음"
 REASON_LABELS = {
     "analysis_missing": "분석 결과 없음",
     "analysis_failed": "분석 실패",
@@ -549,8 +551,27 @@ def _progress(index: int, total: int, change: dict) -> None:
     print(f"분석 중 {index}/{total}: {name}", file=sys.stderr, flush=True)
 
 
+def _nothing_inspected(report: dict) -> bool:
+    """A lockfile report without one incoming version: no change, or removals only. Its JSON
+    status stays passed and its exit code 0; only the words for people say what it was."""
+    return (
+        report.get("status") == "passed"
+        and report.get("input_kind") != "package"
+        and all(row.get("status") == "removed" for row in report["results"])
+    )
+
+
+def _verdict(report: dict) -> str:
+    if _nothing_inspected(report):
+        return NOTHING_INSPECTED
+    return OVERALL_LABELS.get(report["status"], report["status"])
+
+
 def _summary(results: list[dict], package_input: bool) -> str:
     counts = Counter(row["status"] for row in results)
+    if not package_input and counts["removed"] == len(results):
+        changed = f"바뀐 의존성 {len(results)}개(모두 삭제)" if results else "바뀐 의존성 없음"
+        return f"{changed}, 새로 검사한 버전 없음"
     text = (
         f"{'검사한 패키지' if package_input else '바뀐 의존성'} {len(results)}개: "
         f"위험 {counts['flagged']}, 통과 {counts['not_flagged']}, 보류 {counts['incomplete']}"
@@ -770,8 +791,7 @@ def _print_text(report: dict) -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="backslashreplace")
     package_input = report.get("input_kind") == "package"
-    status = OVERALL_LABELS.get(report["status"], report["status"])
-    print(f"depbee 검사 결과: {status} (종료 코드 {report['exit_code']})")
+    print(f"depbee 검사 결과: {_verdict(report)} (종료 코드 {report['exit_code']})")
     print(_summary(report["results"], package_input))
     for emphasized, rest in _notices(report):
         print(f"{emphasized} {rest}")
@@ -795,9 +815,9 @@ def _print_screen(report: dict, paint, preview: dict | None, code: int) -> None:
     them. paint: colors of the verdict words (terminal.painter). The next steps and the safety
     note follow (_show)."""
     package_input = report.get("input_kind") == "package"
-    status = report["status"]
-    verdict = OVERALL_LABELS.get(status, status)
-    lines = ["", *terminal.report_head(paint, verdict, status, code), ""]
+    # No incoming version is not drawn as a pass: its chip has no tone.
+    status = "none" if _nothing_inspected(report) else report["status"]
+    lines = ["", *terminal.report_head(paint, _verdict(report), status, code), ""]
     counts = [_summary(report["results"], package_input)]
     if report.get("elapsed_seconds") is not None:
         counts.append(ELAPSED.format(seconds=report["elapsed_seconds"]))
@@ -916,7 +936,8 @@ def _print_markdown(report: dict) -> None:
     package_input = report.get("input_kind") == "package"
     timed = report.get("elapsed_seconds") is not None
     lines = [
-        f"## depbee 검사 결과: {_md_label(OVERALL_LABELS, report['status'])}"
+        f"## depbee 검사 결과: "
+        f"{NOTHING_INSPECTED if _nothing_inspected(report) else _md_label(OVERALL_LABELS, report['status'])}"
         f" (종료 코드 {report['exit_code']})",
         "",
         f"- {_summary(report['results'], package_input)}",

@@ -28,9 +28,10 @@ from .inputs.npm import (
     build_request,
     check_package_spec,
     read_dependencies,
+    read_lock_entries,
 )
 from .known_malicious import load
-from .pipeline import check_feature_schema, scan
+from .pipeline import check_feature_schema, inventory, scan
 
 NPMRC_NOTICE = "프로젝트 .npmrc는 복사하지 않았습니다. 사용자·전역 npm 설정은 적용될 수 있습니다."
 PREVIEW_NOTICE = "미리보기만 했고 프로젝트 파일은 아무것도 바꾸지 않았습니다."
@@ -80,6 +81,22 @@ def list_dependencies(project: Path, *, declared: bool = False) -> list[dict]:
     gets "declared", the root entry's dependency fields that name it. Raises GuardError, OSError
     or ValueError for a missing or invalid lockfile, as a scan would."""
     return read_dependencies(project, declared=declared)
+
+
+def check_installed(project: Path, *, known_malicious_dir: Path | None = None) -> dict:
+    """Every version project/package-lock.json installs, matched against the known malicious
+    index alone (pipeline.inventory), with the lockfile's SHA-256 as lock_sha256 and the check's
+    time as checked_at. Reads the lockfile and the index and nothing else: no npm, Git, network,
+    model or rules. The index is the one a scan would use (_sources); without one, or with one
+    that does not load, this raises GuardError and checks nothing. GuardError, OSError or
+    ValueError for a missing or invalid lockfile, as a scan."""
+    entries, lock_sha256 = read_lock_entries(project)
+    source, folder = _sources(None, known_malicious_dir)["known_malicious_dir"]
+    if source is None:
+        raise GuardError("No known malicious index is available to check the installed versions")
+    found = inventory(entries, _load("known_malicious_dir", source, folder))
+    checked_at = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return {**found, "lock_sha256": lock_sha256, "checked_at": checked_at}
 
 
 def plan_project(

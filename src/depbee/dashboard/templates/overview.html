@@ -44,7 +44,7 @@
 <span class="ov-last">마지막 성공 반영 {% if last %}<time datetime="{{ last.created_at }}">{{ last.created_at|when }}</time> <a href="/runs/{{ last.run_id }}"><span class="visually-hidden">{{ row.name }} 마지막 성공 반영 </span>보고서 #{{ last.run_id }}</a>{% else %}없음{% endif %}</span></summary>
 {% if why %}<p>{{ why }}</p>{% endif %}
 {% if run %}<dl><div><dt>검사 시각</dt><dd>{{ run.created_at|when }}</dd></div><div><dt>검사 결과</dt><dd>{{ run.kind }} · {{ run.status }}</dd></div>
-<div><dt>위험</dt><dd>{{ run.counts.flagged }}</dd></div><div><dt>보류</dt><dd>{{ run.counts.incomplete }}</dd></div>
+<div><dt>위험</dt><dd>{{ run.counts.flagged }}</dd></div>{% if run.risk %}<div><dt>기지 악성 여부</dt><dd>{{ run.risk }}</dd></div>{% endif %}<div><dt>보류</dt><dd>{{ run.counts.incomplete }}</dd></div>
 {% if attempt %}<div><dt>최근 시도 시각</dt><dd>{{ attempt.created_at|when }}</dd></div><div><dt>반영 방식</dt><dd>{{ attempt.mode }}</dd></div>{% endif %}</dl>
 <a href="/runs/{{ run.id }}"><span class="visually-hidden">{{ row.name }} 최근 검사 </span>보고서 #{{ run.id }}</a>{% endif %}
 </details>

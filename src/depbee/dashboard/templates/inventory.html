@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}lockfile 전체 버전 기지 악성 확인 - depbee{% endblock %}
+{# One check of every installed version against the known malicious index (app._inventory_view):
+   its result, its counts by location, the list it used and how old that was, every match, and
+   what was not checked and why. Only the index was asked: the scope line says so. #}
+{% block main %}
+{% with here = "기지 악성 확인" ~ (" #" ~ inventory_id if inventory_id is not none else "") %}{% include "trail.html" %}{% endwith %}
+<h1>lockfile 전체 버전 기지 악성 확인{% if inventory_id is not none %} #{{ inventory_id }}{% endif %}{% if checked_at %}, {{ checked_at|when }}{% endif %}</h1>
+<div class="summary">
+<div class="band">
+<h2 class="band-title">확인 결과: <span class="verdict {{ cell }}"><span class="cell {{ cell }}" aria-hidden="true"></span>{{ label }}</span></h2>
+<ul class="band-counts">
+<li class="n-all">설치 위치 <b>{{ counts.locations }}</b></li>
+<li class="n-risk">일치 <b>{{ counts.hit }}</b></li>
+<li>일치 없음 <b>{{ counts.not_hit }}</b></li>
+<li class="n-hold">확인 못 함 <b>{{ counts.unchecked + counts.failed }}</b></li>
+</ul>
+</div>
+{% if not_recorded %}<p class="warning">{{ not_recorded }}</p>{% endif %}
+{% if hits %}<p class="warning risk"><strong>기지 악성 기록과 일치한 설치 위치 {{ counts.hit }}개(버전 {{ counts.hit_versions }}개).</strong> 이 버전은 지금 lockfile이 설치합니다. 업데이트 검사로 다른 버전을 고르거나 의존성을 제거하세요.</p>
+{% elif outcome == "no_targets" %}<p class="note"><strong>확인할 수 있는 버전 없음:</strong> npm 공식 registry의 정확한 버전이 하나도 없어 색인과 대조하지 않았습니다. 일치 없음과 다릅니다.</p>
+{% elif outcome == "not_hit" %}<p class="note">색인 목록에 없다는 뜻이며 안전 보증이 아닙니다.{% if counts.unchecked %} 확인하지 못한 위치 {{ counts.unchecked }}개는 아래에 있습니다.{% endif %}</p>
+{% endif %}
+{% if counts.failed %}<p class="warning">대조하지 못한 위치 {{ counts.failed }}개. 확인하지 못한 것은 일치 없음이 아닙니다.</p>{% endif %}
+<ul class="meta">
+<li>확인한 위치 {{ counts.checked }}개(서로 다른 버전 {{ counts.versions }}개). 같은 버전이 여러 위치에 설치되면 위치마다 셉니다.</li>
+<li>기지 악성 목록: {{ detector.source if detector.source is not none else "기록 없음" }}, 기준 시점 {{ detector.list_as_of|when if detector.list_as_of is not none else "기록 없음" }}{% if age is not none %} (확인 당시 {{ age }}일 지난 목록){% endif %}</li>
+{% if detector.list_sha256 %}<li>목록 SHA-256: <span class="ident">{{ detector.list_sha256 }}</span></li>{% endif %}
+{% if lock_sha256 %}<li>package-lock.json SHA-256: <span class="ident">{{ lock_sha256 }}</span></li>{% endif %}
+</ul>
+<p class="note">범위: package-lock.json이 설치하는 모든 버전(중첩 의존성 포함)을 설치된 기지 악성 색인과만 대조했습니다. 패키지 코드를 받지 않았고 npm, Git, 정적 규칙, ML은 쓰지 않았습니다.</p>
+</div>
+{% if hits %}
+<section aria-labelledby="hits-title">
+<h2 id="hits-title">일치한 설치 위치</h2>
+<div class="scroll" role="region" aria-labelledby="hits-title" tabindex="0">
+<table class="applies">
+<thead><tr><th scope="col">패키지</th><th scope="col">버전</th><th scope="col">설치 위치</th><th scope="col">기록</th></tr></thead>
+<tbody>
+{% for hit in hits %}
+<tr><td class="ident">{{ hit.name }}</td><td class="ident">{{ hit.version }}</td><td class="ident">{{ hit.location }}</td>
+<td><ul>{% for match in hit.matches %}<li>{{ match.advisory_id }} ({{ "버전 목록에 있음" if match.match_kind == "listed_version" else "영향 범위에 들어감" if match.match_kind == "affected_range" else match.match_kind }}{% if match.affected %}: {{ match.affected }}{% endif %})</li>{% endfor %}</ul></td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+</section>
+{% endif %}
+{% if reasons or failed %}
+<section aria-labelledby="unchecked-title">
+<h2 id="unchecked-title">확인하지 못한 위치</h2>
+{% if reasons %}<ul>{% for reason, count in reasons %}<li>{{ reason }}: {{ count }}개</li>{% endfor %}</ul>{% endif %}
+{% if unchecked or failed %}
+<ul>
+{% for row in unchecked %}<li><span class="ident">{{ row.location }}</span> ({{ row.name }}{% if row.version is not none %}@{{ row.version }}{% endif %})</li>
+{% endfor %}
+{% for row in failed %}<li><span class="ident">{{ row.location }}</span> ({{ row.name }}{% if row.version is not none %}@{{ row.version }}{% endif %}): 대조 실패{% if row.detail %}, {{ row.detail }}{% endif %}</li>
+{% endfor %}
+</ul>
+{% if unchecked|length + failed|length < counts.unchecked + counts.failed %}<p class="note">처음 몇 개만 저장했습니다. 개수는 위의 합계가 맞습니다.</p>{% endif %}
+{% endif %}
+</section>
+{% endif %}
+{% if project is not none %}<p><a class="action" href="/projects/{{ project.id }}/history">이 프로젝트의 기록 보기</a></p>{% endif %}
+{% endblock %}

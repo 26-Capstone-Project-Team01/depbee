@@ -67,6 +67,13 @@ def _snapshot(loaded: tuple[dict, str]) -> tuple[dict, str]:
     return entries, sha256
 
 
+def read_lock_entries(project: Path) -> tuple[dict, str]:
+    """({location: {name, version, resolved, integrity, link}}, SHA-256) of every installed
+    entry of project/package-lock.json, nested ones included, with a scan's checks; npm is not
+    run."""
+    return _snapshot(read_json(project / "package-lock.json"))
+
+
 def read_dependencies(project: Path, *, declared: bool = False) -> list[dict]:
     """The packages installed by project/package-lock.json, in location order.
 
