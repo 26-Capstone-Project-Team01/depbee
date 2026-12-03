@@ -618,26 +618,28 @@ def record_apply(run_id: int, preview: dict, apply: dict) -> int | None:
             return _insert_apply(connection, run_id, preview, apply)
 
 
-def record_inventory(project: Path | str, summary: dict) -> int | None:
-    """Store one installed-version check (service.check_installed) for a registered project and
-    return its id. None without touching anything, as record(), if there is no home directory,
-    no database file or the project is not registered. Raises sqlite3.Error, HistoryError,
-    OSError or ValueError if the database cannot be read or written."""
+def record_inventory(project_id: int, generation: int, summary: dict) -> int | None:
+    """Store one installed-version check (service.check_installed) for the registered project
+    project_id at generation, the registration it was asked for, and return its id. None without
+    touching anything, as record(), if there is no home directory or no database file, or the
+    project left the list or was registered again since (its generation moved on): the check
+    read that registration's folder. Raises sqlite3.Error, HistoryError, OSError or ValueError
+    if the database cannot be read or written."""
     try:
         path = db_path()
     except RuntimeError:
         return None
     if not path.exists():
         return None
-    key, _ = _project(project)
     detector = summary.get("detector") or {}
     with _connect(path, create=False) as connection:
         _check(connection)
         with _write(connection):
             _upgrade(connection, _check(connection))
             found = connection.execute(
-                "SELECT id FROM projects WHERE key = ? AND unregistered_at IS NULL", (key,)
-            ).fetchone()
+                "SELECT 1 FROM projects WHERE id = ? AND unregistered_at IS NULL "
+                "AND generation = ?", (project_id, generation),
+            ).fetchone()  # fmt: skip
             if found is None:
                 return None
             for statement in INVENTORIES.split(";"):
@@ -645,14 +647,20 @@ def record_inventory(project: Path | str, summary: dict) -> int | None:
             return connection.execute(
                 "INSERT INTO inventories (project_id, created_at, depbee_version, status, "
                 "list_as_of, summary) VALUES (?, ?, ?, ?, ?, ?)",
-                (found[0], _now(), __version__, _text(summary.get("status")),
+                (project_id, _now(), __version__, _text(summary.get("status")),
                  _text(detector.get("list_as_of")), _json(summary)),
             ).lastrowid  # fmt: skip
 
 
-def _inventories(query: str, parameters: tuple) -> list[dict]:
-    """Rows of the inventories table with their summary read; none without a database, without
-    the table, or for a project that is not registered."""
+# What a list of checks reads of each: its columns and the counts out of its stored summary
+# (SQLite's JSON functions), never the rest of the summary (the hits and the kept locations).
+INVENTORY_BRIEF = f"{', '.join(INVENTORY_COLUMNS)}, json_extract(summary, '$.counts') AS counts"
+
+
+def _inventories(where: str, parameters: tuple = (), *, whole: bool = False) -> list[dict]:
+    """Rows of the inventories table of registered projects, newest first; none without a
+    database or without the table (a file no check was recorded in is not changed). Each has
+    INVENTORY_COLUMNS and counts; whole: the stored summary too."""
     path = db_path()
     if not path.exists():
         return []
@@ -665,23 +673,42 @@ def _inventories(query: str, parameters: tuple) -> list[dict]:
         registered = "1" if version < 4 else "unregistered_at IS NULL"
         connection.row_factory = sqlite3.Row
         rows = connection.execute(
-            f"SELECT {', '.join(INVENTORY_COLUMNS)}, summary FROM inventories WHERE {query} "
-            f"AND project_id IN (SELECT id FROM projects WHERE {registered}) ORDER BY id DESC",
+            f"SELECT {INVENTORY_BRIEF}{', summary' if whole else ''} FROM inventories "
+            f"WHERE {where} AND project_id IN (SELECT id FROM projects WHERE {registered}) "
+            "ORDER BY id DESC",
             parameters,
         ).fetchall()
     return [{**{name: row[name] for name in INVENTORY_COLUMNS},
-             "summary": json.loads(row["summary"])} for row in rows]  # fmt: skip
+             "counts": _object(row["counts"]),
+             **({"summary": json.loads(row["summary"])} if whole else {})}
+            for row in rows]  # fmt: skip
+
+
+def _object(text: str | None) -> dict:
+    """A stored JSON object, {} for anything else (a summary without counts)."""
+    try:
+        value = json.loads(text) if text is not None else None
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def list_inventories(project_id: int) -> list[dict]:
-    """A project's installed-version checks, newest first, each with its stored summary."""
+    """A project's installed-version checks, newest first, with their counts (no summary)."""
     return _inventories("project_id = ?", (project_id,))
+
+
+def latest_inventories() -> dict[int, dict]:
+    """Each registered project's newest installed-version check, by project id, with its counts
+    (no summary): one query for all the projects, as latest_applies()."""
+    found = _inventories("id IN (SELECT MAX(id) FROM inventories GROUP BY project_id)")
+    return {row["project_id"]: row for row in found}
 
 
 def get_inventory(inventory_id: int) -> dict | None:
     """One installed-version check with its summary; None for none, or one of a project that is
     not registered (it stays stored, as get_run())."""
-    found = _inventories("id = ?", (inventory_id,))
+    found = _inventories("id = ?", (inventory_id,), whole=True)
     return found[0] if found else None
 
 

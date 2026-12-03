@@ -87,14 +87,16 @@ def check_installed(project: Path, *, known_malicious_dir: Path | None = None) -
     """Every version project/package-lock.json installs, matched against the known malicious
     index alone (pipeline.inventory), with the lockfile's SHA-256 as lock_sha256 and the check's
     time as checked_at. Reads the lockfile and the index and nothing else: no npm, Git, network,
-    model or rules. The index is the one a scan would use (_sources); without one, or with one
+    model or rules. The index is the one a scan would use (_sources), resolved alone: a given
+    folder is used without reading the saved settings or the model's. Without one, or with one
     that does not load, this raises GuardError and checks nothing. GuardError, OSError or
     ValueError for a missing or invalid lockfile, as a scan."""
     entries, lock_sha256 = read_lock_entries(project)
-    source, folder = _sources(None, known_malicious_dir)["known_malicious_dir"]
+    key = "known_malicious_dir"
+    source, folder = _sources(None, known_malicious_dir, (key,))[key]
     if source is None:
         raise GuardError("No known malicious index is available to check the installed versions")
-    found = inventory(entries, _load("known_malicious_dir", source, folder))
+    found = inventory(entries, _load(key, source, folder))
     checked_at = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
     return {**found, "lock_sha256": lock_sha256, "checked_at": checked_at}
 
@@ -246,7 +248,7 @@ def _assets(
 
 
 def _sources(
-    model_dir: Path | None, known_malicious_dir: Path | None
+    model_dir: Path | None, known_malicious_dir: Path | None, keys: tuple[str, ...] | None = None
 ) -> dict[str, tuple[str | None, Path | None]]:
     """Where each asset of one request comes from: {key: (source, folder)}, model first.
 
@@ -261,10 +263,13 @@ def _sources(
     The saved settings are read once, and only if a folder is still missing, so the model and
     the index of one request are those of one saved setup even if a depbee setup replaces the
     file meanwhile. The next request reads them again. Never read from the project being checked
-    or the current folder."""
+    or the current folder. keys: only those assets (default both), so that a request for one
+    never reads the saved settings when that one is given."""
     given = {"model_dir": model_dir, "known_malicious_dir": known_malicious_dir}
     found, saved = {}, None
     for key, variable in ASSET_VARIABLES.items():
+        if keys is not None and key not in keys:
+            continue
         if given[key] is not None:
             found[key] = ("option", Path(given[key]))
         elif os.environ.get(variable):

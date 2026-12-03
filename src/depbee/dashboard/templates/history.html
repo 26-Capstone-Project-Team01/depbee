@@ -3,7 +3,7 @@
 {% block main %}
 {% set url = "/projects/" ~ project.id %}
 {% include "project_head.html" %}
-<p class="tally">저장된 실행 {{ run_count }}개, 업데이트 반영 {{ applies|length }}개. 프로젝트 등록 {{ project.registered_at|when }}.</p>
+<p class="tally">저장된 실행 {{ run_count }}개, lockfile 전체 확인 {{ inventories|length }}개, 업데이트 반영 {{ applies|length }}개. 프로젝트 등록 {{ project.registered_at|when }}.</p>
 <div class="history-workspace">
 {% include "score_history.html" %}
 <section class="history-journal" aria-labelledby="runs-title">
@@ -39,8 +39,8 @@
 <li>
 <div class="journal-heading"><a href="/inventories/{{ row.id }}">확인 #{{ row.id }}</a> <span class="verdict {{ row.cell }}"><span class="cell {{ row.cell }}" aria-hidden="true"></span>{{ row.label }}</span></div>
 <div class="journal-data"><span>{{ row.created_at|when }}</span></div>
-<p class="journal-counts">설치 위치 {{ row.counts.locations }} · 일치 {{ row.counts.hit }} · 일치 없음 {{ row.counts.not_hit }} · 확인 못 함 {{ row.counts.unchecked + row.counts.failed }}</p>
-<p class="journal-model">목록 기준 시점 {{ row.detector.list_as_of|when if row.detector.list_as_of is not none else "기록 없음" }}</p>
+<p class="journal-counts">설치 위치 {{ row.counts.get("locations", "-") }} · 일치 {{ row.counts.get("hit", "-") }} · 일치 없음 {{ row.counts.get("not_hit", "-") }} · 확인 못 함 {{ row.counts.get("unchecked", 0) + row.counts.get("failed", 0) }}</p>
+<p class="journal-model">목록 기준 시점 {{ row.list_as_of|when if row.list_as_of is not none else "기록 없음" }}</p>
 </li>
 {% endfor %}
 </ol>

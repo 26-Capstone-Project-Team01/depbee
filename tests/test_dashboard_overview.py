@@ -95,8 +95,8 @@ class OverviewTests(test_dashboard.DashboardFixture):
         self.assertEqual((name, context["section"]), ("overview.html", "overview"))
         self.assertEqual(context["portfolio"], [{
             "id": first, "name": "project", "path": str(self.project.resolve()), "found": True,
-            "state": "none", "cell": "none", "label": "미검사", "run": None, "attempt": None,
-            "success": None}])  # fmt: skip
+            "state": "none", "cell": "none", "label": "미검사", "run": None, "at": None,
+            "inventory": None, "attempt": None, "success": None}])  # fmt: skip
         self.assertEqual(context["chart"], [*CORE[:3], {**CORE[3], "count": 1}])
         self.assertEqual([tab["id"] for tab in context["tabs"]], [first])
         _, second = self.another()
@@ -550,8 +550,8 @@ class OverviewTests(test_dashboard.DashboardFixture):
             self.assertEqual((name, context["section"]), ("overview.html", "overview"))
             self.assertEqual(context["portfolio"], [{
                 "id": 1, "name": "first", "path": str(first.resolve()), "found": True,
-                "state": "none", "cell": "none", "label": "미검사", "run": None,
-                "attempt": None, "success": None}])  # fmt: skip
+                "state": "none", "cell": "none", "label": "미검사", "run": None, "at": None,
+                "inventory": None, "attempt": None, "success": None}])  # fmt: skip
             self.assertEqual(context["chart"], [*CORE[:3], {**CORE[3], "count": 1}])
             # Only the first of all: the same folder again, and the next one, open their own
             # project as before.

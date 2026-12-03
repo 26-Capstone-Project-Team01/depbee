@@ -54,7 +54,7 @@
 <ul>
 {% for row in unchecked %}<li><span class="ident">{{ row.location }}</span> ({{ row.name }}{% if row.version is not none %}@{{ row.version }}{% endif %})</li>
 {% endfor %}
-{% for row in failed %}<li><span class="ident">{{ row.location }}</span> ({{ row.name }}{% if row.version is not none %}@{{ row.version }}{% endif %}): 대조 실패{% if row.detail %}, {{ row.detail }}{% endif %}</li>
+{% for row in failed %}<li><span class="ident">{{ row.location }}</span> ({{ row.name }}{% if row.version is not none %}@{{ row.version }}{% endif %}): 대조 실패, {{ row.reason }}{% if row.detail %} ({{ row.detail }}){% endif %}</li>
 {% endfor %}
 </ul>
 {% if unchecked|length + failed|length < counts.unchecked + counts.failed %}<p class="note">처음 몇 개만 저장했습니다. 개수는 위의 합계가 맞습니다.</p>{% endif %}

@@ -42,6 +42,7 @@
 <div><dt>최근 실행</dt><dd><a href="/runs/{{ latest.id }}">#{{ latest.id }}</a> {{ latest.kind }}, {{ latest.created_at|when }}</dd></div>
 <div><dt>결과</dt><dd>{{ latest.status }}</dd></div>
 <div><dt>위험</dt><dd>{{ latest.counts.flagged }}</dd></div>
+{% if latest.risk %}<div><dt>기지 악성 여부</dt><dd>{{ latest.risk }}</dd></div>{% endif %}
 <div><dt>보류</dt><dd>{{ latest.counts.incomplete }}</dd></div>
 <div><dt>통과</dt><dd>{{ latest.counts.not_flagged }}</dd></div>
 <div><dt>삭제</dt><dd>{{ latest.counts.removed }}</dd></div>
@@ -49,7 +50,9 @@
 <h4>최근 {{ project.runs|length }}개 실행 추이</h4>
 {% with runs = project.runs %}{% include "counts.html" %}{% endwith %}
 </details>
-{% else %}
+{% endif %}
+{% if project.inventory %}<p>lockfile 전체 확인: <a href="/inventories/{{ project.inventory.id }}">확인 #{{ project.inventory.id }}</a> <span class="verdict {{ project.inventory.cell }}"><span class="cell {{ project.inventory.cell }}" aria-hidden="true"></span>{{ project.inventory.label }}</span>, {{ project.inventory.created_at|when }}</p>{% endif %}
+{% if not project.runs %}
 <p>기록된 실행이 없습니다. 프로젝트 화면에서 "전체 업데이트 검사(update)"나 "lockfile 변경 검사(scan)"를 실행하거나, 이 폴더에서 CLI로 depbee update나 depbee scan을 실행하면 기록됩니다.</p>
 {% endif %}
 <p class="project-links"><a class="action" href="{{ url }}">패키지</a> <a class="action" href="{{ url }}/updates">업데이트</a> <a class="action" href="{{ url }}/history">기록</a> <span class="note">등록 {{ project.registered_at|when }}</span> <a class="unregister" href="{{ url }}/unregister{{ query_suffix }}" data-confirm-dialog="unregister-{{ project.id }}"><span class="visually-hidden">{{ project.name }} </span>등록 해제</a></p>

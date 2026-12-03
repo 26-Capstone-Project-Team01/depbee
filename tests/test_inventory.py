@@ -17,12 +17,12 @@ import test_dashboard  # the module: its test classes, imported by name, would r
 from test_detectors import ADVISORY, KnownList, Rules, rule
 from test_known_malicious import record
 from test_known_malicious_wiring import IndexMixin
-from test_workflow import package
 
-from depbee import history, service
+from depbee import config, history, service
 from depbee.cli import main
 from depbee.contracts import GuardError
-from depbee.inputs.npm import read_lock_entries
+from depbee.dashboard import app as dashboard_app
+from depbee.inputs.npm import read_lock_entries, registry_identity_problem
 from depbee.pipeline import INVENTORY_KEPT, inventory
 
 RECORDS = [
@@ -30,7 +30,15 @@ RECORDS = [
     record("MAL-EXAMPLE-0102", "example-real", ["2.0.0"]),
     # The alias's own name: never looked up, the lockfile names the real package.
     record("MAL-EXAMPLE-0103", "alias", ["2.0.0"]),
+    record("MAL-EXAMPLE-0104", "@scope/pkg", ["3.0.0"]),
 ]
+
+
+def reg(name, version="1.0.0", **extra):
+    """An npm registry row whose tarball names this package and version."""
+    base = name.rsplit("/", 1)[-1]
+    return {"version": version, "integrity": "sha512-test-only",
+            "resolved": f"https://registry.npmjs.org/{name}/-/{base}-{version}.tgz", **extra}  # fmt: skip
 
 
 def from_source(name, version, resolved, **extra):
@@ -44,9 +52,9 @@ def installed():
     version from another host, a workspace link and a Git dependency."""
     return {"lockfileVersion": 3, "packages": {
         "": {"dependencies": {"example": "^1.0.0", "alias": "npm:example-real@^2.0.0"}},
-        "node_modules/example": package("1.1.0"),
-        "node_modules/other": package("1.0.0"),
-        "node_modules/other/node_modules/example": package("1.1.0"),
+        "node_modules/example": reg("example", "1.1.0"),
+        "node_modules/other": reg("other", "1.0.0"),
+        "node_modules/other/node_modules/example": reg("example", "1.1.0"),
         "node_modules/alias": from_source(
             "example-real", "2.0.0",
             "https://registry.npmjs.org/example-real/-/example-real-2.0.0.tgz"),
@@ -88,7 +96,7 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
         self.assertRegex(summary["lock_sha256"], r"\A[0-9a-f]{64}\Z")
 
     def test_no_target_no_hit_and_failed_lookups_are_told_apart(self):
-        only_other = {"lockfileVersion": 3, "packages": {"node_modules/other": package()}}
+        only_other = {"lockfileVersion": 3, "packages": {"node_modules/other": reg("other")}}
         unlookable = installed()
         unlookable["packages"] = {key: value for key, value in unlookable["packages"].items()
                                   if key in ("node_modules/mirror", "node_modules/linked")}  # fmt: skip
@@ -102,7 +110,7 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
                                  (status, checked))  # fmt: skip
         # A miss beside locations it could not look up is not drawn as a clean miss.
         partly = {"lockfileVersion": 3, "packages": {
-            "node_modules/other": package(), "node_modules/linked": {"link": True}}}
+            "node_modules/other": reg("other"), "node_modules/linked": {"link": True}}}
         self.write(self.head, partly)
         view = self.app._inventory_view(self.check())
         self.assertEqual((view["outcome"], view["cell"], view["label"]),
@@ -153,7 +161,7 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
 
     def test_the_summary_keeps_counts_not_one_row_per_version(self):
         lock = {"lockfileVersion": 3, "packages": {
-            f"node_modules/p{n}": {**package(), "name": f"p{n}"} for n in range(300)}}
+            f"node_modules/p{n}": reg(f"p{n}") for n in range(300)}}
         lock["packages"].update({f"node_modules/l{n}": {"link": True} for n in range(80)})
         self.write(self.head, lock)
         summary = self.check()
@@ -163,12 +171,16 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
 
     def test_history_keeps_checks_of_registered_projects_without_a_new_file_version(self):
         summary = self.check()
-        self.assertIsNone(history.record_inventory(self.project, summary))  # no database yet
+        self.assertIsNone(history.record_inventory(1, 0, summary))  # no database yet
         project_id = history.register_project(self.project)
-        first = history.record_inventory(self.project, summary)
-        second = history.record_inventory(self.project, self.check())
-        self.assertEqual([row["id"] for row in history.list_inventories(project_id)],
-                         [second, first])  # fmt: skip
+        first = history.record_inventory(project_id, 0, summary)
+        second = history.record_inventory(project_id, 0, self.check())
+        listed = history.list_inventories(project_id)
+        self.assertEqual([row["id"] for row in listed], [second, first])
+        # A list reads the counts out of the file, never the stored summary.
+        self.assertNotIn("summary", listed[0])
+        self.assertEqual(listed[1]["counts"], summary["counts"])
+        self.assertEqual(history.latest_inventories()[project_id]["id"], second)
         stored = history.get_inventory(first)
         self.assertEqual((stored["status"], stored["list_as_of"], stored["summary"]),
                          ("hit", "2026-11-01T00:00:00Z", summary))  # fmt: skip
@@ -177,7 +189,13 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
                              history.USER_VERSION)  # fmt: skip
         history.unregister_project(project_id)
         self.assertIsNone(history.get_inventory(first))
-        self.assertIsNone(history.record_inventory(self.project, summary))
+        self.assertIsNone(history.record_inventory(project_id, 0, summary))
+        # Registered again: a check asked for the earlier registration is not recorded.
+        history.register_project(self.project)
+        generation = next(p["generation"] for p in history.list_projects())
+        self.assertNotEqual(generation, 0)
+        self.assertIsNone(history.record_inventory(project_id, 0, summary))
+        self.assertIsNotNone(history.record_inventory(project_id, generation, summary))
 
     def test_a_file_without_the_table_has_no_checks(self):
         project_id = history.register_project(self.project)
@@ -212,6 +230,7 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
         restarted = self.client_with(None)
         listed = restarted.get(f"/projects/{project_id}/history").text
         self.assertIn(f'href="{address}"', listed)
+        self.assertIn('기록<span class="view-count">1</span>', listed)  # the check is counted
         html = restarted.get(address).text
         for shown in ("기지 악성 일치 있음", "MAL-EXAMPLE-0101", "MAL-EXAMPLE-0102",
                       "node_modules/other/node_modules/example", "설치 위치 <b>7</b>",
@@ -250,6 +269,142 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
             self.assertNotIn('class="n-unknown"', html)
 
 
+    def test_names_versions_and_tarballs_must_say_one_exact_version(self):
+        """Corrupt or contradictory rows fail the check (never a miss or a hit); valid scoped
+        names, scoped aliases, an encoded scope and SemVer build metadata are looked up."""
+        bad = {
+            "node_modules/nameless": {**reg("nameless"), "name": None},
+            "node_modules/spaced": {**reg("spaced"), "name": "has space"},
+            "node_modules/example": reg("example", "1.1.0+."),
+            "node_modules/swapped": {**reg("example-real", "2.0.0"), "name": "example",
+                                     "version": "1.1.0"},
+            # An alias row without its real name: its tarball names another package.
+            "node_modules/alias": reg("example-real", "2.0.0"),
+            "node_modules/queried": {**reg("queried"),
+                                     "resolved": reg("queried")["resolved"] + "?x=1"},
+        }  # fmt: skip
+        good = {
+            "node_modules/@scope/pkg": reg("@scope/pkg", "3.0.0"),
+            "node_modules/@x/alias": {**reg("@scope/pkg", "3.0.0"), "name": "@scope/pkg",
+                                      "resolved": "https://registry.npmjs.org/@scope%2Fpkg/-/pkg-3.0.0.tgz"},
+            "node_modules/built": {**reg("example", "1.1.0"), "name": "example",
+                                   "version": "1.1.0+build.5"},
+            "node_modules/built-full": {**reg("example", "1.1.0+build.5"), "name": "example"},
+        }  # fmt: skip
+        self.write(self.head, {"lockfileVersion": 3, "packages": {**bad, **good}})
+        summary = self.check()
+        failed = {row["location"]: row["reason"] for row in summary["failed"]}
+        self.assertEqual(failed, {
+            "node_modules/nameless": "invalid_package_identity",
+            "node_modules/spaced": "invalid_package_identity",
+            "node_modules/example": "invalid_package_identity",
+            "node_modules/swapped": "source_identity_mismatch",
+            "node_modules/alias": "source_identity_mismatch",
+            "node_modules/queried": "source_identity_mismatch",
+        })  # fmt: skip
+        self.assertEqual(sorted(hit["location"] for hit in summary["hits"]), sorted(good))
+        self.assertEqual((summary["counts"]["not_hit"], summary["counts"]["failed"]), (0, 6))
+        self.write(self.head, {"lockfileVersion": 3, "packages": bad})
+        self.assertEqual(self.check()["status"], "incomplete")
+        page = self.app._inventory_view(self.check())
+        self.assertIn("tarball 주소가 항목의 패키지·버전과 다름",
+                      {row["reason"] for row in page["failed"]})  # fmt: skip
+        # The scan's own rule for a registry tarball is not this one.
+        self.assertIsNone(registry_identity_problem({**reg("other"), "name": "other"}))
+
+    def test_each_post_checks_the_lockfile_as_the_packages_view_does(self):
+        project_id = history.register_project(self.project)
+        client = self.client_with(self.folder)
+        seen, unlinked = [], dashboard_app.mcp._unlinked
+
+        def spy(path, what):
+            seen.append(what)
+            return unlinked(path, what)
+
+        with mock.patch.object(dashboard_app.mcp, "_unlinked", spy):
+            self.assertEqual(self.post(project_id, client=client).status_code, 303)
+        self.assertIn("package-lock.json", seen)
+        # A lockfile that became a link to a share (the guard refuses it), or a folder.
+        refused = mock.patch.object(dashboard_app.mcp, "_unlinked", side_effect=lambda path, what:
+                                    unlinked(path, what) if what != "package-lock.json"
+                                    else (_ for _ in ()).throw(GuardError("synthetic share")))  # fmt: skip
+        with refused, mock.patch.object(service, "check_installed") as checked:
+            response = self.post(project_id, client=client)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn(dashboard_app.LOCK_UNREADABLE, response.text)
+        checked.assert_not_called()
+        self.head.unlink()
+        self.head.mkdir()
+        with mock.patch.object(service, "check_installed") as checked:
+            response = self.post(project_id, client=client)
+        self.assertIn("package-lock.json이 일반 파일이 아닙니다.", response.text)
+        checked.assert_not_called()
+        self.assertEqual(len(history.list_inventories(project_id)), 1)
+
+    def test_a_check_is_not_recorded_under_a_registration_made_while_it_ran(self):
+        project_id = history.register_project(self.project)
+        real = service.check_installed
+
+        def meanwhile(*args, **kwargs):
+            history.unregister_project(project_id)
+            history.register_project(self.project)
+            return real(*args, **kwargs)
+
+        with mock.patch.object(service, "check_installed", side_effect=meanwhile):
+            response = self.post(project_id, client=self.client_with(self.folder))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(dashboard_app.INVENTORY_NOT_RECORDED, response.text)
+        self.assertIn("MAL-EXAMPLE-0101", response.text)
+        self.assertEqual(history.list_inventories(project_id), [])
+
+    def test_a_finished_check_is_shown_when_the_history_fails_after_it(self):
+        project_id = history.register_project(self.project)
+        outage = sqlite3.OperationalError("synthetic outage")
+        with mock.patch.object(history, "record_inventory", side_effect=outage), \
+                mock.patch.object(history, "latest_inventories", side_effect=outage):
+            response = self.post(project_id, client=self.client_with(self.folder))
+        self.assertEqual(response.status_code, 200)
+        for shown in (dashboard_app.INVENTORY_NOT_RECORDED, dashboard_app.RAIL_UNREAD,
+                      "MAL-EXAMPLE-0101"):  # fmt: skip
+            self.assertIn(shown, response.text)
+
+    def test_a_given_index_needs_no_saved_settings(self):
+        settings = config.path()
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text("{not json", encoding="utf-8")
+        self.assertEqual(self.check()["status"], "hit")
+        with self.assertRaises((GuardError, ValueError)):  # not given: the settings are read
+            service.check_installed(self.project)
+
+    def test_projects_with_checks_are_listed_by_them(self):
+        project_id = history.register_project(self.project)
+        # Checks alone: discoverable, counted in the history tab, never "미검사".
+        self.write(self.head, {"lockfileVersion": 3, "packages": {"node_modules/other": reg("other")}})
+        history.record_inventory(project_id, 0, self.check())
+        overview = self.page("/")
+        self.assertIn("lockfile 전체 확인 기지 악성 일치 없음", overview)
+        self.assertIn('aria-hidden="true">일치 없음</span>', overview)  # the rail's word
+        self.assertIn("기록<span class=\"view-count\">1</span>", self.page(f"/projects/{project_id}"))
+        # An older passing scan and a newer check that matched: never drawn as a pass.
+        report = self.scan_with(0.1, known_malicious=KnownList())
+        history.record("scan", self.project, report)
+        self.write(self.head, installed())
+        check = history.record_inventory(project_id, 0, self.check())
+        overview = self.page("/")
+        self.assertIn("lockfile 전체 확인 기지 악성 일치", overview)
+        self.assertNotIn('<span class="verdict pass">', overview)
+        self.assertIn(f'href="/inventories/{check}"', overview)
+        self.assertIn('aria-hidden="true">기지 악성</span>', overview)
+        self.assertIn("기록<span class=\"view-count\">3</span>", self.page(f"/projects/{project_id}"))
+        manage = self.page("/?manage=1")
+        self.assertIn(f'href="/inventories/{check}"', manage)
+        # A newer run with a mixed risk: management says how many are known matches too.
+        history.record("scan", self.project, RiskWordsTests.two_risks(self))
+        self.assertIn("위험 2건 중 기지 악성 1건", self.page("/?manage=1"))
+        # The check still stands over the newer run: only a newer check can clear it.
+        self.assertIn("lockfile 전체 확인 기지 악성 일치", self.page("/"))
+
+
 class NothingInspectedTextTests(test_dashboard.DashboardFixture):
     def run_cli(self, *argv):
         out = io.StringIO()
@@ -261,7 +416,7 @@ class NothingInspectedTextTests(test_dashboard.DashboardFixture):
         self.new = json.loads(json.dumps(self.old))
         self.save_locks()
         removed = json.loads(json.dumps(self.old))
-        removed["packages"]["node_modules/gone"] = package()
+        removed["packages"]["node_modules/gone"] = reg("gone")
         for base, summary in ((self.old, "바뀐 의존성 없음, 새로 검사한 버전 없음"),
                               (removed, "바뀐 의존성 1개(모두 삭제), 새로 검사한 버전 없음")):  # fmt: skip
             with self.subTest(summary=summary):

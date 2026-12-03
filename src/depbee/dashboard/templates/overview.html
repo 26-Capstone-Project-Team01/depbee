@@ -30,12 +30,12 @@
 {% set run = row.run %}
 {% set attempt = row.attempt %}
 {% set last = row.success or (attempt if attempt and attempt.applied else none) %}
-{% set why = {"gone": "폴더를 찾을 수 없습니다." ~ (" 지난 기록은 그대로 열립니다." if run else ""), "stale": "이 미리보기 뒤에 package.json이나 package-lock.json이 바뀌어 지금 파일의 결과가 아닙니다.", "none": "lockfile 변경 검사나 업데이트 미리보기 기록이 없습니다."}.get(row.state, "") %}
+{% set why = {"gone": "폴더를 찾을 수 없습니다." ~ (" 지난 기록은 그대로 열립니다." if run else ""), "stale": "이 미리보기 뒤에 package.json이나 package-lock.json이 바뀌어 지금 파일의 결과가 아닙니다.", "none": "lockfile 변경 검사나 업데이트 미리보기 기록이 없습니다.", "known": "최근 lockfile 전체 확인에서 기지 악성 기록과 일치한 버전이 있습니다. 이후의 변경 검사나 업데이트 검사는 바뀐 버전만 보므로, 다시 확인해 일치가 없을 때까지 이 표시가 남습니다.", "inventory": "lockfile 변경 검사나 업데이트 미리보기 기록은 없고 lockfile 전체 확인만 있습니다."}.get(row.state, "") %}
 <article class="ov-row" id="overview-project-{{ row.id }}" aria-labelledby="overview-name-{{ row.id }}" tabindex="-1">
 <div class="ov-identity"><span class="ov-index" aria-label="프로젝트 번호">#{{ row.id }}</span><div><h3 id="overview-name-{{ row.id }}"><a class="ov-name" href="/projects/{{ row.id }}" title="{{ row.name }}">{{ row.name }}</a></h3>
 <span class="ov-path" title="{{ row.path }}">{{ row.path|short }}</span></div></div>
 <div class="ov-result"><span class="ov-kind">최근 검사</span><span class="verdict {{ row.cell }}"><span class="cell {{ row.cell }}" aria-hidden="true"></span>{{ row.label }}</span></div>
-<div class="ov-time"><span class="ov-kind">검사 시각</span>{% if run %}<time datetime="{{ run.created_at }}">{{ run.created_at|when }}</time>{% else %}기록 없음{% endif %}</div>
+<div class="ov-time"><span class="ov-kind">검사 시각</span>{% if row.at %}<time datetime="{{ row.at }}">{{ row.at|when }}</time>{% else %}기록 없음{% endif %}</div>
 <details class="ov-more"><summary><span class="visually-hidden">{{ row.name }} 검사·반영 상세. </span><span class="ov-apply"><span class="ov-kind">최근 반영 시도</span>{% if attempt %}
 <span class="verdict {{ attempt.cell }}"><span class="cell {{ attempt.cell }}" aria-hidden="true"></span>{{ attempt.outcome }}</span>
 <a href="/runs/{{ attempt.run_id }}"><span class="visually-hidden">{{ row.name }} 최근 반영 시도 </span>보고서 #{{ attempt.run_id }}</a>
@@ -43,6 +43,7 @@
 {% if attempt and not attempt.applied %}<span class="ov-reason">{{ attempt.reason if attempt.reason is not none else "사유가 기록되지 않았습니다." }}</span>{% endif %}
 <span class="ov-last">마지막 성공 반영 {% if last %}<time datetime="{{ last.created_at }}">{{ last.created_at|when }}</time> <a href="/runs/{{ last.run_id }}"><span class="visually-hidden">{{ row.name }} 마지막 성공 반영 </span>보고서 #{{ last.run_id }}</a>{% else %}없음{% endif %}</span></summary>
 {% if why %}<p>{{ why }}</p>{% endif %}
+{% if row.inventory %}<p>lockfile 전체 확인: <span class="verdict {{ row.inventory.cell }}"><span class="cell {{ row.inventory.cell }}" aria-hidden="true"></span>{{ row.inventory.label }}</span>, {{ row.inventory.created_at|when }} <a href="/inventories/{{ row.inventory.id }}"><span class="visually-hidden">{{ row.name }} </span>확인 #{{ row.inventory.id }}</a></p>{% endif %}
 {% if run %}<dl><div><dt>검사 시각</dt><dd>{{ run.created_at|when }}</dd></div><div><dt>검사 결과</dt><dd>{{ run.kind }} · {{ run.status }}</dd></div>
 <div><dt>위험</dt><dd>{{ run.counts.flagged }}</dd></div>{% if run.risk %}<div><dt>기지 악성 여부</dt><dd>{{ run.risk }}</dd></div>{% endif %}<div><dt>보류</dt><dd>{{ run.counts.incomplete }}</dd></div>
 {% if attempt %}<div><dt>최근 시도 시각</dt><dd>{{ attempt.created_at|when }}</dd></div><div><dt>반영 방식</dt><dd>{{ attempt.mode }}</dd></div>{% endif %}</dl>

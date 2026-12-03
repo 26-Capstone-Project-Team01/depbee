@@ -2,7 +2,7 @@
 
 import re
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from ..contracts import SCHEMA_VERSION, GuardError, digest, parse_json, read_json
 from .git import read_base_lock
@@ -120,6 +120,39 @@ def registry_version_problem(after: dict) -> str | None:
         raise GuardError(f"The tarball URL of {after['name']}@{version} cannot be parsed") from None
     if source.scheme != "https" or source.netloc != "registry.npmjs.org":
         return "unsupported_registry_source"
+    return None
+
+
+def registry_identity_problem(entry: dict) -> str | None:
+    """Why a lock entry that registry_version_problem() let through cannot be looked up as one
+    exact name and version, else None: invalid_package_identity for a name npm would refuse or a
+    version that is not strict SemVer (build metadata allowed), source_identity_mismatch for a
+    registry.npmjs.org tarball that names another package or version, or that carries anything
+    beyond its path. The tarball path is /<name>/-/<last part of name>-<version>.tgz, the scope's
+    slash also encoded (%2f); its version may leave out the build metadata the entry has. Used by
+    the installed-version check (pipeline.inventory) alone; a scan keeps its own rules."""
+    from ..known_malicious import version_key  # here: known_malicious imports pipeline
+
+    name, version = entry.get("name"), entry.get("version")
+    if not isinstance(name, str) or len(name) > MAX_NAME_LENGTH or not PACKAGE_NAME.fullmatch(name):
+        return "invalid_package_identity"
+    try:
+        version_key(version)
+    except GuardError:
+        return "invalid_package_identity"
+    source = urlparse(entry.get("resolved") or "")
+    if source.params or source.query or source.fragment:  # the host is already exact
+        return "source_identity_mismatch"
+    owner, dash, file = source.path.partition("/-/")
+    versions = {version, version.split("+", 1)[0]}
+    base = name.rsplit("/", 1)[-1]
+    if (
+        not dash
+        or unquote(owner) != f"/{name}"
+        or "/" in file
+        or unquote(file) not in {f"{base}-{v}.tgz" for v in versions}
+    ):
+        return "source_identity_mismatch"
     return None
 
 

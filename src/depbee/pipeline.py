@@ -14,7 +14,7 @@ from .contracts import (
     RuleDetector,
     finite_number,
 )
-from .inputs.npm import registry_version_problem
+from .inputs.npm import registry_identity_problem, registry_version_problem
 
 LOCKFILE_SCOPE = "changed npm lockfile entries only; not a whole-project safety assessment"
 PACKAGE_SCOPE = (
@@ -309,7 +309,8 @@ def inventory(entries: dict, detector: KnownMaliciousDetector) -> dict:
     """Every installed lock entry (inputs.npm.read_lock_entries: location -> entry) matched
     against the known malicious index alone, as scan() matches a change it cannot analyze (D-5):
     only an exact npm registry name and version is looked up, anything else is unchecked with
-    the reason registry_version_problem() gives. Each location counts, so a version installed
+    the reason registry_version_problem() gives, and a registry entry whose identity is invalid
+    or contradicts its tarball fails (registry_identity_problem()). Each location counts, so a version installed
     in two places is two locations (versions counts each name@version once).
 
     status: hit (a match, whatever else), incomplete (a lookup failed), no_targets (nothing could
@@ -331,6 +332,12 @@ def inventory(entries: dict, detector: KnownMaliciousDetector) -> dict:
         if problem:
             reasons[problem] = reasons.get(problem, 0) + 1
             unchecked.append({**where, "reason": problem})
+            continue
+        # A registry entry whose name, version or tarball does not say one exact version is
+        # corrupt or ambiguous: it fails the check instead of counting as a miss or a hit.
+        problem = registry_identity_problem(entry)
+        if problem:
+            failed.append({**where, "reason": problem, "detail": None})
             continue
         change = {"kind": "added", "analyzable": True, "after": entry}
         slot = _known_malicious(detector, change, list_problem)

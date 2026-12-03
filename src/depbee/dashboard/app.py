@@ -69,6 +69,7 @@ from ..actions import plain_number, score_text
 from ..cli import (
     APPLY_REASON_LABELS,
     CAUSE_LABELS,
+    DETECTOR_REASON_LABELS,
     KNOWN_STATUS_LABELS,
     MODE_LABELS,
     NOT_CHECKED,
@@ -141,6 +142,10 @@ STATES = {
     "pass": ("pass", "통과", True),
     "none": ("none", "미검사", True),
     "stale": ("stale", "파일 바뀜", False),
+    # The newest lockfile check (inventories) matched the known malicious index, whatever the
+    # newest run says; and a project with such checks alone.
+    "known": ("risk", "lockfile 전체 확인 기지 악성 일치", False),
+    "inventory": ("none", "lockfile 전체 확인만", False),
     # A pass of no incoming version (no change, or removals only): not drawn as a pass.
     "idle": ("none", NOTHING_INSPECTED, False),
     "gone": ("gone", "폴더 없음", False),
@@ -319,7 +324,16 @@ SCAN_NOT_RECORDED = (
     "검사는 끝났지만 로컬 이력에 기록하지 못했습니다. 필요한 검사 결과를 이 화면에서 보관하세요."
 )
 APPLY_FAILED = "반영 중 예기치 않은 오류가 났습니다. 프로젝트 파일과 백업 폴더를 직접 확인하세요."
+LOCK_UNREADABLE = "package-lock.json을 읽을 수 없습니다(지원하지 않는 형식이거나 손상됨)."
 # The check of every installed version against the known malicious index (check_inventory).
+INVENTORY_KIND = "lockfile 전체 확인"
+# Its word in the rail, by status and mark (_inventory_mark): what a project with checks alone
+# says there instead of "미검사".
+INVENTORY_WORDS = {
+    ("hit", "risk"): "기지 악성", ("incomplete", "hold"): "확인 못 함",
+    ("no_targets", "none"): "대상 없음", ("not_hit", "none"): "일치 없음",
+    ("not_hit", "hold"): "일부 미확인",
+}  # fmt: skip
 INVENTORY_TITLE = "lockfile 전체 버전 기지 악성 확인 오류"
 INVENTORY_FAILED = "설치된 버전을 확인하지 못했습니다(package-lock.json이나 색인을 읽지 못함)."
 INVENTORY_NOT_RECORDED = (
@@ -332,6 +346,13 @@ INVENTORY_STATES = {
     "incomplete": ("hold", "확인하지 못한 버전 있음"),
     "no_targets": ("none", "확인할 수 있는 버전 없음"),
     "not_hit": ("none", "기지 악성 일치 없음"),
+}
+# Why a location of a check failed: a detector's reason, or an entry whose identity is not one
+# exact registry version (inputs.npm.registry_identity_problem).
+INVENTORY_FAILURES = {
+    **DETECTOR_REASON_LABELS,
+    "invalid_package_identity": "패키지 이름이나 버전이 올바르지 않음",
+    "source_identity_mismatch": "tarball 주소가 항목의 패키지·버전과 다름",
 }
 TARGETS_TOO_LONG = f"대상 이름이 너무 깁니다({MAX_TARGETS}자 이하)."
 TARGETS_BLANK = (
@@ -501,7 +522,7 @@ def build_app(
                     title=title, message=message, note=note)  # fmt: skip
 
     def finished(request: Request, name: str, found: dict, status: int = 200,
-                 **context) -> Response:  # fmt: skip
+                 section: str = "updates", **context) -> Response:  # fmt: skip
         """The page that says what a scan or an apply did on the registered project found,
         once it has run. It cannot be asked for again (the work is not repeated, an applied
         preview is gone), so it does not depend on the history: when the rail cannot be read,
@@ -511,7 +532,7 @@ def build_app(
             tabs = _tabs(found)
         except Exception:  # whatever also kept the run from being recorded (_run_scan)
             tabs, context["rail_unread"] = [_lone_tab(found)], RAIL_UNREAD
-        return page(request, name, status, section="updates", tabs=tabs, **context)
+        return page(request, name, status, section=section, tabs=tabs, **context)
 
     async def read_form(request: Request) -> dict | Response:
         """The urlencoded form whose csrf field is this run's value, or the refusal."""
@@ -824,10 +845,11 @@ def build_app(
                 "peak_score": run["peak_score"], "score_details": recent.get(run["id"]),
             })
         applies = [_apply_row(row) for row in history.list_applies(found["id"])]
-        inventories = [{"id": row["id"], "created_at": row["created_at"],
-                        **_inventory_view(row["summary"])}
+        inventories = [{**row, **dict(zip(("cell", "label"),
+                                          _inventory_mark(row["status"], row["counts"]), strict=True))}
                        for row in history.list_inventories(found["id"])]  # fmt: skip
-        head = _head(found, *_dependencies(found["path"]), _update_state(found), len(runs))
+        head = _head(found, *_dependencies(found["path"]), _update_state(found),
+                     len(runs) + len(inventories))
         return page(request, "history.html", project=found, section="history", journal=journal,
                     run_count=len(runs), inventories=inventories,
                     head=head,
@@ -1034,26 +1056,26 @@ def build_app(
         known malicious index (service.check_installed; POST from the project's head), record it
         and open its stored page. It reads the lockfile and the index alone, writes nothing of
         the project and runs no npm, so it neither waits for nor stops a check, a scan or an
-        apply that runs (busy). A result that could not be recorded is shown here once."""
+        apply that runs (busy). The lockfile is checked as the packages view reads it on each
+        POST (_lock_problem), and the result is recorded only for the registration it was
+        asked for (its generation). A result that could not be recorded is shown here once,
+        also when the rail cannot be read then (finished)."""
         form = await read_form(request)
         if isinstance(form, Response):
             return form
         found = _project(request.path_params["project_id"])
         if found is None:
             return _text(404, "등록된 프로젝트가 아닙니다.")
-        if not _found(found["path"]):
-            return page(request, "error.html", 400, project=found, section="history",
-                        message=PROJECT_MISSING, title=INVENTORY_TITLE)  # fmt: skip
-        outcome = await run_in_threadpool(_run_inventory, Path(found["path"]),
+        outcome = await run_in_threadpool(_run_inventory, found,
                                           scan_options.get("known_malicious_dir"))  # fmt: skip
         if isinstance(outcome, str):
-            return page(request, "error.html", 400, project=found, section="history",
-                        message=outcome, title=INVENTORY_TITLE)  # fmt: skip
+            return finished(request, "error.html", found, 400, section="history",
+                            message=outcome, title=INVENTORY_TITLE)  # fmt: skip
         summary, inventory_id = outcome
         if inventory_id is None:
-            return page(request, "inventory.html", project=found, section="history",
-                        inventory_id=None, not_recorded=INVENTORY_NOT_RECORDED,
-                        **_inventory_view(summary))  # fmt: skip
+            return finished(request, "inventory.html", found, section="history",
+                            inventory_id=None, not_recorded=INVENTORY_NOT_RECORDED,
+                            **_inventory_view(summary))  # fmt: skip
         return RedirectResponse(f"/inventories/{inventory_id}", 303)
 
     def show_inventory(request: Request) -> Response:
@@ -1290,26 +1312,40 @@ def _names(paths: list[str]) -> list[str]:
 def _tabs(current: dict | None, recent: int = 1) -> list[dict]:
     """Every registered project as a tab of the console, in registration order: the project
     with its name (_names), whether its folder is still there, its latest runs (recent of them,
-    as _run_row) and the hexagon mark and words of its state. The state is a missing folder
-    first, else the latest run's stored status: never a new verdict."""
+    as _run_row), its newest installed-version check (inventory, None without one) and the
+    hexagon mark, words and rail word of its state. The state is a missing folder first, then a
+    newest check that matched the known malicious index (it stands until a newer check does not
+    match: a later scan or update looks at changed versions only), else the latest run's stored
+    status, else the newest check's: never a new verdict."""
     projects = history.list_projects()
+    checks = history.latest_inventories()
     tabs = []
     for project, name in zip(projects, _names([p["path"] for p in projects]), strict=True):
         runs = history.list_runs(project["id"], recent)
         found = _found(project["path"])
+        check = checks.get(project["id"])
+        if check is not None:
+            check = {**check, **dict(zip(("cell", "label"),
+                                         _inventory_mark(check["status"], check["counts"]), strict=True))}
+        idle, word = bool(runs) and _idle(runs[0]["status"], runs[0]["counts"]), None
         if not found:
             cell, state = "gone", "폴더를 찾을 수 없음"
+        elif check is not None and check["status"] == "hit":
+            cell, state, word, idle = "risk", f"{INVENTORY_KIND} {check['label']}", "기지 악성", False
+        elif not runs and check is not None:
+            cell, state = check["cell"], f"{INVENTORY_KIND} {check['label']}"
+            word = INVENTORY_WORDS.get((check["status"], check["cell"]), "알 수 없음")
         elif not runs:
             cell, state = "none", "실행 기록 없음"
-        elif _idle(runs[0]["status"], runs[0]["counts"]):
-            cell, state = "none", f"최근 실행 {NOTHING_INSPECTED}"
+        elif idle:
+            cell, state, word = "none", f"최근 실행 {NOTHING_INSPECTED}", NOTHING_INSPECTED
         else:
             status = runs[0]["status"]
             cell, short = TAB_STATES.get(status) or ("none", "알 수 없음")
             state = f"최근 실행 {short}"
         tabs.append({
             **project, "name": name, "found": found, "cell": cell, "state": state,
-            "idle": bool(runs) and _idle(runs[0]["status"], runs[0]["counts"]),
+            "idle": idle, "word": word, "inventory": check,
             "runs": [_run_row(run) for run in runs],
             "current": current is not None and project["id"] == current["id"],
         })  # fmt: skip
@@ -1321,17 +1357,18 @@ def _lone_tab(found: dict) -> dict:
     from the history (_tabs failed): its folder's name alone, and the mark and word of a result
     that is unknown (base.html), since it may have runs."""
     return {**found, "name": _names([found["path"]])[0], "found": True, "cell": "none",
-            "state": RAIL_UNREAD_STATE, "runs": [], "current": True, "idle": False}  # fmt: skip
+            "state": RAIL_UNREAD_STATE, "runs": [], "current": True, "idle": False,
+            "word": None, "inventory": None}  # fmt: skip
 
 
 def _head(found: dict, dependencies: list[dict], problem: str | None, state: dict,
           runs: int | None = None) -> dict:  # fmt: skip
     """How many each view of a project holds, for its head's links: packages, the lockfile's
     entries (None when it cannot be read); updates, the current candidates (_update_state);
-    history, the stored runs (counted here unless given). full: whether a current check covers
+    history, the stored runs and installed-version checks (counted here unless given). full: whether a current check covers
     everything, so the head's check button says it checks again."""
     if runs is None:
-        runs = history.count_runs(found["id"])
+        runs = history.count_runs(found["id"]) + len(history.list_inventories(found["id"]))
     return {"packages": None if problem else len(dependencies), "updates": len(state["rows"]),
             "history": runs, "full": state["full"] is not None}  # fmt: skip
 
@@ -1366,14 +1403,23 @@ def _portfolio(tabs: list[dict]) -> list[dict]:
 
     The newest run is the one the tab already has, and both kinds of apply are read once for
     all the projects. Only stored run and apply columns are read, no report or apply document;
-    the two project files are hashed only for a project whose newest run is an update preview."""
+    the two project files are hashed only for a project whose newest run is an update preview.
+
+    known: the newest lockfile check (the tab's inventory) matched the known malicious index,
+    which a newer run does not undo; inventory: no run, only checks (the check's mark and words).
+    at: when the shown state was recorded; inventory: the tab's."""
     portfolio = []
     attempts, successes = history.latest_applies(applied=False), history.latest_applies()
     for tab in tabs:
         run = tab["runs"][0] if tab["runs"] else None
+        check = tab.get("inventory")
         attempt, success = attempts.get(tab["id"]), successes.get(tab["id"])
         if not tab["found"]:
             state = "gone"
+        elif check is not None and check["status"] == "hit":
+            state = "known"
+        elif run is None and check is not None:
+            state = "inventory"
         elif run is None:
             state = "none"
         elif tab["cell"] == "none" and not tab.get("idle"):  # a status none of TAB_STATES
@@ -1385,9 +1431,12 @@ def _portfolio(tabs: list[dict]) -> list[dict]:
         else:
             state = tab["cell"]
         cell, label, _ = STATES[state]
+        if state == "inventory":  # the check's own mark and words
+            cell, label = check["cell"], f"{INVENTORY_KIND} {check['label']}"
+        at = check["created_at"] if state in ("known", "inventory") else run and run["created_at"]
         row = {**{key: tab[key] for key in ("id", "name", "path", "found")},
-               "state": state, "cell": cell, "label": label, "run": run,
-               "attempt": None, "success": None}  # fmt: skip
+               "state": state, "cell": cell, "label": label, "run": run, "at": at,
+               "inventory": check, "attempt": None, "success": None}  # fmt: skip
         if attempt is not None:
             applied = attempt["outcome"] == "applied"
             reason = attempt["reason"]
@@ -1811,20 +1860,32 @@ def _check_example(rows: list[dict]) -> str | None:
     return next((command for command in commands if command is not None), None)
 
 
+def _lock_problem(path: str) -> str | None:
+    """Why the registered folder's package-lock.json is not to be read now, as a fixed message
+    (no error text, which can hold paths), else None: the folder as at registration (_found),
+    and the lockfile not a link to a share or a device (mcp._unlinked) and a regular file."""
+    if not _found(path):
+        return "프로젝트 폴더를 찾을 수 없습니다."
+    try:
+        lock = mcp._unlinked(Path(path) / "package-lock.json", "package-lock.json")
+        if lock is None:
+            return "package-lock.json이 없습니다."
+        if not stat.S_ISREG(lock.stat().st_mode):
+            return "package-lock.json이 일반 파일이 아닙니다."
+    except (GuardError, OSError, ValueError):
+        return LOCK_UNREADABLE
+    return None
+
+
 def _dependencies(path: str) -> tuple[list[dict], str | None]:
     """The lockfile's dependencies, or a fixed message (no error text, which can hold paths)."""
-    folder = Path(path)
-    if not _found(path):
-        return [], "프로젝트 폴더를 찾을 수 없습니다."
+    problem = _lock_problem(path)
+    if problem is not None:
+        return [], problem
     try:
-        lock = mcp._unlinked(folder / "package-lock.json", "package-lock.json")
-        if lock is None:
-            return [], "package-lock.json이 없습니다."
-        if not stat.S_ISREG(lock.stat().st_mode):
-            return [], "package-lock.json이 일반 파일이 아닙니다."
-        return service.list_dependencies(folder, declared=True), None
+        return service.list_dependencies(Path(path), declared=True), None
     except (GuardError, OSError, ValueError, RecursionError):
-        return [], "package-lock.json을 읽을 수 없습니다(지원하지 않는 형식이거나 손상됨)."
+        return [], LOCK_UNREADABLE
 
 
 def _declared_as(row: dict) -> str | None:
@@ -2030,17 +2091,22 @@ def _run_scan(project: Path, options: dict) -> tuple | str:
     return report, run_id
 
 
-def _run_inventory(project: Path, known_malicious_dir: Path | None) -> tuple | str:
-    """(summary, inventory id or None) of service.check_installed, recorded; or the error
-    page's message (a GuardError's own, else fixed). Runs in a worker thread."""
+def _run_inventory(found: dict, known_malicious_dir: Path | None) -> tuple | str:
+    """(summary, inventory id or None) of service.check_installed on the registered project
+    found, recorded at its generation; or the error page's message (a fixed one for the folder
+    and the lockfile, a GuardError's own, else fixed). Runs in a worker thread."""
+    problem = _lock_problem(found["path"])
+    if problem is not None:
+        return problem
     try:
-        summary = service.check_installed(project, known_malicious_dir=known_malicious_dir)
+        summary = service.check_installed(Path(found["path"]),
+                                          known_malicious_dir=known_malicious_dir)  # fmt: skip
     except GuardError as exc:
         return str(exc)
     except (OSError, ValueError, RecursionError):
         return INVENTORY_FAILED
     try:
-        inventory_id = history.record_inventory(project, summary)
+        inventory_id = history.record_inventory(found["id"], found["generation"], summary)
     except Exception:  # the result is still shown; the page says it was not recorded
         inventory_id = None
     return summary, inventory_id
@@ -2053,7 +2119,8 @@ def _inventory_view(summary: dict) -> dict:
     read), the hits by location with their advisories, and the reasons of what was not checked.
     Nothing is recomputed."""
     status = summary.get("status")
-    cell, label = INVENTORY_STATES.get(status, ("none", _clean(status)))
+    counts = summary.get("counts") or {}
+    cell, label = _inventory_mark(status, counts)
     detector = summary.get("detector") or {}
     try:
         checked = datetime.fromisoformat(summary["checked_at"])
@@ -2062,17 +2129,24 @@ def _inventory_view(summary: dict) -> dict:
     except (KeyError, TypeError, ValueError):
         age = None
     reasons = summary.get("unchecked_reasons") or {}
-    counts = summary.get("counts") or {}
-    if status == "not_hit" and counts.get("unchecked"):
-        cell, label = "hold", f"일치 없음, 확인 못 한 위치 {counts['unchecked']}개"
     return {
         "outcome": status, "cell": cell, "label": label, "counts": counts,
         "detector": detector, "age": age, "checked_at": summary.get("checked_at"),
         "lock_sha256": summary.get("lock_sha256"), "hits": summary.get("hits") or [],
         "reasons": [(_text_label(REASON_LABELS, reason), count)
                     for reason, count in sorted(reasons.items())],
-        "unchecked": summary.get("unchecked") or [], "failed": summary.get("failed") or [],
+        "unchecked": summary.get("unchecked") or [],
+        "failed": [{**row, "reason": _text_label(INVENTORY_FAILURES, row.get("reason"))}
+                   for row in summary.get("failed") or []],
     }  # fmt: skip
+
+
+def _inventory_mark(status: object, counts: dict) -> tuple[str, str]:
+    """The mark and the words of a stored check (INVENTORY_STATES): a miss beside locations it
+    could not look up is not drawn as a clean miss."""
+    if status == "not_hit" and counts.get("unchecked"):
+        return "hold", f"일치 없음, 확인 못 한 위치 {counts['unchecked']}개"
+    return INVENTORY_STATES.get(status, ("none", _clean(status)))
 
 
 def _run_apply(project: Path, kept: dict, mode: str, confirmed: bool) -> tuple | str:
