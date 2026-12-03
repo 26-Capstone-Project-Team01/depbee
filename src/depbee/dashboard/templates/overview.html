@@ -30,7 +30,7 @@
 {% set run = row.run %}
 {% set attempt = row.attempt %}
 {% set last = row.success or (attempt if attempt and attempt.applied else none) %}
-{% set why = {"gone": "폴더를 찾을 수 없습니다." ~ (" 지난 기록은 그대로 열립니다." if run else ""), "stale": "이 미리보기 뒤에 package.json이나 package-lock.json이 바뀌어 지금 파일의 결과가 아닙니다.", "none": "lockfile 변경 검사나 업데이트 미리보기 기록이 없습니다.", "known": "최근 lockfile 전체 확인에서 기지 악성 기록과 일치한 버전이 있습니다. 이후의 변경 검사나 업데이트 검사는 바뀐 버전만 보므로, 다시 확인해 일치가 없을 때까지 이 표시가 남습니다.", "inventory": "lockfile 변경 검사나 업데이트 미리보기 기록은 없고 lockfile 전체 확인만 있습니다."}.get(row.state, "") %}
+{% set why = {"gone": "폴더를 찾을 수 없습니다." ~ (" 지난 기록은 그대로 열립니다." if run else ""), "stale": "이 미리보기 뒤에 package.json이나 package-lock.json이 바뀌어 지금 파일의 결과가 아닙니다.", "none": "lockfile 변경 검사나 업데이트 미리보기 기록이 없습니다.", "known": "lockfile 전체 확인에서 기지 악성 기록과 일치한 버전이 있었고, 그 뒤 모든 위치를 대조해 일치가 없다고 확인한 적이 없습니다. 일부만 대조한 확인이나 변경 검사, 업데이트 검사는 해소로 치지 않습니다.", "inventory": "이 상태는 lockfile 전체 확인 결과입니다. 변경 검사나 업데이트 검사의 결과는 아래 보고서에 따로 있습니다."}.get(row.state, "") %}
 <article class="ov-row" id="overview-project-{{ row.id }}" aria-labelledby="overview-name-{{ row.id }}" tabindex="-1">
 <div class="ov-identity"><span class="ov-index" aria-label="프로젝트 번호">#{{ row.id }}</span><div><h3 id="overview-name-{{ row.id }}"><a class="ov-name" href="/projects/{{ row.id }}" title="{{ row.name }}">{{ row.name }}</a></h3>
 <span class="ov-path" title="{{ row.path }}">{{ row.path|short }}</span></div></div>

@@ -48,12 +48,13 @@
 {% endif %}{% if rail %}
 <ul>
 {% for tab in rail %}
-{% set counts = tab.runs[0].counts if tab.runs else none %}
-{% set risk, hold = (counts.flagged, counts.incomplete) if counts else (0, 0) %}
+{# tally: the counts of the record the state comes from and their words (app._tabs): a run's
+   risks and holds, or a check's matched and unchecked locations. #}
+{% set risk, hold, risk_word, hold_word = tab.tally %}
 {% set state = "unknown" if tab.cell == "none" and not tab.get("word") and (tab.runs or rail_unread is defined) else tab.cell %}
 {% set word = tab.get("word") or {"gone": "폴더 없음", "risk": "위험", "hold": "보류", "unknown": "알 수 없음", "none": "미검사", "pass": "통과"}[state] %}
 {% set said = (state == "risk" and risk) or (state == "hold" and hold) %}
-<li{% if tab.current %} class="here"{% endif %}><a class="tab" href="/projects/{{ tab.id }}" title="{{ tab.path }}"{% if tab.current %} aria-current="{{ "page" if section == "packages" else "true" }}"{% endif %}><span class="cell {{ tab.cell }}" aria-hidden="true"></span><span class="tab-name">{{ tab.name }}</span><span class="visually-hidden">, {{ tab.state }}</span><span class="tab-count">{% if not said %}<span class="n-{{ state }}" aria-hidden="true">{{ word }}</span>{% endif %}{% if risk %}{% if not said %} {% endif %}<span class="n-risk">위험 {{ risk }}</span>{% endif %}{% if hold %}{% if not said or risk %} {% endif %}<span class="n-hold">보류 {{ hold }}</span>{% endif %}</span></a></li>
+<li{% if tab.current %} class="here"{% endif %}><a class="tab" href="/projects/{{ tab.id }}" title="{{ tab.path }}"{% if tab.current %} aria-current="{{ "page" if section == "packages" else "true" }}"{% endif %}><span class="cell {{ tab.cell }}" aria-hidden="true"></span><span class="tab-name">{{ tab.name }}</span><span class="visually-hidden">, {{ tab.state }}</span><span class="tab-count">{% if not said %}<span class="n-{{ state }}" aria-hidden="true">{{ word }}</span>{% endif %}{% if risk %}{% if not said %} {% endif %}<span class="n-risk">{{ risk_word }} {{ risk }}</span>{% endif %}{% if hold %}{% if not said or risk %} {% endif %}<span class="n-hold">{{ hold_word }} {{ hold }}</span>{% endif %}</span></a></li>
 {% endfor %}
 </ul>
 {% endif %}

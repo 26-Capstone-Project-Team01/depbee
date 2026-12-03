@@ -26,6 +26,9 @@ EXACT_VERSION = re.compile(
     rf"{_NUMBER}\.{_NUMBER}\.{_NUMBER}(?:-{_PRERELEASE_ID}(?:\.{_PRERELEASE_ID})*)?"
 )
 REGISTRY_LOCATION = "registry.npmjs.org"
+# Names npm refuses for every package, new or old, in any case (validate-npm-package-name's
+# blocklist). Only the installed-version check refuses them; PACKAGE_NAME keeps its contract.
+RESERVED_NAMES = ("node_modules", "favicon.ico")
 # Fields of the lockfile's root entry (packages[""]) that name the project's direct dependencies.
 DEPENDENCY_FIELDS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
 
@@ -134,7 +137,12 @@ def registry_identity_problem(entry: dict) -> str | None:
     from ..known_malicious import version_key  # here: known_malicious imports pipeline
 
     name, version = entry.get("name"), entry.get("version")
-    if not isinstance(name, str) or len(name) > MAX_NAME_LENGTH or not PACKAGE_NAME.fullmatch(name):
+    if (
+        not isinstance(name, str)
+        or len(name) > MAX_NAME_LENGTH
+        or not PACKAGE_NAME.fullmatch(name)
+        or name.lower() in RESERVED_NAMES
+    ):
         return "invalid_package_identity"
     try:
         version_key(version)
@@ -143,7 +151,8 @@ def registry_identity_problem(entry: dict) -> str | None:
     source = urlparse(entry.get("resolved") or "")
     if source.params or source.query or source.fragment:  # the host is already exact
         return "source_identity_mismatch"
-    owner, dash, file = source.path.partition("/-/")
+    # The last "/-/": a scoped name may end in "-" (@scope/-), a tarball file has no "/".
+    owner, dash, file = source.path.rpartition("/-/")
     versions = {version, version.split("+", 1)[0]}
     base = name.rsplit("/", 1)[-1]
     if (

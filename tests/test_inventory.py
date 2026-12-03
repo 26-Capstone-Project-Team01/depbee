@@ -11,6 +11,7 @@ import io
 import json
 import sqlite3
 import unittest
+from collections import Counter
 from unittest import mock
 
 import test_dashboard  # the module: its test classes, imported by name, would run again here
@@ -22,7 +23,7 @@ from depbee import config, history, service
 from depbee.cli import main
 from depbee.contracts import GuardError
 from depbee.dashboard import app as dashboard_app
-from depbee.inputs.npm import read_lock_entries, registry_identity_problem
+from depbee.inputs.npm import PACKAGE_NAME, read_lock_entries, registry_identity_problem
 from depbee.pipeline import INVENTORY_KEPT, inventory
 
 RECORDS = [
@@ -73,6 +74,14 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
 
     def check(self, **options):
         return service.check_installed(self.project, known_malicious_dir=self.folder, **options)
+
+    def record_pass(self):
+        """A stored scan that passed (the fixture's own change, scored low), drawn green."""
+        self.save_locks()
+        report = self.scan_with(0.1, known_malicious=KnownList())
+        self.assertEqual(report["status"], "passed")
+        history.record("scan", self.project, report)
+        self.assertIn('<span class="verdict pass">', self.page("/"))
 
     def test_every_location_is_counted_by_exact_source_name_and_version(self):
         summary = self.check()
@@ -394,7 +403,7 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
         self.assertIn("lockfile 전체 확인 기지 악성 일치", overview)
         self.assertNotIn('<span class="verdict pass">', overview)
         self.assertIn(f'href="/inventories/{check}"', overview)
-        self.assertIn('aria-hidden="true">기지 악성</span>', overview)
+        self.assertIn('<span class="n-risk">기지 악성 3</span>', overview)  # the check's count
         self.assertIn("기록<span class=\"view-count\">3</span>", self.page(f"/projects/{project_id}"))
         manage = self.page("/?manage=1")
         self.assertIn(f'href="/inventories/{check}"', manage)
@@ -403,6 +412,91 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
         self.assertIn("위험 2건 중 기지 악성 1건", self.page("/?manage=1"))
         # The check still stands over the newer run: only a newer check can clear it.
         self.assertIn("lockfile 전체 확인 기지 악성 일치", self.page("/"))
+
+
+    def test_a_match_stands_until_a_check_settles_it(self):
+        """A recheck that could not look the matched location up (nothing to look up, some
+        locations unchecked, a failed lookup) never brings back an older pass; a full miss and
+        a lockfile that installs nothing settle it."""
+        project_id = history.register_project(self.project)
+        self.record_pass()
+        sourceless = {**reg("example", "1.1.0"), "resolved": None}
+        rechecks = {
+            "no_targets": {"node_modules/example": sourceless},
+            "not_hit": {"node_modules/example": sourceless, "node_modules/other": reg("other")},
+            "incomplete": {"node_modules/example": {**reg("example", "1.1.0"), "name": "has space"}},
+        }  # fmt: skip
+        for status, packages in rechecks.items():
+            with self.subTest(recheck=status):
+                self.write(self.head, {"lockfileVersion": 3,
+                                       "packages": {"node_modules/example": reg("example", "1.1.0")}})
+                history.record_inventory(project_id, 0, self.check())
+                self.write(self.head, {"lockfileVersion": 3, "packages": packages})
+                summary = self.check()
+                self.assertEqual(summary["status"], status)
+                history.record_inventory(project_id, 0, summary)
+                overview = self.page("/")
+                self.assertNotIn('<span class="verdict pass">', overview)
+                self.assertIn("기지 악성 일치 미해소, 최근 확인", overview)
+                self.assertIn('<span class="n-risk">기지 악성 1</span>', overview)
+        for packages in ({"node_modules/other": reg("other")}, {}):
+            with self.subTest(settled=len(packages)):
+                self.write(self.head, {"lockfileVersion": 3,
+                                       "packages": {"node_modules/example": reg("example", "1.1.0")}})
+                history.record_inventory(project_id, 0, self.check())
+                self.write(self.head, {"lockfileVersion": 3, "packages": packages})
+                history.record_inventory(project_id, 0, self.check())
+                overview = self.page("/")
+                self.assertNotIn("미해소", overview)
+                self.assertNotIn('class="n-risk"', overview)
+                # The newer check is what the overview shows, not the older pass.
+                self.assertNotIn('<span class="verdict pass">', overview)
+
+    def test_a_check_without_matches_is_not_hidden_behind_an_older_pass(self):
+        project_id = history.register_project(self.project)
+        self.record_pass()
+        self.write(self.head, {"lockfileVersion": 3, "packages": {
+            "node_modules/linked": {"link": True}}})
+        history.record_inventory(project_id, 0, self.check())
+        overview = self.page("/")
+        self.assertIn("lockfile 전체 확인 확인할 수 있는 버전 없음", overview)
+        self.assertNotIn('<span class="verdict pass">', overview)
+        # A newer run that found a risk is not hidden by a check of another scope either.
+        self.save_locks()
+        history.record("scan", self.project, self.scan_with(0.9, known_malicious=KnownList()))
+        self.assertIn('<span class="n-risk">위험 1</span>', self.page("/"))
+
+    def test_the_rail_counts_come_from_the_record_its_state_is(self):
+        project_id = history.register_project(self.project)
+        self.save_locks()
+        risky = self.scan_with(0.9, known_malicious=KnownList())
+        self.assertEqual(Counter(row["status"] for row in risky["results"])["flagged"], 1)
+        history.record("scan", self.project, risky)
+        self.assertIn('<span class="n-risk">위험 1</span>', self.page("/"))
+        self.write(self.head, installed())
+        history.record_inventory(project_id, 0, self.check())  # 3 matched locations
+        overview = self.page("/")
+        self.assertIn('<span class="n-risk">기지 악성 3</span>', overview)
+        self.assertIn('<span class="n-hold">미확인 3</span>', overview)
+        self.assertNotIn('<span class="n-risk">위험 1</span>', overview)
+
+    def test_reserved_names_fail_and_a_scope_may_name_a_dash(self):
+        self.write(self.head, {"lockfileVersion": 3, "packages": {
+            "node_modules/favicon.ico": reg("favicon.ico"),
+            "node_modules/NODE_MODULES": reg("NODE_MODULES"),
+            "node_modules/@scope/-": reg("@scope/-", "3.0.0"),
+        }})  # fmt: skip
+        summary = self.check()
+        self.assertEqual({row["location"]: row["reason"] for row in summary["failed"]}, {
+            "node_modules/favicon.ico": "invalid_package_identity",
+            "node_modules/NODE_MODULES": "invalid_package_identity",
+        })  # fmt: skip
+        self.assertEqual((summary["counts"]["checked"], summary["status"]), (1, "incomplete"))
+        self.assertEqual(reg("@scope/-", "3.0.0")["resolved"],
+                         "https://registry.npmjs.org/@scope/-/-/--3.0.0.tgz")  # fmt: skip
+        self.assertIsNone(registry_identity_problem({**reg("@scope/-", "3.0.0"), "name": "@scope/-"}))
+        # The name pattern other features check against keeps its contract.
+        self.assertTrue(PACKAGE_NAME.fullmatch("favicon.ico"))
 
 
 class NothingInspectedTextTests(test_dashboard.DashboardFixture):

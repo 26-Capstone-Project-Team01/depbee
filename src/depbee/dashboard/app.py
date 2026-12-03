@@ -145,7 +145,7 @@ STATES = {
     # The newest lockfile check (inventories) matched the known malicious index, whatever the
     # newest run says; and a project with such checks alone.
     "known": ("risk", "lockfile 전체 확인 기지 악성 일치", False),
-    "inventory": ("none", "lockfile 전체 확인만", False),
+    "inventory": ("none", "lockfile 전체 확인", False),
     # A pass of no incoming version (no change, or removals only): not drawn as a pass.
     "idle": ("none", NOTHING_INSPECTED, False),
     "gone": ("gone", "폴더 없음", False),
@@ -1313,10 +1313,16 @@ def _tabs(current: dict | None, recent: int = 1) -> list[dict]:
     """Every registered project as a tab of the console, in registration order: the project
     with its name (_names), whether its folder is still there, its latest runs (recent of them,
     as _run_row), its newest installed-version check (inventory, None without one) and the
-    hexagon mark, words and rail word of its state. The state is a missing folder first, then a
-    newest check that matched the known malicious index (it stands until a newer check does not
-    match: a later scan or update looks at changed versions only), else the latest run's stored
-    status, else the newest check's: never a new verdict."""
+    hexagon mark, words, rail word and rail counts (tally) of its state, with the record the
+    state comes from (source: run or inventory). Never a new verdict.
+
+    The state is a missing folder first. Then a known malicious match that no later check has
+    settled (history.latest_inventories): a check that could not look every location up does
+    not undo it, nor does a scan or an update, which look at changed versions only. Else the
+    newest run's or the newest check's, whichever is more severe (_severity), the newer of the
+    two when they are alike: a check that looked nothing up is never hidden behind an older
+    pass. The rail's counts are those of that record: a run's risks and holds, or a check's
+    matched and unchecked locations."""
     projects = history.list_projects()
     checks = history.latest_inventories()
     tabs = []
@@ -1326,30 +1332,53 @@ def _tabs(current: dict | None, recent: int = 1) -> list[dict]:
         check = checks.get(project["id"])
         if check is not None:
             check = {**check, **dict(zip(("cell", "label"),
-                                         _inventory_mark(check["status"], check["counts"]), strict=True))}
-        idle, word = bool(runs) and _idle(runs[0]["status"], runs[0]["counts"]), None
-        if not found:
-            cell, state = "gone", "폴더를 찾을 수 없음"
-        elif check is not None and check["status"] == "hit":
-            cell, state, word, idle = "risk", f"{INVENTORY_KIND} {check['label']}", "기지 악성", False
-        elif not runs and check is not None:
-            cell, state = check["cell"], f"{INVENTORY_KIND} {check['label']}"
-            word = INVENTORY_WORDS.get((check["status"], check["cell"]), "알 수 없음")
-        elif not runs:
-            cell, state = "none", "실행 기록 없음"
+                                         _inventory_mark(check["status"], check["counts"]),
+                                         strict=True))}  # fmt: skip
+        run = runs[0] if runs else None
+        idle = run is not None and _idle(run["status"], run["counts"])
+        if run is None:
+            run_cell, run_state = "none", "실행 기록 없음"
         elif idle:
-            cell, state, word = "none", f"최근 실행 {NOTHING_INSPECTED}", NOTHING_INSPECTED
+            run_cell, run_state = "none", f"최근 실행 {NOTHING_INSPECTED}"
         else:
-            status = runs[0]["status"]
-            cell, short = TAB_STATES.get(status) or ("none", "알 수 없음")
-            state = f"최근 실행 {short}"
+            run_cell, short = TAB_STATES.get(run["status"]) or ("none", "알 수 없음")
+            run_state = f"최근 실행 {short}"
+        settled = check["settled"] if check is not None else None
+        unresolved = settled is not None and settled["status"] == "hit"
+        source, word = "run", NOTHING_INSPECTED if idle else None
+        cell, state = run_cell, run_state
+        if not found:
+            cell, state, source = "gone", "폴더를 찾을 수 없음", "run"
+        elif unresolved:
+            source, cell, word = "inventory", "risk", "기지 악성"
+            state = (f"{INVENTORY_KIND} {check['label']}" if settled["id"] == check["id"]
+                     else f"{INVENTORY_KIND} 기지 악성 일치 미해소, 최근 확인 {check['label']}")  # fmt: skip
+        elif check is not None and (
+            run is None
+            or (_severity(check["cell"]), check["created_at"])
+            > (_severity(run_cell), run["created_at"])
+        ):
+            source, cell, state = "inventory", check["cell"], f"{INVENTORY_KIND} {check['label']}"
+            word = INVENTORY_WORDS.get((check["status"], check["cell"]), "알 수 없음")
+        if source == "inventory":
+            unchecked = check["counts"].get("unchecked", 0) + check["counts"].get("failed", 0)
+            hits = settled["counts"].get("hit", 0) if unresolved else 0
+            tally = (hits, unchecked, "기지 악성", "미확인")
+        else:
+            counts = run["counts"] if run is not None else {"flagged": 0, "incomplete": 0}
+            tally = (counts["flagged"], counts["incomplete"], "위험", "보류")
         tabs.append({
             **project, "name": name, "found": found, "cell": cell, "state": state,
-            "idle": idle, "word": word, "inventory": check,
-            "runs": [_run_row(run) for run in runs],
+            "idle": idle and source == "run", "word": word, "inventory": check,
+            "source": source, "tally": tally, "runs": [_run_row(run) for run in runs],
             "current": current is not None and project["id"] == current["id"],
         })  # fmt: skip
     return tabs
+
+
+def _severity(cell: str) -> int:
+    """How much a mark asks for a look (_tabs): a risk, then a hold, then anything else."""
+    return {"risk": 2, "hold": 1}.get(cell, 0)
 
 
 def _lone_tab(found: dict) -> dict:
@@ -1358,7 +1387,7 @@ def _lone_tab(found: dict) -> dict:
     that is unknown (base.html), since it may have runs."""
     return {**found, "name": _names([found["path"]])[0], "found": True, "cell": "none",
             "state": RAIL_UNREAD_STATE, "runs": [], "current": True, "idle": False,
-            "word": None, "inventory": None}  # fmt: skip
+            "word": None, "inventory": None, "source": "run", "tally": (0, 0, "위험", "보류")}  # fmt: skip
 
 
 def _head(found: dict, dependencies: list[dict], problem: str | None, state: dict,
@@ -1405,9 +1434,9 @@ def _portfolio(tabs: list[dict]) -> list[dict]:
     all the projects. Only stored run and apply columns are read, no report or apply document;
     the two project files are hashed only for a project whose newest run is an update preview.
 
-    known: the newest lockfile check (the tab's inventory) matched the known malicious index,
-    which a newer run does not undo; inventory: no run, only checks (the check's mark and words).
-    at: when the shown state was recorded; inventory: the tab's."""
+    known: a known malicious match that no later check settled; inventory: the newest check is
+    what the tab shows (_tabs), with its mark and words. at: when the shown state was
+    recorded, for those two the newest check's; inventory: the tab's."""
     portfolio = []
     attempts, successes = history.latest_applies(applied=False), history.latest_applies()
     for tab in tabs:
@@ -1416,10 +1445,8 @@ def _portfolio(tabs: list[dict]) -> list[dict]:
         attempt, success = attempts.get(tab["id"]), successes.get(tab["id"])
         if not tab["found"]:
             state = "gone"
-        elif check is not None and check["status"] == "hit":
-            state = "known"
-        elif run is None and check is not None:
-            state = "inventory"
+        elif tab.get("source") == "inventory":
+            state = "known" if tab["cell"] == "risk" else "inventory"
         elif run is None:
             state = "none"
         elif tab["cell"] == "none" and not tab.get("idle"):  # a status none of TAB_STATES
@@ -1431,8 +1458,8 @@ def _portfolio(tabs: list[dict]) -> list[dict]:
         else:
             state = tab["cell"]
         cell, label, _ = STATES[state]
-        if state == "inventory":  # the check's own mark and words
-            cell, label = check["cell"], f"{INVENTORY_KIND} {check['label']}"
+        if state in ("known", "inventory"):  # the tab's mark and words (_tabs)
+            cell, label = tab["cell"], tab["state"]
         at = check["created_at"] if state in ("known", "inventory") else run and run["created_at"]
         row = {**{key: tab[key] for key in ("id", "name", "path", "found")},
                "state": state, "cell": cell, "label": label, "run": run, "at": at,

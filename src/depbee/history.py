@@ -698,11 +698,27 @@ def list_inventories(project_id: int) -> list[dict]:
     return _inventories("project_id = ?", (project_id,))
 
 
+# A check that settles whether the lockfile installs a known malicious version: a match, a miss
+# with every location looked up, or a lockfile that installs nothing. A check that could not
+# look everything up (no_targets with locations, incomplete, a miss beside unchecked ones)
+# settles nothing, and an earlier match stands.
+SETTLED = (
+    "status = 'hit' OR (status = 'not_hit' AND json_extract(summary, '$.counts.unchecked') = 0 "
+    "AND json_extract(summary, '$.counts.failed') = 0) OR (status = 'no_targets' "
+    "AND json_extract(summary, '$.counts.locations') = 0)"
+)
+
+
 def latest_inventories() -> dict[int, dict]:
     """Each registered project's newest installed-version check, by project id, with its counts
-    (no summary): one query for all the projects, as latest_applies()."""
+    (no summary) and settled: its newest check that settles (SETTLED), the same row or an older
+    one, None without one. Two queries for all the projects, as latest_applies()."""
     found = _inventories("id IN (SELECT MAX(id) FROM inventories GROUP BY project_id)")
-    return {row["project_id"]: row for row in found}
+    settled = _inventories(
+        f"id IN (SELECT MAX(id) FROM inventories WHERE {SETTLED} GROUP BY project_id)"
+    )
+    settled = {row["project_id"]: row for row in settled}
+    return {row["project_id"]: {**row, "settled": settled.get(row["project_id"])} for row in found}
 
 
 def get_inventory(inventory_id: int) -> dict | None:
