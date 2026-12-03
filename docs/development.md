@@ -1,6 +1,6 @@
 # 다음 개발 순서
 
-CLI, 로컬 대시보드, stdio MCP, GitHub Action은 공통 보고서에 기지 악성 일치, 정적 규칙 여섯 개, ML 점수를 표시한다. 대시보드는 프로젝트 등록, 업데이트 미리보기와 반영, 검사 이력과 점수 추이를 지원한다. Claude Code에서는 선택형 설치 가드로 변경된 lockfile을 설치 직전에 다시 검사할 수 있다. [사용 안내](usage.md) · [가드 사용법](claude-guard.md)
+CLI, 로컬 대시보드, stdio MCP, GitHub Action은 공통 보고서에 기지 악성 일치, 정적 규칙 여덟 개의 검토 결과, ML 점수를 표시한다. 대시보드는 프로젝트 등록, 업데이트 미리보기와 반영, 검사 이력과 점수 추이를 지원한다. Claude Code에서는 선택형 설치 가드로 변경된 lockfile을 설치 직전에 다시 검사할 수 있다. [사용 안내](usage.md) · [가드 사용법](claude-guard.md)
 
 ## 1. depbee 개발 계속
 

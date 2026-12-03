@@ -33,10 +33,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "src" / "depbee" / "assets"
-# The ruleset and rules of the analyzer that pyproject.toml pins (453d6b5, rules/diff_scan.py unchanged since 917ba903).
-RULESET = "2026-11-16.1"
-RULE_IDS = ["R_download_exec", "R_secret_send", "R_ci_secret_send", "R_install_root_wipe",
-            "R_remote_admin_auth_override", "R_diff_obfuscation"]  # fmt: skip
+# The ruleset and rules of the analyzer commit pinned in pyproject.toml.
+RULESET = "2026-12-03.6-final-review-experimental"
+RULE_IDS = ["R_download_exec", "R_secret_send", "R_new_gyp_command_exec",
+            "R_install_second_stage_process", "R_install_encoded_file_exec",
+            "R_install_native_loader", "R_install_remote_code_exec",
+            "R_diff_obfuscation"]  # fmt: skip
 
 
 def main(file: str, analyzer_files: str | None = None) -> dict:
@@ -65,7 +67,7 @@ def main(file: str, analyzer_files: str | None = None) -> dict:
     known = report["detectors"]["known_malicious"]
     assert (known["list_as_of"], known["list_sha256"]) == (index["list_as_of"],
                                                          index["index_sha256"])  # fmt: skip
-    # The pinned analyzer's six static rules ran on the same two tarballs and each one judged:
+    # The pinned analyzer's eight static rules ran on the same two tarballs and each one judged:
     # a hit is display only and allowed, undetermined or failed would hold the item. The slot's
     # status is the one its checks give (hit if any is, else not_hit).
     rules = report["detectors"].get("rules") or {}

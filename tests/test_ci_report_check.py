@@ -21,9 +21,11 @@ from pathlib import Path
 REPOSITORY = Path(__file__).resolve().parents[1]
 SCRIPT = REPOSITORY / ".github" / "scripts" / "check_lodash_report.py"
 FILES = "a" * 64  # a digest of installed analyzer files, in the form depbee writes
-RULESET = "2026-11-16.1"
-RULE_IDS = ("R_download_exec", "R_secret_send", "R_ci_secret_send", "R_install_root_wipe",
-            "R_remote_admin_auth_override", "R_diff_obfuscation")  # fmt: skip
+RULESET = "2026-12-03.6-final-review-experimental"
+RULE_IDS = ("R_download_exec", "R_secret_send", "R_new_gyp_command_exec",
+            "R_install_second_stage_process", "R_install_encoded_file_exec",
+            "R_install_native_loader", "R_install_remote_code_exec",
+            "R_diff_obfuscation")  # fmt: skip
 GONE = object()  # in place of a value: the key is not in the report at all
 
 
@@ -136,8 +138,8 @@ class ReportCheckTests(unittest.TestCase):
             "no rules entry": changed("detectors", "rules", to=GONE),
             "rules not run": changed(*row, "rules", to={"status": "not_run", "checks": []}),
             "an undetermined rule": changed(*row, "rules", "checks", 5, "status", to="failed"),
-            "five rules": changed(*row, "rules", "checks",
-                                  to=self.report["results"][0]["rules"]["checks"][:5]),
+            "seven rules": changed(*row, "rules", "checks",
+                                   to=self.report["results"][0]["rules"]["checks"][:7]),
             "another rule version": changed(*row, "rules", "checks", 0, "rule_version", to="0"),
             "another ruleset": changed("detectors", "rules", "ruleset_version", to="0"),
             "other rules, one version": {**changed(*row, "rules", "checks", to=[

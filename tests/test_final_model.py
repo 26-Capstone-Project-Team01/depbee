@@ -19,6 +19,7 @@ from test_registry import FakeRegistry, sri, tarball_url, tgz
 from test_workflow import Fixture
 
 from depbee import bundled
+from depbee.analysis import rules
 from depbee.analysis.extractor import (
     BOOLEAN_FEATURES,
     CATEGORICAL_FEATURES,
@@ -267,7 +268,7 @@ class X1Tests(Fixture):
                 self.assertEqual(warning, [f"{X1_FAILED}({kind}): 6개를 결측으로 두고 점수를 계산함"])
                 self.assertNotIn("/local/path", json.dumps(report))  # the type only, no message
                 # The rule scan of the same pair and the known malicious check still run.
-                self.assertEqual(len(row["rules"]["checks"]), 6)
+                self.assertEqual(len(row["rules"]["checks"]), len(rules.PINNED))
                 self.assertNotEqual(row["rules"]["reason"], "input_failed")
                 self.assertEqual(row["known_malicious"]["status"], "not_run")  # no index here
                 self.assertEqual(list(cache_dir.glob("*.json")) if cache_dir.exists() else [], [])
