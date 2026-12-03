@@ -16,9 +16,9 @@ dependencies = ["lightgbm>=4.6,<5", "numpy>=1.26,<3"]
 ml = []
 # The team's public analyzer repository at a reviewed commit, which pip fetches over HTTPS
 # without credentials. Only this form (that URL, a full commit id) is accepted by the tests.
-# PR #17 introduced the D08 X1 features. PR #18 confines referenced files to the package root.
+# This analyzer commit contains the final eight review-only diff rules.
 extract = [
-    "depbee-analyzer @ git+https://github.com/26-Capstone-Project-Team01/depbee-analyzer@2bc83e16c69c58ac6c31e474e21bb6504acbe35a",
+    "depbee-analyzer @ git+https://github.com/26-Capstone-Project-Team01/depbee-analyzer@2247f72247c65beed90510c11e7fef677fef90f1",
 ]
 # httpx2: the Starlette TestClient of the dashboard tests.
 dev = ["ruff>=0.12,<1", "build>=1.2,<2", "httpx2>=2.16,<3"]

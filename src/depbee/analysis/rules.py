@@ -14,7 +14,7 @@ hit / no_hit / unknown become the contract's hit / not_hit / failed here, and on
   (the behaviour may not be new) or that names in either version spelled two ways make uncertain,
   or two package.json files that are not surely the compared versions. Its detail starts with
   UNDETERMINED. pipeline.scan() holds such an item (D-7) unless a known malicious match flags it.
-- An error of the scan itself (an exception, or an answer that is not the six rules of the pinned
+- An error of the scan itself (an exception, or an answer that is not the rules of the pinned
   ruleset) is no check: Results.check() raises it, so the slot is failed / detector_failed with
   no checks and a detail that names the error's type only (a message can hold local paths).
 
@@ -26,36 +26,48 @@ install hook can name a file the package does not have. A missing file changes a
 rule reads it; READS says which files each rule of RULESET reads besides package.json (diff_scan.py
 at the pinned commit). A missing entry that is no plain file may stand for any path, so it counts
 for every rule that reads more than package.json, as every entry does for another ruleset. A file
-the scanner skipped is never read again here: whether it changed is not known. Both package.json files
+skipped for size on both sides is compared by streaming hashes; equal files cannot hide a newly
+introduced behavior, whereas changed or one-sided skipped files remain unknown. Both package.json files
 must read as strict JSON objects naming the compared versions, with nothing missing in their
 place, or no rule is judged: a manifest decoded or chosen differently than the scanner's would
-otherwise decide the six results. A leading UTF-8 BOM is accepted, and the scanner gets the same
+otherwise decide the results. A leading UTF-8 BOM is accepted, and the scanner gets the same
 bytes without it (its reader does not skip one). X1 takes the same two manifests from read()
 (analysis.extractor).
 """
 
 import codecs
 import copy
+import hashlib
 import re
 from pathlib import Path, PurePosixPath
 
 from ..contracts import GuardError, parse_json
 
-# READS describes the ruleset of the analyzer pinned in pyproject.toml.
-RULESET = "2026-11-16.1"
+# READS describes the analyzer commit pinned in pyproject.toml.
+RULESET = "2026-12-03.6-final-review-experimental"
 CODE_SUFFIXES = (".js", ".cjs", ".mjs", ".ts", ".tsx", ".jsx")
+GYP_SUFFIXES = (".gyp", ".gypi")
+GYP_SCRIPT_SUFFIXES = (".js", ".cjs", ".mjs", ".py", ".sh")
+STAGE_SUFFIXES = (".js", ".cjs", ".mjs", ".node", ".dll", ".exe", ".so", ".dylib", ".wasm")
 INSTALL_HOOKS = ("preinstall", "install", "postinstall")
 # The files R_secret_send reads: node FILE in a preinstall, install or postinstall command of
-# either version, as the pinned diff_scan.py (_telemetry_upload, _install_scripts) finds them.
-NODE_FILE = re.compile(r"\bnode\s+(?:\./)?([\w./-]+\.(?:js|cjs|mjs))\b", re.I)
+# either version, as diff_scan.py (_secret_send, _install_scripts) finds them.
+NODE_FILE = re.compile(r"\b(?:node|nodejs|bun(?:\s+run)?)\s+(?:\./)?([\w./-]+\.(?:js|cjs|mjs))\b", re.I)
 # Per rule of RULESET only: whether PATH, a package-relative file, is one it reads besides
 # package.json, given the NODE_FILE paths of both versions; None if it reads package.json only.
 READS = {
     "R_download_exec": None,
-    "R_install_root_wipe": None,
     "R_secret_send": lambda path, refs: path in refs,
-    "R_ci_secret_send": lambda path, refs: path.startswith(".github/workflows/"),
-    "R_remote_admin_auth_override": lambda path, refs: path == "src/index.js",
+    # The scanner follows GYP includes and scripts referenced by GYP expressions.
+    "R_new_gyp_command_exec": lambda path, refs: path.lower().endswith(
+        GYP_SUFFIXES + GYP_SCRIPT_SUFFIXES),
+    # A second-stage file is compared with the new install entry's process argument.
+    "R_install_second_stage_process": lambda path, refs: bool(refs) and (
+        path in refs or path.lower().endswith(STAGE_SUFFIXES)),
+    "R_install_encoded_file_exec": lambda path, refs: path in refs,
+    "R_install_native_loader": lambda path, refs: bool(refs) and (
+        path in refs or path.lower().endswith(".dll")),
+    "R_install_remote_code_exec": lambda path, refs: path in refs,
     "R_diff_obfuscation": lambda path, refs: path.lower().endswith(CODE_SUFFIXES),
 }
 # Entries whose path may not be the one the scanner read it under, in either version.
@@ -64,10 +76,12 @@ AMBIGUOUS = ("case", "alias")
 # a result for RULESET has them in this order, a hit with its own strength (checked).
 PINNED = (
     ("R_download_exec", "review"),
-    ("R_secret_send", "high_evidence"),
-    ("R_ci_secret_send", "high_evidence"),
-    ("R_install_root_wipe", "high_evidence"),
-    ("R_remote_admin_auth_override", "review"),
+    ("R_secret_send", "review"),
+    ("R_new_gyp_command_exec", "review"),
+    ("R_install_second_stage_process", "review"),
+    ("R_install_encoded_file_exec", "review"),
+    ("R_install_native_loader", "review"),
+    ("R_install_remote_code_exec", "review"),
     ("R_diff_obfuscation", "review"),
 )
 DISPOSITIONS = {
@@ -116,10 +130,38 @@ def read(
         lost[side] = list(missing.get(side, [])) + list(skipped)
         if (names or {}).get(side) is not None:
             lost[side] += _aliases(names[side], files[side], lost[side])
+    _dismiss_identical_oversized(roots, lost)
     manifests = {side: _manifest(files[side]) for side in files}
     problem = _identity_problem(manifests, lost, pair)
     return {"roots": roots, "files": files, "lost": lost, "manifests": manifests,
             "problem": problem}  # fmt: skip
+
+
+def _dismiss_identical_oversized(roots: dict[str, Path], lost: dict[str, list[str]]) -> None:
+    """Discard equal oversized regular files; leave changed and one-sided skips unresolved."""
+    old_paths = {entry.removesuffix(":size_limit") for entry in lost["old"]
+                 if entry.endswith(":size_limit")}
+    new_paths = {entry.removesuffix(":size_limit") for entry in lost["new"]
+                 if entry.endswith(":size_limit")}
+    equal = set()
+    for path in old_paths & new_paths:
+        if not _package_path(path):
+            continue
+        old, new = roots["old"] / path, roots["new"] / path
+        try:
+            if old.is_symlink() or new.is_symlink() or not old.is_file() or not new.is_file():
+                continue
+            if old.stat().st_size != new.stat().st_size:
+                continue
+            with old.open("rb") as left, new.open("rb") as right:
+                if hashlib.file_digest(left, "sha256").digest() == hashlib.file_digest(
+                    right, "sha256"
+                ).digest():
+                    equal.add(path + ":size_limit")
+        except OSError:
+            continue
+    for side in ("old", "new"):
+        lost[side] = [entry for entry in lost[side] if entry not in equal]
 
 
 def scan(found: dict, pair: tuple[str, str, str]) -> dict:
@@ -127,7 +169,7 @@ def scan(found: dict, pair: tuple[str, str, str]) -> dict:
 
     cacheable is false when a file could not be read, which may not happen again. Raises for an
     error of the scan itself (GuardError for an answer that is not the pinned ruleset's)."""
-    from depbee_analyzer.rules import diff_scan
+    from depbee_analyzer.rules import diff_scan, gyp_reachability
 
     files, manifests, mismatch = found["files"], found["manifests"], found["problem"]
     lost = {side: list(entries) for side, entries in found["lost"].items()}  # read() stays as is
@@ -139,19 +181,33 @@ def scan(found: dict, pair: tuple[str, str, str]) -> dict:
         # The manifests read() accepted, BOM and all; the scanner's reader does not skip a BOM.
         scanned = {side: {**files[side], "package.json": files[side]["package.json"].removeprefix(BOM)}
                    for side in files}  # fmt: skip
+        present = {side: set(files[side]) | {entry.rpartition(":")[0] for entry in lost[side]}
+                   for side in files}
         found = [
-            _finding(f) for f in map(_as_dict, diff_scan.scan_pair(scanned["old"], scanned["new"]))
+            _finding(f) for f in map(_as_dict, diff_scan.scan_pair(
+                scanned["old"], scanned["new"],
+                old_present_paths=present["old"], new_present_paths=present["new"]))
         ]
         if [f["rule_id"] for f in found] != list(expected) or any(
             f["disposition"] != expected[f["rule_id"]] for f in found
         ):
             raise GuardError("The rule scan did not return each rule of its ruleset once")
         refs = {side: _node_files(manifests[side]) for side in files}
+        # The pinned analyzer decides whether a GYP build can be reached. If neither side
+        # has such a path, an unrelated large JS file cannot affect the GYP rule.
+        gyp_possible = {}
+        for side in files:
+            roots, uncertain = gyp_reachability._gyp_roots(
+                files[side], manifests[side], present[side])
+            gyp_possible[side] = bool(roots or uncertain)
         for side in files:  # named by an install hook, not in the package (nor already missing)
             named = {entry.rpartition(":")[0] for entry in lost[side]}
             lost[side] += [f"{path}:absent" for path in sorted(refs[side])
                            if path not in files[side] and path not in named]  # fmt: skip
-        checks = [convert(f, ruleset, lost, refs["old"] | refs["new"]) for f in found]
+        checks = [convert(f, ruleset, lost, refs["old"] | refs["new"],
+                          old_refs=refs["old"], new_refs=refs["new"],
+                          old_gyp_possible=gyp_possible["old"],
+                          new_gyp_possible=gyp_possible["new"]) for f in found]
     # An unreadable file may read next time, and a name the scanner did not find where the
     # archive put it (alias) may be a folder its walk could not list then: neither is stored.
     one_off = any(entry.endswith((":read_error", ":alias")) for entry in lost["old"] + lost["new"])
@@ -235,14 +291,20 @@ def _node_files(manifest: dict) -> set[str]:
             for path in NODE_FILE.findall(script)}  # fmt: skip
 
 
-def _counts(rule_id: str, entry: str, refs: set[str], ruleset: str) -> bool:
+def _counts(rule_id: str, entry: str, refs: set[str], ruleset: str,
+            *, gyp_possible: bool = True) -> bool:
     """Whether a missing entry ("PATH:KIND") could change rule_id's result. READS holds for its
     own ruleset only. A missing package.json never gets here (_identity_problem)."""
     path, _, kind = entry.rpartition(":")
     if ruleset != RULESET or rule_id not in READS:
         return True
     if kind == "absent":
-        return rule_id == "R_secret_send"  # only it follows an install hook to the file
+        return rule_id in ("R_secret_send", "R_install_second_stage_process",
+                           "R_install_encoded_file_exec", "R_install_native_loader",
+                           "R_install_remote_code_exec")
+    if (rule_id == "R_new_gyp_command_exec" and not gyp_possible
+            and kind in ("size_limit", "read_error")):
+        return False
     reads = READS[rule_id]
     if reads is None:
         return False  # it reads package.json only
@@ -260,12 +322,23 @@ def _missing_text(entries: list[str]) -> str:
     return ", ".join(shown) + (f" 외 {more}개" if more > 0 else "")
 
 
-def convert(finding: dict, ruleset: str, lost: dict, refs: set[str]) -> dict:
+def convert(finding: dict, ruleset: str, lost: dict, refs: set[str],
+            *, old_refs: set[str] | None = None, new_refs: set[str] | None = None,
+            old_gyp_possible: bool = True, new_gyp_possible: bool = True) -> dict:
     """One scanner finding as a contract check, with the missing inputs that could change it.
     refs: the NODE_FILE paths of both versions."""
     rule_id, status, reason = finding["rule_id"], finding["status"], finding["reason"]
-    old = [e for e in lost["old"] if _counts(rule_id, e, refs, ruleset)]
-    new = [e for e in lost["new"] if _counts(rule_id, e, refs, ruleset)]
+    # Install-file rules follow only entrypoints reachable on that side.
+    # A file that was not an old hook target cannot explain a new hit.
+    install_file_rules = {"R_secret_send", "R_install_second_stage_process",
+                          "R_install_encoded_file_exec", "R_install_native_loader",
+                          "R_install_remote_code_exec"}
+    old_read_refs = old_refs if rule_id in install_file_rules and old_refs is not None else refs
+    new_read_refs = new_refs if rule_id in install_file_rules and new_refs is not None else refs
+    old = [e for e in lost["old"] if _counts(rule_id, e, old_read_refs, ruleset,
+                                          gyp_possible=old_gyp_possible)]
+    new = [e for e in lost["new"] if _counts(rule_id, e, new_read_refs, ruleset,
+                                          gyp_possible=new_gyp_possible)]
     respelled = any(e.rpartition(":")[2] in AMBIGUOUS for e in new)
     where = "; ".join(
         f"{label}: {_missing_text(entries)}"
@@ -392,7 +465,7 @@ def checked(value: object, ruleset: str) -> list[dict] | None:
         return None
     ids = [check["rule_id"] for check in value]  # all text now
     if len(set(ids)) != len(ids) or (ruleset == RULESET and ids != [i for i, _ in PINNED]):
-        return None  # RULESET: its six rules in the scanner's order, as scan() keeps them
+        return None  # RULESET: its eight rules in the scanner's order, as scan() keeps them
     return value
 
 

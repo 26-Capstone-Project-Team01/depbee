@@ -3,8 +3,9 @@
 Synthetic, non-executable data only. The conversion tests give analysis.rules stub findings; the
 pinned tests run the installed depbee-analyzer's scanner through the real service path on
 synthetic tarballs that a FakeRegistry serves (no network; depbee-analyzer's own requests fail).
-The two review-level hits are the benign counterexamples of the 11/20 review (handoffs): an SVG
-passed as data to a checker after a download, and the words eval( and atob( in a comment.
+The review-level examples include an SVG passed as data to a checker after a download, a newly
+linked decode-to-eval expression, and independent eval/atob mentions that must not hit. Package
+code is read as bytes and never executed.
 """
 
 import copy
@@ -13,6 +14,7 @@ import importlib.util
 import json
 import sys
 import tarfile
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -29,15 +31,16 @@ from depbee.service import check_package, scan_project
 
 PINNED = importlib.util.find_spec("depbee_analyzer") is not None
 NO_PIN = "Install .[extract] for the pinned depbee-analyzer"
-RULE_IDS = ["R_download_exec", "R_secret_send", "R_ci_secret_send", "R_install_root_wipe",
-            "R_remote_admin_auth_override", "R_diff_obfuscation"]  # fmt: skip
-STRENGTH = {"R_download_exec": "review", "R_secret_send": "high_evidence",
-            "R_ci_secret_send": "high_evidence", "R_install_root_wipe": "high_evidence",
-            "R_remote_admin_auth_override": "review", "R_diff_obfuscation": "review"}  # fmt: skip
+RULE_IDS = ["R_download_exec", "R_secret_send", "R_new_gyp_command_exec",
+            "R_install_second_stage_process", "R_install_encoded_file_exec",
+            "R_install_native_loader", "R_install_remote_code_exec",
+            "R_diff_obfuscation"]  # fmt: skip
+STRENGTH = dict.fromkeys(RULE_IDS, "review")
 # Benign counterexamples: nothing here is run, and the URL is in a reserved test domain.
 DATA_ARGUMENT = "curl -o logo.svg https://example.invalid/logo.svg && node verify.js logo.svg"
 VERIFY = b"module.exports = (file) => file.endsWith('.svg');\n"  # the checker DATA_ARGUMENT names
 COMMENT = b"// Docs only: we never call eval( or atob( on user input.\nexports.ok = 1;\n"
+LINKED_EVAL = b"eval(atob('Y29uc29sZS5sb2coMSk='));\n"
 
 
 def finding(rule_id, status="no_hit", paths=(), lines=(), reason="synthetic reason"):
@@ -60,11 +63,11 @@ class ConversionTests(unittest.TestCase):
             "evidence": ["검토용 적중(review): synthetic reason"],
             "locations": [{"file": "package.json", "line": 7}], "detail": None,
         })  # fmt: skip
-        strong = convert("R_secret_send", "hit", paths=("package.json",), lines=(0,))
-        self.assertEqual(strong["evidence"], ["강한 정적 근거(high_evidence): synthetic reason"])
-        self.assertEqual(strong["locations"], [{"file": "package.json", "line": None}])  # 0: none
-        self.assertEqual(convert("R_ci_secret_send"), {
-            "rule_id": "R_ci_secret_send", "rule_version": rules.RULESET, "status": "not_hit",
+        secret = convert("R_secret_send", "hit", paths=("package.json",), lines=(0,))
+        self.assertEqual(secret["evidence"], ["검토용 적중(review): synthetic reason"])
+        self.assertEqual(secret["locations"], [{"file": "package.json", "line": None}])  # 0: none
+        self.assertEqual(convert("R_install_encoded_file_exec"), {
+            "rule_id": "R_install_encoded_file_exec", "rule_version": rules.RULESET, "status": "not_hit",
             "evidence": [], "locations": [], "detail": None,
         })  # fmt: skip
 
@@ -94,6 +97,7 @@ class ConversionTests(unittest.TestCase):
                                  "not_hit")  # fmt: skip
         held = {rule_id: convert(rule_id, new=[big_js])["status"] for rule_id in RULE_IDS}
         self.assertEqual(held, {**dict.fromkeys(RULE_IDS, "not_hit"),
+                                "R_new_gyp_command_exec": "failed",
                                 "R_diff_obfuscation": "failed"})  # fmt: skip
         detail = convert("R_diff_obfuscation", new=[big_js])["detail"]
         self.assertIn("새 버전: dist/bundle.js(크기 제한)", detail)
@@ -104,26 +108,67 @@ class ConversionTests(unittest.TestCase):
         sent = {refs: convert("R_secret_send", new=[big_js], refs=refs)["status"]
                 for refs in ((), ("dist/bundle.js",))}  # fmt: skip
         self.assertEqual(sent, {(): "not_hit", ("dist/bundle.js",): "failed"})
-        self.assertEqual(convert("R_ci_secret_send", new=[".github/workflows/x.yml:read_error"])
+        self.assertEqual(convert("R_install_encoded_file_exec", new=[big_js], refs=["dist/bundle.js"])
                          ["status"], "failed")  # fmt: skip
-        self.assertEqual(convert("R_remote_admin_auth_override", old=["src/index.js:size_limit"])
-                         ["status"], "failed")  # fmt: skip
+
+    def test_missing_gyp_and_install_inputs_are_rule_specific(self):
+        gyp = "binding.gyp:size_limit"
+        stage = "bin/stage.node:size_limit"
+        self.assertEqual(convert("R_new_gyp_command_exec", new=[gyp])["status"], "failed")
+        self.assertEqual(convert("R_diff_obfuscation", new=[gyp])["status"], "not_hit")
+        self.assertEqual(convert("R_install_second_stage_process", new=[stage])["status"],
+                         "not_hit")  # no reachable install JS
+        self.assertEqual(convert("R_install_second_stage_process", new=[stage],
+                                 refs=["scripts/install.js"])["status"], "failed")
+        self.assertEqual(convert("R_install_native_loader", new=["bin/stage.dll:size_limit"],
+                                 refs=["scripts/install.js"])["status"], "failed")
+        # Media files cannot change any of these source-based rules.
+        for rule_id in RULE_IDS:
+            with self.subTest(rule_id=rule_id):
+                self.assertEqual(convert(rule_id, old=["test-record-1.mp4:size_limit"])["status"],
+                                 "not_hit")
+
+    @unittest.skipUnless(PINNED, NO_PIN)
+    def test_unchanged_oversized_file_does_not_make_rules_unknown(self):
+        from depbee_analyzer.rules.diff_scan import MAX_FILE
+
+        with tempfile.TemporaryDirectory() as temporary:
+            roots = {side: Path(temporary, side) for side in ("old", "new")}
+            for side in roots:
+                roots[side].mkdir()
+                (roots[side] / "package.json").write_text(
+                    json.dumps({"name": "sample", "version": "1.0.0" if side == "old" else "1.0.1"})
+                )
+                (roots[side] / "large.js").write_bytes(b"x" * (MAX_FILE + 1))
+            found = rules.read(roots, {"old": [], "new": []}, ("sample", "1.0.0", "1.0.1"))
+            self.assertEqual(found["lost"], {"old": [], "new": []})
+            with (roots["new"] / "large.js").open("r+b") as stream:
+                stream.seek(-1, 2)
+                stream.write(b"y")
+            changed = rules.read(roots, {"old": [], "new": []},
+                                 ("sample", "1.0.0", "1.0.1"))
+            self.assertEqual(changed["lost"], {
+                "old": ["large.js:size_limit"], "new": ["large.js:size_limit"]})
 
     def test_links_and_odd_entries_may_be_any_path(self):
         for kind in ("symlink", "link", "case", "outside_root"):
             with self.subTest(kind):
                 entry = f"docs/readme.md:{kind}"
                 statuses = {r: convert(r, new=[entry])["status"] for r in RULE_IDS}
-                package_only = {"R_download_exec", "R_install_root_wipe"}
+                package_only = {"R_download_exec"}
                 self.assertEqual(statuses, {r: "not_hit" if r in package_only else "failed"
                                             for r in RULE_IDS})  # fmt: skip
 
     def test_a_file_an_install_hook_names_but_the_package_lacks(self):
-        # Only R_secret_send follows a hook to its file; the others never read it.
+        # The two install-file rules follow a hook to its named local file.
         absent = "setup.js:absent"
         statuses = {r: convert(r, new=[absent], refs=["setup.js"])["status"] for r in RULE_IDS}
         self.assertEqual(statuses, {**dict.fromkeys(RULE_IDS, "not_hit"),
-                                    "R_secret_send": "failed"})  # fmt: skip
+                                    "R_secret_send": "failed",
+                                    "R_install_second_stage_process": "failed",
+                                    "R_install_encoded_file_exec": "failed",
+                                    "R_install_native_loader": "failed",
+                                    "R_install_remote_code_exec": "failed"})  # fmt: skip
         self.assertIn(
             "setup.js(설치 훅이 가리키지만 패키지에 없음)",
             convert("R_secret_send", new=[absent], refs=["setup.js"])["detail"],
@@ -140,6 +185,15 @@ class ConversionTests(unittest.TestCase):
         # A file the hooks do not name is not read by the rule.
         self.assertEqual(convert("R_secret_send", new=["other.js:size_limit"],
                                  refs=["setup.js"])["status"], "not_hit")  # fmt: skip
+
+    def test_new_install_hook_ignores_unreachable_old_large_file(self):
+        hit = finding("R_install_encoded_file_exec", "hit", paths=("setup.js",), lines=(1,))
+        lost = {"old": ["setup.js:size_limit"], "new": []}
+        self.assertEqual(rules.convert(hit, rules.RULESET, lost, {"setup.js"},
+                                       old_refs=set(), new_refs={"setup.js"})["status"], "hit")
+        self.assertEqual(rules.convert(hit, rules.RULESET, lost, {"setup.js"},
+                                       old_refs={"setup.js"}, new_refs={"setup.js"})["status"],
+                         "failed")
 
     def test_the_hook_files_are_found_as_the_pinned_scanner_finds_them(self):
         manifest = {"scripts": {
@@ -363,16 +417,19 @@ class CheckedTests(unittest.TestCase):
             "R_download_exec": convert("R_download_exec", "hit", paths=("package.json",),
                                        lines=(0,)),  # a hit whose line was not found
             "R_secret_send": convert("R_secret_send", "unknown", reason="r" * 1000),
-            "R_ci_secret_send": convert("R_ci_secret_send", new=["x.yml:symlink"]),
-            "R_install_root_wipe": convert("R_install_root_wipe"),
-            "R_remote_admin_auth_override": convert(
-                "R_remote_admin_auth_override", "hit", paths=tuple(f"f{i}.js" for i in range(30)),
-                lines=tuple(range(1, 31)), reason="x" * 1000),
+            "R_new_gyp_command_exec": convert("R_new_gyp_command_exec"),
+            "R_install_second_stage_process": convert("R_install_second_stage_process", "hit",
+                                                      paths=("scripts/install.js",), lines=(1,)),
+            "R_install_encoded_file_exec": convert("R_install_encoded_file_exec"),
+            "R_install_native_loader": convert("R_install_native_loader"),
+            "R_install_remote_code_exec": convert("R_install_remote_code_exec", "hit",
+                                                   paths=tuple(f"f{i}.js" for i in range(30)),
+                                                   lines=tuple(range(1, 31)), reason="x" * 1000),
             "R_diff_obfuscation": convert("R_diff_obfuscation", "hit", old=["a.js:size_limit"],
                                           paths=("a.js",), lines=(1,)),
         }  # fmt: skip
         self.assertEqual([c["status"] for c in made.values()],
-                         ["hit", "failed", "failed", "not_hit", "hit", "failed"])  # fmt: skip
+                         ["hit", "failed", "not_hit", "hit", "not_hit", "not_hit", "hit", "failed"])  # fmt: skip
         value = list(made.values())
         self.assertIs(rules.checked(value, rules.RULESET), value)
         # Another ruleset: the same shapes, any rule ids, each once.
@@ -585,7 +642,7 @@ class PinnedRulesTests(Fixture):
                          [(False, dict.fromkeys(RULE_IDS, "not_hit")),
                           (True, dict.fromkeys(RULE_IDS, "not_hit"))])  # fmt: skip
 
-    def test_clean_pair_runs_six_rules_on_the_compared_versions(self):
+    def test_clean_pair_runs_selective_rules_on_the_compared_versions(self):
         for label, run in (("scan", self.scan),
                            ("check", lambda: check_package("example", "1.1.0", model_dir=Path("m"),
                                                            no_cache=True))):  # fmt: skip
@@ -607,7 +664,7 @@ class PinnedRulesTests(Fixture):
     def test_review_hits_are_shown_and_never_change_the_verdict(self):
         scripts = {"postinstall": DATA_ARGUMENT}
         self.publish({"package.json": manifest("1.0.1"), "lib/util.js": b"exports.ok = 1;\n"},
-                     {"package.json": manifest("1.1.0", scripts=scripts), "lib/util.js": COMMENT,
+                     {"package.json": manifest("1.1.0", scripts=scripts), "lib/util.js": LINKED_EVAL,
                       "verify.js": VERIFY}, scripts)  # fmt: skip
         for score, status, agreement, code in ((0.1, "not_flagged", "rule_only", 0),
                                                (0.9, "flagged", "both_hit", 1)):  # fmt: skip
@@ -628,6 +685,18 @@ class PinnedRulesTests(Fixture):
                 self.assertEqual((row["rules"]["status"], row["status"], row["score"],
                                   row["rule_ml_agreement"], report["exit_code"]),
                                  ("hit", status, score, agreement, code))  # fmt: skip
+
+    def test_independent_eval_and_atob_mentions_do_not_hit(self):
+        for label, code in (("comment", COMMENT),
+                            ("separate calls", b"eval(plain); atob(encoded);\n")):
+            with self.subTest(label):
+                self.publish(
+                    {"package.json": manifest("1.0.1"), "lib/util.js": b"exports.ok = 1;\n"},
+                    {"package.json": manifest("1.1.0"), "lib/util.js": code},
+                )
+                row = self.scan()["results"][0]
+                self.assertEqual(self.statuses(row), dict.fromkeys(RULE_IDS, "not_hit"))
+                self.assertEqual(row["status"], "not_flagged")
 
     def test_a_file_no_rule_reads_does_not_hold_the_item(self):
         engine = b"\0" * 2048  # over the scanner's file limit below, read by no rule
@@ -660,12 +729,13 @@ class PinnedRulesTests(Fixture):
             report = self.scan()
         row = report["results"][0]
         self.assertEqual(self.statuses(row), {**dict.fromkeys(RULE_IDS, "not_hit"),
-                                              "R_diff_obfuscation": "failed"})  # fmt: skip
+                                              "R_diff_obfuscation": "failed",
+                                              })  # fmt: skip
         detail = {c["rule_id"]: c["detail"] for c in row["rules"]["checks"]}["R_diff_obfuscation"]
         self.assertTrue(detail.startswith(f"{rules.UNDETERMINED}: 이 규칙이 읽는 파일이 빠져"))
         self.assertIn("새 버전: lib/bundle.js(크기 제한)", detail)
-        # Skipped in both versions it is not read again, so it is not known to be the same.
-        self.assertIn("이전 버전: same.js(크기 제한)", detail)
+        # Identical oversized files are compared by hash and cannot hide a newly added behavior.
+        self.assertNotIn("same.js", detail)
         self.assertEqual((row["rules"]["status"], row["rules"]["reason"], row["rules"]["detail"]),
                          ("failed", "detector_failed", None))  # fmt: skip
         # D-7 holds the item; the ML path's score and status stay.
@@ -673,20 +743,41 @@ class PinnedRulesTests(Fixture):
                           row["rule_ml_agreement"], report["exit_code"]),
                          ("incomplete", "detection_failed", 0.1, "not_hit", "undetermined", 2))  # fmt: skip
 
+    def test_missing_reachable_gyp_input_remains_undetermined(self):
+        scripts = {"install": "node-gyp rebuild"}
+        gyp = b'{"sources":["<!(node stage.js)"]}'
+        self.publish(
+            {"package.json": manifest("1.0.1")},
+            {"package.json": manifest("1.1.0", scripts=scripts),
+             "binding.gyp": gyp, "stage.js": b"x" * 2048}, scripts,
+        )
+        with mock.patch("depbee_analyzer.rules.diff_scan.MAX_FILE", 1024):
+            row = self.scan()["results"][0]
+        self.assertEqual(self.statuses(row)["R_new_gyp_command_exec"], "failed")
+        self.assertEqual(row["status"], "incomplete")
+        # An implicit native build also needs the GYP root when it exceeds the limit.
+        self.publish(
+            {"package.json": manifest("1.0.1")},
+            {"package.json": manifest("1.1.0"), "binding.gyp": b" " * 2048},
+            scripts={},
+        )
+        with mock.patch("depbee_analyzer.rules.diff_scan.MAX_FILE", 1024):
+            row = self.scan()["results"][0]
+        self.assertEqual(self.statuses(row)["R_new_gyp_command_exec"], "failed")
+
     def test_a_hit_against_a_link_left_out_of_the_earlier_version_is_held(self):
-        self.publish({"package.json": manifest("1.0.1"), "real.js": COMMENT,
+        self.publish({"package.json": manifest("1.0.1"), "real.js": LINKED_EVAL,
                       ("lib/util.js", "../real.js"): None},
-                     {"package.json": manifest("1.1.0"), "real.js": COMMENT,
-                      "lib/util.js": COMMENT})  # fmt: skip
+                     {"package.json": manifest("1.1.0"), "real.js": LINKED_EVAL,
+                      "lib/util.js": LINKED_EVAL})  # fmt: skip
         row = self.scan()["results"][0]
         checks = {c["rule_id"]: c for c in row["rules"]["checks"]}
         held = checks["R_diff_obfuscation"]
         self.assertEqual(held["status"], "failed")
         self.assertIn("이전 버전: lib/util.js(링크)", held["detail"])
         self.assertIn("새로 생긴 것인지 확정할 수 없음", held["detail"])
-        # The rules that read package.json only keep their results.
-        self.assertEqual((checks["R_download_exec"]["status"],
-                          checks["R_install_root_wipe"]["status"]), ("not_hit", "not_hit"))  # fmt: skip
+        # The rule that reads package.json only keeps its result.
+        self.assertEqual(checks["R_download_exec"]["status"], "not_hit")
         self.assertEqual((row["status"], row["reason"]), ("incomplete", "detection_failed"))
 
     def test_package_json_of_another_package_holds_every_rule(self):
@@ -930,7 +1021,11 @@ class PinnedRulesTests(Fixture):
         )
         row = self.scan()["results"][0]
         self.assertEqual(self.statuses(row), {**dict.fromkeys(RULE_IDS, "not_hit"),
-                                              "R_secret_send": "failed"})  # fmt: skip
+                                              "R_secret_send": "failed",
+                                              "R_install_second_stage_process": "failed",
+                                              "R_install_encoded_file_exec": "failed",
+                                              "R_install_native_loader": "failed",
+                                              "R_install_remote_code_exec": "failed"})  # fmt: skip
         detail = {c["rule_id"]: c["detail"] for c in row["rules"]["checks"]}["R_secret_send"]
         self.assertIn("새 버전: scripts/setup.js(설치 훅이 가리키지만 패키지에 없음)", detail)
         # With the file there, nothing is missing.
@@ -946,11 +1041,10 @@ class PinnedRulesTests(Fixture):
         scripts = {"postinstall": DATA_ARGUMENT}
         self.publish({"package.json": manifest("1.0.1"), "lib/util.js": b"exports.ok = 1;\n"},
                      {"package.json": manifest("1.1.0", scripts=scripts), "verify.js": VERIFY,
-                      "lib/util.js": COMMENT, "LIB/readme.txt": b"notes\n"}, scripts)  # fmt: skip
+                      "lib/util.js": LINKED_EVAL, "LIB/readme.txt": b"notes\n"}, scripts)  # fmt: skip
         row = self.scan()["results"][0]
         self.assertEqual(self.statuses(row), {**dict.fromkeys(RULE_IDS, "failed"),
-                                              "R_download_exec": "hit",
-                                              "R_install_root_wipe": "not_hit"})  # fmt: skip
+                                              "R_download_exec": "hit"})  # fmt: skip
         detail = {c["rule_id"]: c["detail"] for c in row["rules"]["checks"]}["R_diff_obfuscation"]
         self.assertIn("LIB/readme.txt(대소문자만 다른 이름)", detail)
         self.assertIn("이름이 두 가지로 쓰여 적중한 경로를 확정할 수 없음", detail)
@@ -991,15 +1085,14 @@ class PinnedRulesTests(Fixture):
             self.assertEqual((cold["cache_hit"], warm["cache_hit"]), (False, False))
         self.assertEqual(self.verdict(warm), self.verdict(cold))
         # A plain root with an unrelated folder beside it keeps the results it had before: the
-        # two rules that read package.json only are judged, the rest are held as before.
+        # one rule that reads package.json only is judged, the rest are held as before.
         self.publish(
             {"package.json": manifest("1.0.1")},
             {"package.json": manifest("1.1.0"), "/docs/readme.md": b"notes\n"},
         )
         cold, warm = self.cached_scans()
         self.assertEqual(self.statuses(cold), {**dict.fromkeys(RULE_IDS, "failed"),
-                                               "R_download_exec": "not_hit",
-                                               "R_install_root_wipe": "not_hit"})  # fmt: skip
+                                               "R_download_exec": "not_hit"})  # fmt: skip
         self.assertIn("docs/readme.md(패키지 폴더 밖)", cold["rules"]["checks"][1]["detail"])
         self.assertEqual((warm["cache_hit"], self.verdict(warm)), (True, self.verdict(cold)))
 
@@ -1055,7 +1148,7 @@ class PinnedRulesTests(Fixture):
         copy_dir = self.root / "copy" / "package"
         (copy_dir / "lib").mkdir(parents=True)
         (copy_dir / "package.json").write_bytes(manifest("1.1.0"))
-        (copy_dir / "lib" / "util.js").write_bytes(COMMENT)
+        (copy_dir / "lib" / "util.js").write_bytes(LINKED_EVAL)
         report = self.scan(local_sources=["example@1.1.0=copy"], local_root=self.root)
         row = report["results"][0]
         self.assertEqual(self.statuses(row)["R_diff_obfuscation"], "hit")
