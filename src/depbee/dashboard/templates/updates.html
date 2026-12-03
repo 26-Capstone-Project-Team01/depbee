@@ -76,7 +76,7 @@
 {% set open = picked is not none and row is sameas(picked) and not shown.inspector %}
 <tr><th scope="row">{{ row.package }}<span class="row-tags"> {{ "직접 의존성" if row.direct else "간접 의존성" }}</span><span class="where">{{ row.location }}</span></th>
 <td>{% if row.before is none %}<span class="quiet">새로 추가</span>{% else %}{{ row.before }}{% endif %} <span aria-hidden="true">→</span><span class="visually-hidden">에서</span> {% if row.after is none %}<span class="quiet">삭제</span>{% else %}{{ row.after }}{% endif %}</td>
-<td><span class="verdict {{ row.cell }}"><span class="cell {{ row.cell }}" aria-hidden="true"></span>{{ row.label }}</span>{% if row.known_hit %} <strong class="known">기지 악성 기록 일치</strong>{% endif %}{% set why = row.reason if row.reason is not none else (row.decision.why if row.decision.key != "free" else none) %}{% if why is not none %}<p class="row-why">{{ why }}</p>{% endif %}</td>
+<td><span class="verdict {{ row.cell }}"><span class="cell {{ row.cell }}" aria-hidden="true"></span>{{ row.label }}</span>{% if row.known_hit %} <strong class="known">기지 악성 기록 일치</strong>{% endif %}{% if row.rule_hit %} <strong class="rule-hit">정적 규칙 적중 · 근거 확인</strong>{% endif %}{% set why = row.reason if row.reason is not none else (row.decision.why if row.decision.key != "free" else none) %}{% if why is not none %}<p class="row-why">{{ why }}</p>{% endif %}</td>
 <td>{{ row.score if row.score is not none else "-" }}</td>
 <td><a class="pick"{% if open %} id="picked" aria-current="true"{% endif %} href="{{ pick }}{{ row.run_id }}.{{ row.position }}#candidate-evidence">근거 열기<span class="visually-hidden"> {{ row.package }}</span></a></td>
 </tr>

@@ -145,6 +145,7 @@
 <ul class="ops">
 <li><strong>업데이트 검사(update)</strong>: 전체는 위의 "전체 업데이트 검사", 직접 의존성 하나는 패키지 목록 그 행의 "이 패키지 업데이트 검사", 여러 개는 업데이트 화면의 "패키지를 지정해 업데이트 검사"입니다. CLI의 <code>depbee update</code>, <code>depbee update 이름</code>과 같습니다. 대상을 확인한 뒤에 시작하고, 끝나면 검토·반영 화면이 열립니다.</li>
 <li><strong>lockfile 변경 검사(scan)</strong>: 지금 package-lock.json과 Git HEAD의 차이를 검사합니다. CLI의 <code>depbee scan . --extract</code>와 같습니다.</li>
+<li><strong>lockfile 전체 버전 기지 악성 확인</strong>: 지금 package-lock.json이 설치하는 모든 버전(중첩 포함)을 기지 악성 색인과만 대조합니다. 패키지를 받거나 ML을 쓰지 않으며, 결과는 기록에 남습니다.</li>
 <li><strong>패키지 한 버전 검사(check)</strong>: 대시보드에서는 실행하지 않고 CLI에서만 실행합니다. lockfile 없이 그 버전 하나만 읽어 검사하며 프로젝트 파일과 이력을 바꾸지 않습니다. 예: <code>{{ check_example if check_example is not none else "depbee check 이름@버전" }}</code></li>
 </ul>
 <h3>반영 여부 표시</h3>

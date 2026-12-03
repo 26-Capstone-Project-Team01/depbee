@@ -132,7 +132,7 @@ class MarkdownLayoutTests(Fixture):
         self.new = copy.deepcopy(self.old)
         self.save_locks()
         output = render(scan(self.request(), None, None))
-        self.assertIn("- 바뀐 의존성 0개: 위험 0, 통과 0, 보류 0\n", output)
+        self.assertIn("- 바뀐 의존성 없음, 새로 검사한 버전 없음\n", output)
         self.assertNotIn("|", output)
         report = scan(self.request(), None, None)
         report.update(elapsed_seconds=1.5, results=[{

@@ -662,7 +662,7 @@ class PageTests(DashboardFixture):
                  *(p for p in static.glob("*") if p.is_file())]  # fmt: skip
         self.assertEqual(sorted(p.name for p in files), [
             "app.js", "applied.html", "apply_lines.html", "base.html", "check.css",
-            "check.html", "confirm.html", "counts.html", "dep_split.html", "error.html", "foot.html", "help.html", "history.html", "inspector.html", "model.html",
+            "check.html", "confirm.html", "counts.html", "dep_split.html", "error.html", "foot.html", "help.html", "history.html", "inspector.html", "inventory.html", "model.html",
             "overview.css", "overview.html", "preview.html", "project.html",
             "project_head.html", "projects.html", "report.html", "run.html", "scanned.html",
             "score_history.html", "start.html", "style.css", "trail.html", "unregister.html",
@@ -3092,6 +3092,7 @@ class PreviewOpensTests(ScreenFixture):
     # words of what it runs, with the CLI command it stands for where it runs one.
     ACTING = {
         "lockfile 변경 검사(scan)": "lockfile 변경 검사 중…",
+        "lockfile 전체 버전 기지 악성 확인": "lockfile 전체 버전 확인 중…",
         "고른 방식으로 프로젝트에 반영": "반영 중…",
         "프로젝트 폴더 선택": "폴더 선택 창을 확인하세요…",
         "프로젝트 추가": "폴더 선택 창을 확인하세요…",

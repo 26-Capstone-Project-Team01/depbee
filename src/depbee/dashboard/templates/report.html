@@ -16,6 +16,7 @@
 <li class="n-pass">통과 <b>{{ counts.pass }}</b></li>
 {% if not package_input %}<li class="n-removed">삭제 <b>{{ counts.removed }}</b></li>
 {% endif %}</ul>
+{% if risk %}<p class="band-risk"><strong>{{ risk }}</strong></p>{% endif %}
 </div>
 {# A lockfile report whose results are all removals, or that has none: no incoming version was
    checked, whatever the result says. Worded from the counts alone; this template does not know

@@ -65,6 +65,7 @@
 {% else %}아직 업데이트 검사를 실행하지 않았습니다. 검사 전은 후보 0개와 다릅니다.
 {% endif %}
 </p>
+<p class="note">이 목록의 상태는 업데이트 검사(update) 결과입니다. lockfile 변경 검사(scan)와 lockfile 전체 버전 기지 악성 확인 결과는 <a href="{{ url }}/history">기록</a>에 있습니다.</p>
 {% if query or scope != "all" or show != "all" %}
 <p class="filter-summary">검색 결과 <strong>{{ rows|length }}개</strong>. <a href="{{ url }}">필터 초기화</a></p>
 {% endif %}
@@ -83,7 +84,7 @@
 <tr><th scope="row">{{ row.name if row.name is not none else "이름 없음" }}<span class="row-tags"> {% if row.direct %}직접 의존성{% if row.declared %} {{ row.declared }}{% endif %}{% else %}간접 의존성{% endif %}</span>{% if row.declared_as is not none %}<span class="where">선언 이름 {{ row.declared_as }}</span>{% endif %}<span class="where">{{ row.location }}</span></th><td>{{ row.version if row.version is not none else "-" }}{% if candidate %}<span aria-hidden="true"> → </span><span class="visually-hidden">에서 </span><strong class="candidate-version">{{ after }}</strong>{% endif %}</td>
 <td>{% if candidate %}
 <a class="pick"{% if open %} id="picked" aria-current="true"{% endif %} href="{{ pick }}{{ candidate.run_id }}.{{ candidate.position }}#candidate-evidence"><span class="verdict {{ candidate.decision.cell }}"><span class="cell {{ candidate.decision.cell }}" aria-hidden="true"></span>{{ candidate.decision.label }}</span><span class="visually-hidden">: {{ row.name if row.name is not none else "이름 없음" }}, {{ row.location }}, 후보 버전 {{ after }}, 검사 근거 열기</span></a>
-{% if candidate.known_hit %}<strong class="known">기지 악성 기록 일치</strong>{% endif %}<span class="chev" aria-hidden="true">›</span>
+{% if candidate.known_hit %}<strong class="known">기지 악성 기록 일치</strong>{% endif %}{% if candidate.rule_hit %}<strong class="rule-hit">정적 규칙 적중 · 근거 확인</strong>{% endif %}<span class="chev" aria-hidden="true">›</span>
 {% elif row.checked %}<span class="quiet">후보 없음</span>
 {% elif row.direct and row.name in targets and row.location == "node_modules/" ~ row.name %}
 <button type="submit" form="preview-project" name="packages" value="{{ row.name }}" aria-label="이 패키지 업데이트 검사: {{ row.name }}(update)">이 패키지 업데이트 검사</button>
