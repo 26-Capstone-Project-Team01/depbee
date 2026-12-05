@@ -5,48 +5,49 @@ from ..contracts import SCHEMA_VERSION, GuardError, read_json
 
 def validate(artifact: dict, request: dict) -> dict:
     """Check an analysis result against its request. Every analyzer's output goes through this."""
-    if artifact.get("schema_version") != SCHEMA_VERSION:
-        raise GuardError("Unsupported analysis schema_version")
+    version = artifact.get("schema_version")
+    if type(version) is not int or version != SCHEMA_VERSION:
+        raise GuardError("지원하지 않는 분석 결과 schema_version입니다.")
     if artifact.get("request_id") != request["request_id"]:
-        raise GuardError("Analysis request_id does not match these lockfiles")
+        raise GuardError("분석 결과의 request_id가 이 lockfile 변경과 일치하지 않습니다.")
     if not isinstance(artifact.get("analyzer_version"), str) or not artifact["analyzer_version"]:
-        raise GuardError("analysis.analyzer_version is required")
+        raise GuardError("analysis.analyzer_version을 입력하세요.")
     if not isinstance(artifact.get("feature_schema"), str) or not artifact["feature_schema"]:
-        raise GuardError("analysis.feature_schema is required")
+        raise GuardError("analysis.feature_schema를 입력하세요.")
     rows = artifact.get("results")
     if not isinstance(rows, list):
-        raise GuardError("analysis.results must be an array")
+        raise GuardError("analysis.results는 배열이어야 합니다.")
     expected = {c["change_id"] for c in request["changes"] if c["analyzable"]}
     seen = set()
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("change_id"), str):
-            raise GuardError("Each analysis result must have a change_id")
+            raise GuardError("각 분석 항목에 change_id가 필요합니다.")
         identity = row["change_id"]
         if identity not in expected or identity in seen:
-            raise GuardError("Unknown or duplicate analysis change_id")
+            raise GuardError("분석 결과에 알 수 없거나 중복된 change_id가 있습니다.")
         seen.add(identity)
         if row.get("status") not in ("complete", "failed", "unsupported"):
-            raise GuardError("Analysis status must be complete, failed or unsupported")
+            raise GuardError("분석 상태는 complete, failed, unsupported 중 하나여야 합니다.")
         if row["status"] == "complete":
             features = row.get("features")
             if not isinstance(features, dict):
-                raise GuardError("Complete analysis requires features")
+                raise GuardError("분석이 완료된 항목에는 features 객체가 필요합니다.")
             # Types are checked against the model manifest by the predictor.
             for value in features.values():
                 if value is not None and not isinstance(value, (bool, int, float, str)):
-                    raise GuardError("Feature values must be numbers, booleans, text or null")
+                    raise GuardError("특성값은 숫자, 불리언, 문자열 또는 null이어야 합니다.")
             evidence = row.get("evidence", [])
             if not isinstance(evidence, list) or not all(isinstance(e, str) for e in evidence):
-                raise GuardError("evidence must be an array of text strings")
+                raise GuardError("evidence는 문자열 배열이어야 합니다.")
             baseline = row.get("baseline_version")
             if baseline is not None and (not isinstance(baseline, str) or not baseline):
-                raise GuardError("baseline_version must be a version string")
+                raise GuardError("baseline_version에는 버전을 문자열로 입력하세요.")
         elif not isinstance(row.get("error"), str) or not row["error"]:
-            raise GuardError("Failed or unsupported analysis requires an error message")
+            raise GuardError("실패했거나 지원하지 않는 분석 항목에는 오류 메시지가 필요합니다.")
         if row["status"] == "unsupported" and (
             not isinstance(row.get("reason"), str) or not row["reason"]
         ):
-            raise GuardError("Unsupported analysis requires a reason code")
+            raise GuardError("지원하지 않는 분석 항목에는 사유 코드가 필요합니다.")
     # Missing rows are reported per package as incomplete by the pipeline.
     return artifact
 

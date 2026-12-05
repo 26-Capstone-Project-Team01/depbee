@@ -282,9 +282,9 @@ def _git(project: Path, *args: str, limit: int = _LINE_LIMIT) -> tuple[int, byte
     # Windows also searches the current directory; never run a git.exe planted there.
     if git is None or not os.path.isabs(git) or (windows and not git.lower().endswith(".exe")):
         raise GuardError(
-            "git.exe not found on PATH (git.cmd, git.bat and the current directory are not used)"
+            "PATH에서 git.exe를 찾을 수 없습니다. git.cmd, git.bat 또는 현재 폴더의 실행 파일은 사용할 수 없습니다."
             if windows
-            else "Git executable not found on PATH"
+            else "PATH에서 Git 실행 파일을 찾을 수 없습니다."
         )
     # A partial clone would fetch a missing blob from its promisor remote; never go online.
     # The option makes a Git too old to know it exit with an error instead of fetching, and the
@@ -301,11 +301,11 @@ def _git(project: Path, *args: str, limit: int = _LINE_LIMIT) -> tuple[int, byte
     try:
         code, out, err = _run(argv, project, limit, env)
     except OSError as exc:
-        raise GuardError(f"Unable to run Git: {exc}") from exc
+        raise GuardError("Git을 실행할 수 없습니다. 설치 경로와 실행 권한을 확인하세요.") from exc
     # Git before 2.45 rejects --no-lazy-fetch as an unknown option before running anything.
     # 129 alone is any usage failure, so without the marker the caller's Git error is kept.
     if code == 129 and b"unknown option" in err:
-        raise GuardError(f"Git 2.45 or later is required (--no-lazy-fetch){_detail(err)}")
+        raise GuardError(f"Git 2.45 이상이 필요합니다(--no-lazy-fetch){_detail(err)}")
     return code, out, err
 
 
@@ -317,17 +317,17 @@ def _detail(stderr: bytes) -> str:
 def read_base_lock(project: Path, ref: str) -> bytes:
     """Raw bytes of project/package-lock.json as committed in ref (any commit-ish)."""
     if not ref or ref.startswith("-"):
-        raise GuardError(f"Invalid Git ref: {ref!r}")
+        raise GuardError(f"비교할 Git 리비전이 올바르지 않습니다: {ref!r}")
     code, out, err = _git(
         project, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}"
     )
     commit = out.decode("ascii", "replace").strip()
     if code or not _COMMIT.fullmatch(commit):
-        raise GuardError(f"Git cannot resolve {ref} to a commit in {project}{_detail(err)}")
+        raise GuardError(f"{project}에서 Git 리비전 {ref}에 해당하는 커밋을 찾을 수 없습니다{_detail(err)}")
     # Git resolves ./ against cwd (the project) into the path from the repository root.
     code, out, err = _git(
         project, "cat-file", "blob", f"{commit}:./package-lock.json", limit=MAX_JSON_BYTES
     )
     if code:
-        raise GuardError(f"No package-lock.json for {project} in Git ref {ref}{_detail(err)}")
+        raise GuardError(f"Git 리비전 {ref}에서 {project}의 package-lock.json을 찾을 수 없습니다{_detail(err)}")
     return out

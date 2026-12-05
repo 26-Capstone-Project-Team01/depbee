@@ -23,7 +23,7 @@ def _unique_object(pairs: list) -> dict:
     result = {}
     for key, value in pairs:
         if key in result:
-            raise GuardError(f"Duplicate JSON key: {key}")
+            raise GuardError(f"JSON에 중복된 키가 있습니다: {key}")
         result[key] = value
     return result
 
@@ -31,13 +31,13 @@ def _unique_object(pairs: list) -> dict:
 def parse_json(raw: bytes, source: object) -> tuple[dict, str]:
     """Check JSON bytes from a file or Git and hash them as given; source names them in errors."""
     if len(raw) > MAX_JSON_BYTES:
-        raise GuardError(f"JSON exceeds {MAX_JSON_BYTES} bytes: {source}")
+        raise GuardError(f"JSON이 {MAX_JSON_BYTES}바이트 제한을 초과합니다: {source}")
     try:
         value = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique_object)
     except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
-        raise GuardError(f"Invalid JSON: {source}") from exc
+        raise GuardError(f"JSON 형식이 올바르지 않습니다: {source}") from exc
     if not isinstance(value, dict):
-        raise GuardError(f"Expected JSON object: {source}")
+        raise GuardError(f"JSON은 객체 형식이어야 합니다: {source}")
     return value, hashlib.sha256(raw).hexdigest()
 
 

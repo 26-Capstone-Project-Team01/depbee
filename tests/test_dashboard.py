@@ -2271,7 +2271,8 @@ class ScreenFixture(DashboardFixture):
                    "project_npmrc_ignored": self.npmrc}  # fmt: skip
         return {"preview": preview, "report": self.report}, b"new package.json", b"new lockfile"
 
-    def fake_apply(self, project, result, new_package, new_lock, *, mode, confirm=False):
+    def fake_apply(self, project, result, new_package, new_lock, *, mode, confirm=False,
+                   known_malicious_dir=None):
         self.applied.append({"project": project, "result": result, "new_package": new_package,
                              "new_lock": new_lock, "mode": mode, "confirm": confirm})  # fmt: skip
         _, required = service.update_gate(result["report"])
@@ -3971,6 +3972,22 @@ class EndToEndTests(ApplyFixture):
         action, hidden = self.form(html, 'method="post" action="[^"]+/apply')
         return self.client.post(action, data={**hidden, **fields}, headers={"origin": BASE})
 
+    def test_explicit_index_checks_retained_versions_in_held_preview_before_install(self):
+        from starlette.testclient import TestClient
+
+        locations = self.retain_two_locations()
+        os.environ["DEPBEE_KNOWN_MALICIOUS_DIR"] = str(self.root / "absent")
+        self.client = TestClient(self.app.build_app(PORT, CSRF, model_dir=self.root,
+                                 known_malicious_dir=self.index_dir), base_url=BASE)
+        self.addCleanup(self.client.close)
+        response = self.send_apply(self.preview(), mode="install", confirm="yes")
+        self.assertEqual(response.status_code, 200)
+        (stored,) = history.list_applies(self.project_id)
+        self.assertEqual((stored["outcome"], stored["reason"]), ("refused", "known_malicious_hit"))
+        self.assertEqual([h["location"] for h in stored["apply"]["install_known"]["hits"]], locations)
+        self.assertEqual(self.ci_calls, [])
+        self.assert_unchanged()
+
     def test_looking_writes_nothing(self):
         run = history.record("update_preview", self.upd, {
             "status": "not_flagged", "exit_code": 0, "results": []}, PREVIEW)  # fmt: skip
@@ -4045,6 +4062,67 @@ class EndToEndTests(ApplyFixture):
             self.assertEqual(latest["status"], "not_hit")
             self.assertNotIn("다음 업데이트 검사", main_of(self.look("/")))
             self.assertIn("MAL-EXAMPLE-0001", main_of(self.look(f'/inventories/{hit["id"]}')))
+
+    def test_install_refusal_reopens_with_the_unchanged_nested_versions_evidence(self):
+        from test_known_malicious import record
+        from test_known_malicious_wiring import IndexMixin
+
+        location = "node_modules/example/node_modules/example"
+        for lock in (self.old, self.new):
+            lock["packages"][location] = {**package("2.0.0"),
+                                          "integrity": self.old["packages"]["node_modules/example"]["integrity"]}
+        self.save_locks()
+        self.original["package-lock.json"] = self.base.read_bytes()
+        (self.upd / "package-lock.json").write_bytes(self.original["package-lock.json"])
+        advisory = "MAL-EXAMPLE-0002"
+        index, _ = IndexMixin.index(self, [record(advisory, "example", ["2.0.0"])])
+        with mock.patch.dict(os.environ, DEPBEE_KNOWN_MALICIOUS_DIR=str(index)):
+            preview = self.preview()
+            self.assertIn("새 lockfile 전체를 기지 악성 색인과 대조", preview)
+            self.assertIn("업데이트 전 lockfile에서 기지 악성 버전이 확인", preview)
+            response = self.send_apply(preview, mode="install", confirm="yes")
+        (run,) = history.list_runs(self.project_id)
+        stored = history.get_run(run["id"])["apply"]["apply"]
+        self.assertEqual(stored["reason"], "known_malicious_hit")
+        self.assertEqual(stored["install_known"]["lock_sha256"], sha(self.head.read_bytes()))
+        self.assertNotEqual(stored["install_known"]["lock_sha256"], sha(self.original["package-lock.json"]))
+        self.assert_unchanged()
+        self.assertEqual(self.ci_calls, [])
+        for html in (response.text, self.look(f'/runs/{run["id"]}')):
+            for evidence in ("업데이트 반영: 반영하지 않음", "최종 lockfile", "example@2.0.0", location, advisory):
+                self.assertIn(evidence, main_of(html))
+
+    def test_install_without_an_index_reports_the_failure_after_reopening(self):
+        preview = self.preview()
+        with mock.patch.dict(os.environ, DEPBEE_KNOWN_MALICIOUS_DIR=str(self.root / "missing-index")):
+            response = self.send_apply(preview, mode="install", confirm="yes")
+        (run,) = history.list_runs(self.project_id)
+        stored = history.get_run(run["id"])["apply"]["apply"]
+        self.assertEqual(stored["reason"], "known_index_unavailable")
+        self.assertNotIn("install_known", stored)
+        self.assert_unchanged()
+        self.assertEqual(self.ci_calls, [])
+        for html in (response.text, self.look(f'/runs/{run["id"]}')):
+            self.assertIn("최종 lockfile을 기지 악성 색인과 대조할 수 없어", html)
+            self.assertIn("missing-index", html)
+
+    def test_replacing_the_version_matched_before_preview_allows_install(self):
+        from test_known_malicious import record
+        from test_known_malicious_wiring import IndexMixin
+
+        index, _ = IndexMixin.index(self, [record("MAL-EXAMPLE-0001", "example", ["1.0.0"])])
+        with mock.patch.dict(os.environ, DEPBEE_KNOWN_MALICIOUS_DIR=str(index)):
+            preview = self.preview()
+            self.assertIn("업데이트 전 lockfile에서 기지 악성 버전이 확인", preview)
+            response = self.send_apply(preview, mode="install", confirm="yes")
+        self.assertIn("업데이트 반영: 반영함", response.text)
+        self.assertEqual(len(self.ci_calls), 1)
+        (run,) = history.list_runs(self.project_id)
+        saved = history.get_run(run["id"])
+        old = history.get_inventory(saved["preview"]["installed_known_id"])["summary"]
+        self.assertEqual(old["status"], "hit")
+        self.assertEqual(saved["apply"]["apply"]["install_known"]["status"], "not_hit")
+        self.assertIn("업데이트 반영: 반영함", self.look(f'/runs/{run["id"]}'))
 
     def test_a_named_preview_from_the_updates_view_to_an_install_without_scripts(self):
         # The names typed on the updates view: the same address, the form of that view.
@@ -4240,7 +4318,7 @@ class WithoutWebTests(Fixture):
             (site / "pip" / "__main__.py").write_text(FAKE_PIP, "utf-8")
             with mock.patch.object(sys, "executable", str(python)):
                 error = self.refusal(tuple(dashboard.WEB))
-            lead = ", in PowerShell: " if os.name == "nt" else " the Python that runs depbee: "
+            lead = " (PowerShell): " if os.name == "nt" else " the Python that runs depbee: "
             typed = error.partition(lead)[2]
             self.assertTrue(typed, error)
             for shell in shells:

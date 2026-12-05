@@ -114,8 +114,8 @@ CLOSING = (
 STEPS = (
     "1. node_modules 없이 package.json·package-lock.json 변경안만 만듭니다: {prepare}\n"
     "2. (선택) depbee MCP scan_lockfile로 Git HEAD 대비 변경을 검사해 결과를 사용자에게 보여 줍니다.\n"
-    "3. 설치는 depbee가 같은 파일을 Git HEAD 기준으로 다시 검사한 뒤 통과할 때만 npm ci --ignore-scripts로 "
-    "실행합니다: {guard}\n"
+    "3. 설치하려면 {guard} 명령을 실행합니다. depbee가 Git HEAD 대비 변경을 다시 검사하고 "
+    "최종 lockfile에 남은 기지 악성 버전도 대조합니다. 설치 조건을 충족할 때만 npm ci --ignore-scripts를 실행합니다.\n"
     "Git HEAD에 기준 package-lock.json이 없는 새 프로젝트는 의존성을 넣기 전 상태를 사용자가 먼저 커밋해야 "
     "비교할 수 있습니다."
 )

@@ -372,8 +372,8 @@ TARGETS_BLANK = (
 CHOOSE_MODE = "반영 방식(lockfile 반영 또는 설치까지)을 하나 고르세요."
 CONFIRM_NEEDED = "확인이 필요한 항목이 있습니다. 목록을 검토하고 확인란을 선택한 뒤 진행하세요."
 NPMRC_NO_INSTALL = (
-    "이 미리보기 때 프로젝트 .npmrc가 있어 설치까지는 고를 수 없습니다. lockfile만 반영한 뒤 "
-    ".npmrc를 직접 검토하고 npm ci --ignore-scripts로 설치합니다."
+    "이 미리보기 때 프로젝트 .npmrc가 있어 설치까지는 고를 수 없습니다. "
+    "lockfile만 반영하면 패키지는 설치하지 않습니다."
 )
 PREVIEW_NOT_RECORDED = (
     "이 미리보기를 로컬 이력에 기록하지 못했습니다. 이 미리보기로 시도한 반영도 이력에 남지 않습니다."
@@ -1285,7 +1285,7 @@ def build_app(
             if kept is None:
                 return stopped(request, 404, PREVIEW_GONE_TITLE, PREVIEW_GONE, None, found)
             outcome = await run_in_threadpool(_run_apply, Path(found["path"]), kept, mode,
-                                              confirmed)  # fmt: skip
+                                              confirmed, known_malicious_dir)  # fmt: skip
         finally:
             finish(hold)
         if isinstance(outcome, str):  # the preview is used up: this page says to look at the files
@@ -1636,7 +1636,9 @@ def _chart(portfolio: list[dict]) -> list[dict]:
     """The overview's chart: how many of the registered projects are in each state of STATES,
     in that order, as {key, cell, label, count}. A state that says something went wrong with
     the folder or the files is listed only while a project is in it."""
-    counts = Counter(row["state"] for row in portfolio)
+    # Match the project's map marker when an installed-version check supplies its risk or hold.
+    counts = Counter(row["cell"] if row["cell"] in ("risk", "hold") else row["state"]
+                     for row in portfolio)
     return [{"key": key, "cell": cell, "label": label, "count": counts[key]}
             for key, (cell, label, always) in STATES.items() if always or counts[key]]  # fmt: skip
 
@@ -2282,12 +2284,14 @@ def _inventory_mark(status: object, counts: dict) -> tuple[str, str]:
     return INVENTORY_STATES.get(status, ("none", _clean(status)))
 
 
-def _run_apply(project: Path, kept: dict, mode: str, confirmed: bool) -> tuple | str:
+def _run_apply(project: Path, kept: dict, mode: str, confirmed: bool,
+               known_malicious_dir: Path | None = None) -> tuple | str:
     """(apply document, recorded) of service.apply_preview on the registered path, its apply
     added to the preview's run when that run was recorded; or the error page's message."""
     try:
         applied = service.apply_preview(project, kept["result"], kept["new_package"],
-                                        kept["new_lock"], mode=mode, confirm=confirmed)  # fmt: skip
+                                        kept["new_lock"], mode=mode, confirm=confirmed,
+                                        known_malicious_dir=known_malicious_dir)  # fmt: skip
     except (GuardError, OSError, ValueError, RecursionError):
         return APPLY_FAILED
     if kept["run_id"] is None:

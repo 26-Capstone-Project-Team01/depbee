@@ -27,6 +27,7 @@ from .inputs.npm import (
     build_package_request,
     build_request,
     check_package_spec,
+    parse_lock_entries,
     read_dependencies,
     read_lock_entries,
 )
@@ -91,7 +92,11 @@ def check_installed(project: Path, *, known_malicious_dir: Path | None = None) -
     folder is used without reading the saved settings or the model's. Without one, or with one
     that does not load, this raises GuardError and checks nothing. GuardError, OSError or
     ValueError for a missing or invalid lockfile, as a scan."""
-    entries, lock_sha256 = read_lock_entries(project)
+    return _check_inventory(read_lock_entries(project), known_malicious_dir)
+
+
+def _check_inventory(snapshot: tuple[dict, str], known_malicious_dir: Path | None) -> dict:
+    entries, lock_sha256 = snapshot
     found = inventory(entries, _known_index(known_malicious_dir))
     checked_at = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
     return {**found, "lock_sha256": lock_sha256, "checked_at": checked_at}
@@ -121,19 +126,19 @@ def _local_sources(
     if not specs:
         return {}
     if not extract or root is None:
-        raise GuardError("--local-source requires a live scan and --local-root")
+        raise GuardError("--local-source는 기본 분석에서 --local-root와 함께 사용하세요.")
     root = root.resolve()
     sources = {}
     for spec in specs:
         target, separator, directory = spec.partition("=")
         name, at, version = target.rpartition("@")
         if not separator or not at or not name or not version or not directory:
-            raise GuardError(f"--local-source must look like NAME@VERSION=DIR: {spec}")
+            raise GuardError(f"--local-source는 NAME@VERSION=DIR 형식으로 입력하세요: {spec}")
         path = (root / directory).resolve()
         if not path.is_relative_to(root) or not path.is_dir():
-            raise GuardError(f"--local-source directory must exist under --local-root: {spec}")
+            raise GuardError(f"--local-source 폴더는 --local-root 아래에 있어야 합니다: {spec}")
         if (name, version) in sources:
-            raise GuardError(f"Duplicate --local-source: {name}@{version}")
+            raise GuardError(f"같은 버전의 --local-source가 중복되었습니다: {name}@{version}")
         sources[(name, version)] = path
     return sources
 
@@ -185,9 +190,9 @@ def scan_project(
     started = time.monotonic()
     # Intended error priority: option conflict before reading lockfiles, local sources after.
     if known_only and (analysis is not None or extract):
-        raise GuardError("An index-only scan cannot also use extraction or an analysis file")
+        raise GuardError("기지 악성 색인만 대조할 때는 소스 추출이나 분석 파일을 함께 사용할 수 없습니다.")
     if analysis and extract:
-        raise GuardError("Use either an analysis file or extraction, not both")
+        raise GuardError("분석 파일 사용과 소스 추출 중 하나만 선택하세요.")
     flow.begin("lockfile")
     request = plan_project(project, base_lock, base_ref=base_ref)
     sources = _local_sources(local_sources or [], extract, local_root)
@@ -351,13 +356,13 @@ def setup_assets(assets_dir: Path) -> dict:
             found[key] = root / name
         elif os.path.lexists(root / name):
             raise GuardError(
-                f"{root / name} is not a folder (a file or a broken link has its name); "
-                "nothing was saved"
+                f"{root / name} 경로가 폴더가 아닙니다. 일반 파일 또는 끊어진 링크인지 확인하세요. "
+                "설정을 저장하지 않았습니다."
             )
     if not found:
         raise GuardError(
-            f"No model or index folder in {root}: expected model/ (model.txt, manifest.json) "
-            "and index/ (index.json, manifest.json)"
+            f"{root}에 model 또는 index 폴더가 없습니다. model/(model.txt, manifest.json) "
+            "또는 index/(index.json, manifest.json)를 준비하세요."
         )
     model, index = found.get("model_dir"), found.get("known_malicious_dir")
     model_id = LightGBMPredictor(model).model_id if model else None
@@ -432,7 +437,7 @@ def check_package(
         try:
             packument = analyzer.packument(name)
         except analyzer.backend.errors as exc:
-            raise GuardError(f"Cannot read npm registry metadata for {name}: {exc}") from exc
+            raise GuardError(f"npm 레지스트리에서 {name}의 메타데이터를 읽지 못했습니다. 연결을 확인하세요.") from exc
         fetched = elapsed_since(fetch_started)
         request = build_package_request(name, version, packument)
         # The one change's metadata was read before analyze(); count it in that result's time.
@@ -593,7 +598,8 @@ def apply_update(
     )  # fmt: skip
     preview = result["preview"]
     preview["notices"] = [notice for notice in preview["notices"] if notice != PREVIEW_NOTICE]
-    apply = apply_preview(project, result, new_package, new_lock, mode=mode, confirm=confirm)
+    apply = apply_preview(project, result, new_package, new_lock, mode=mode, confirm=confirm,
+                          known_malicious_dir=known_malicious_dir)
     return {**result, "apply": apply}
 
 
@@ -646,6 +652,7 @@ def _sha256(data: bytes) -> str:
 def apply_preview(
     project: Path, result: dict, new_package: bytes, new_lock: bytes, *, mode: str,
     confirm: bool = False, ready: Callable[[], None] | None = None,
+    known_malicious_dir: Path | None = None,
 ) -> dict:  # fmt: skip
     """Apply a checked preview ({preview, report} and the new file bytes of the same preview).
 
@@ -674,8 +681,10 @@ def apply_preview(
     backup, npm_version, npm_ci_exit_code, notices}. outcome: applied, unchanged (no change),
     refused (nothing changed; reason known_malicious_hit, confirmation_required, project_npmrc,
     project_unsupported, project_changed, new_lock_mismatch, new_files_unsupported,
-    integrity_missing, scratch_in_project) or failed (reason backup_failed,
+    integrity_missing, known_index_unavailable, scratch_in_project) or failed (reason backup_failed,
     write_failed, install_failed, lockfile_changed; files lists what was already replaced).
+    When install checks the proposed lockfile against the effective local index, install_known
+    records its inventory. A match at any location refuses installation before backup or writes.
     error is a message without npm output or temporary paths.
     """
     if mode not in APPLY_MODES:
@@ -709,8 +718,49 @@ def apply_preview(
         return done("unchanged")
     if blocked:
         return done("refused", "known_malicious_hit")
-    if required and not confirm:
+    if mode == "lockfile" and required and not confirm:
         return done("refused", "confirmation_required")
+    if _sha256(new_lock) != preview["new_package_lock_sha256"]:
+        return done("refused", "new_lock_mismatch")
+    try:
+        # The scan only marks what npm resolved outside the registry as incomplete, which a
+        # confirmation lets through; npm ci would then fetch it.
+        npm_cli.check_files(
+            new_package, new_lock, "the new package.json", "the new package-lock.json"
+        )
+        if mode == "install":
+            snapshot = parse_lock_entries(new_lock)
+    except (GuardError, RecursionError) as exc:
+        return done("refused", "new_files_unsupported", str(exc))
+    if mode == "install":
+        try:
+            install_known = _check_inventory(snapshot, known_malicious_dir)
+        except (GuardError, OSError, ValueError, RecursionError) as exc:
+            return done("refused", "known_index_unavailable", str(exc))
+        apply["install_known"] = install_known
+        if install_known["hits"]:
+            changes = {row["location"]: row for row in report["results"]}
+            for hit in install_known["hits"]:
+                row = changes.get(hit["location"], {"before_version": hit["version"]})
+                blocked.append(_gate_item({
+                    **row, "location": hit["location"], "package": hit["name"],
+                    "after_version": hit["version"], "status": "flagged",
+                    "known_malicious": {"status": "hit"},
+                }, ["known_malicious_hit"]))
+            return done("refused", "known_malicious_hit")
+        if required and not confirm:
+            return done("refused", "confirmation_required")
+        missing = npm_cli.missing_integrity(new_lock)
+        if missing:
+            shown = ", ".join(loc for loc, _ in missing[:5]) + (", ..." if len(missing) > 5 else "")
+            bundled = sum(in_bundle for _, in_bundle in missing)
+            return done(
+                "refused", "integrity_missing",
+                f"{len(missing)} lockfile entries have no valid integrity to check: {shown}"
+                + (f"; {bundled} of them bundled (bundleDependencies), which depbee does not "
+                   "install: apply the lockfile only and install yourself" if bundled else ""),
+            )  # fmt: skip
+    # The local index check can take time. Re-read the user's originals after it, before backup.
     if mode == "install" and os.path.lexists(project / ".npmrc"):
         return done("refused", "project_npmrc")
     try:
@@ -723,33 +773,21 @@ def apply_preview(
         preview["package_json_sha256"], preview["package_lock_sha256"],
     ):  # fmt: skip
         return done("refused", "project_changed")
-    if _sha256(new_lock) != preview["new_package_lock_sha256"]:
-        return done("refused", "new_lock_mismatch")
-    try:
-        # The scan only marks what npm resolved outside the registry as incomplete, which a
-        # confirmation lets through; npm ci would then fetch it.
-        npm_cli.check_files(
-            new_package, new_lock, "the new package.json", "the new package-lock.json"
-        )
-    except (GuardError, RecursionError) as exc:
-        return done("refused", "new_files_unsupported", str(exc))
-    if mode == "install":
-        missing = npm_cli.missing_integrity(new_lock)
-        if missing:
-            shown = ", ".join(loc for loc, _ in missing[:5]) + (", ..." if len(missing) > 5 else "")
-            bundled = sum(in_bundle for _, in_bundle in missing)
-            return done(
-                "refused", "integrity_missing",
-                f"{len(missing)} lockfile entries have no valid integrity to check: {shown}"
-                + (f"; {bundled} of them bundled (bundleDependencies), which depbee does not "
-                   "install: apply the lockfile only and install yourself" if bundled else ""),
-            )  # fmt: skip
     writes = [
         (name, old, new)
         for name, old, new in (("package-lock.json", lock_bytes, new_lock),
                                ("package.json", package_bytes, new_package))
         if new != old
     ]  # fmt: skip
+
+    def before_ci() -> None:
+        package, lock, _ = npm_cli.read_project(project)
+        if (package, lock) != (new_package, new_lock) or os.path.lexists(project / ".npmrc"):
+            raise GuardError("package.json, package-lock.json or .npmrc changed after the "
+                             "check; npm ci was not started")
+        npm_cli.check_install_dir(project)
+        if ready is not None:
+            ready()
 
     def change(scratch: Path | None) -> dict:
         """Back up, replace and, given a scratch folder, install."""
@@ -770,7 +808,7 @@ def apply_preview(
         if scratch is None:
             return done("applied")
         try:
-            version, code = npm_cli.clean_install(project.absolute(), scratch, ready)
+            version, code = npm_cli.clean_install(project.absolute(), scratch, before_ci)
         except KeyboardInterrupt:
             # Ctrl+C, npm already stopped (_run). With project files replaced the caller must
             # still report and record them; with none (install_checked) nothing is to report.
@@ -845,13 +883,14 @@ def install_checked(
     then refuses any item the gate lists, compares the two files once more and, right before
     npm ci starts, the files, the .npmrc, the plan and node_modules again (ready). Nothing in
     the project is written. A process that writes the files after that last comparison is not
-    stopped; npm ci's own check afterwards reports it. apply_preview() itself, as the
-    dashboard and update --apply use it, is unchanged.
+    stopped. The final file comparison and whole-lock index check are shared with update
+    and dashboard installs.
     """
     # One real path for the whole call: a link or junction re-pointed meanwhile, even to a
     # folder with the same files, does not move where npm ci runs.
     project = Path(os.path.realpath(os.path.abspath(project)))
     with _install_lock(project):
+        flow.begin("lockfile", "설치 전 프로젝트 파일 확인")
         package_bytes, lock_bytes, package = npm_cli.read_project(project)
         entry = _entry_problem(lock_bytes)
         if entry:
@@ -909,21 +948,16 @@ def install_checked(
         started = []
 
         def ready() -> None:
-            current_package, current_lock, _ = npm_cli.read_project(project)
-            if (
-                (_sha256(current_package), _sha256(current_lock)) != sums
-                or os.path.lexists(project / ".npmrc")
-                or plan_project(project)["request_id"] != plan["request_id"]
-            ):
+            if plan_project(project)["request_id"] != plan["request_id"]:
                 raise GuardError(
                     "package.json, package-lock.json, .npmrc or Git HEAD changed after the "
                     "check; npm ci was not started"
                 )
-            npm_cli.check_install_dir(project)  # npm ci empties it first: still a folder here
             if os.path.realpath(project) != str(project):
                 raise GuardError("The project folder's path now leads through a link; npm ci was "
                                  "not started")  # fmt: skip
             started.append(True)  # nothing below stops npm ci from starting
+            flow.begin("gate", "검사한 파일로 npm ci 실행 준비")
 
         preview = {"package_json_sha256": sums[0], "package_lock_sha256": sums[1],
                    "new_package_lock_sha256": sums[1]}  # fmt: skip

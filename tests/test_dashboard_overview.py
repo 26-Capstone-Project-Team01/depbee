@@ -235,7 +235,7 @@ class OverviewTests(test_dashboard.DashboardFixture):
         (folders["moved"] / "package-lock.json").write_bytes(b"{}")
         shutil.rmtree(folders["gone"])
         html = self.page("/")
-        self.assertIn('<h2 id="chart-title">최근 검사 분포</h2>', html)
+        self.assertIn('<h2 id="chart-title">프로젝트별 대표 상태</h2>', html)
         self.assertIn('<b>4</b> 프로젝트', html)
         chart = html.split('<div class="ov-map"', 1)[1].split('<div class="ov-head', 1)[0]
         labels = ("위험", "미검사", "파일 바뀜", "폴더 없음")
@@ -266,7 +266,7 @@ class OverviewTests(test_dashboard.DashboardFixture):
         html = self.page("/")
         heads = html.split('<div class="ov-columns" aria-hidden="true">', 1)[1].split("</div>", 1)[0]
         self.assertEqual(re.findall(r"<span>(.*?)</span>", heads),
-                         ["프로젝트", "최근 검사", "검사 시각", "업데이트 후보"])
+                         ["프로젝트", "대표 상태", "근거 시각", "업데이트 후보"])
         self.assertIn('method="post" action="/registry/refresh"', html)
         self.assertIn('aria-label="등록한 프로젝트의 업데이트 후보 새로고침"', html)
         row = html.split('<article class="ov-row"', 1)[1].split("</article>", 1)[0]
@@ -275,6 +275,34 @@ class OverviewTests(test_dashboard.DashboardFixture):
         self.assertNotIn("최근 반영 시도", html)
         self.assertNotIn("육각 하나", html)
         self.assertNotIn("/previews", html)
+
+    def test_installed_findings_share_their_map_status_with_the_legend(self):
+        project = history.register_project(self.project)
+        _, held_id = self.another("held")
+        flagged, _ = self.another("flagged")
+        passing = history.record("scan", self.project, self.scan_with(0.1))
+        hit = history.record_inventory(project, 0, {"status": "hit", "counts": {"hit": 3}})
+        history.record("scan", flagged, self.scan_with(0.9))
+        history.record_inventory(held_id, 0, {"status": "incomplete", "counts": {}})
+        html = self.page("/")
+        legend = html.split('class="ov-states">')[1].split("</ul>")[0]
+        self.assertEqual(re.findall(r'</span>([^<>]+)</span> <b>([0-9]+)<span', legend),
+                         [("위험", "2"), ("보류", "1"), ("통과", "0"), ("미검사", "0")])
+        self.assertIn("위험 중 설치 버전 기지 악성 일치 <strong>1개</strong>", html)
+        row = html.split(f'id="overview-project-{project}"')[1].split("</article>")[0]
+        self.assertIn(f'href="/inventories/{hit}"', row)
+        self.assertIn(f'href="/runs/{passing}">최근 변경 버전 검사 · 통과', row)
+
+    def test_inventory_breadcrumb_identifies_the_saved_check(self):
+        project = history.register_project(self.project)
+        for source, title in (("update_preview", "업데이트 전 lockfile 대조"),
+                              ("update_preview_failed", "업데이트 검사 실패 전 lockfile 대조"),
+                              (None, "lockfile 설치 버전 대조")):
+            with self.subTest(source=source):
+                record = history.record_inventory(project, 0, {"source": source, "status": "incomplete"})
+                html = self.page(f"/inventories/{record}")
+                self.assertIn(f'<li aria-current="page">{title} #{record}</li>', html)
+                self.assertIn(f"<h1>{title} #{record}", html)
 
     def test_management_lists_registered_folders_and_their_packages(self):
         first = history.register_project(self.project)

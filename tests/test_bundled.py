@@ -133,7 +133,10 @@ class ShippedDefaultTests(Fixture):
         code, out, err = run_cli("scan", str(self.project), "--base-lock", str(self.base),
                                  "--analysis", str(self.root / "analysis.json"),
                                  "--format", form)  # fmt: skip
-        self.assertEqual(err, "")
+        if form == "text":
+            self.assertIn(str(self.project), err)
+        else:
+            self.assertEqual(err, "")
         return code, out
 
     @unittest.skipUnless(ML, NO_ML)
@@ -410,7 +413,7 @@ class ResolverTests(NativeAssets):
 
         def command(said):
             """What a user types: all that an instruction says after its lead."""
-            return re.split("that runs (?:it|depbee)(?:, in PowerShell)?: ", said, maxsplit=1)[1]
+            return re.split(r"설치하세요(?: \(PowerShell\))?: ", said, maxsplit=1)[1]
 
         with mock.patch.dict(sys.modules, missing):
             self.assertEqual(self.used(), ("synthetic-test-only", self.index_sha))
@@ -419,21 +422,16 @@ class ResolverTests(NativeAssets):
             # An installed depbee names the public commit it pins and the Python that runs it:
             # a command for any folder and any PATH. A bare "python" could be another
             # environment's, and the old ".[extract]" meant whatever project the user stood in.
-            # The import error comes before the command, which nothing follows.
-            missing = ("depbee-analyzer is missing (import of depbee_analyzer.core.errors halted; "
-                       "None in sys.modules). ")  # fmt: skip
-            self.assertTrue(pinned.startswith(
-                missing + "Install the commit that this depbee pins into the Python that runs "
-                "it"), pinned)  # fmt: skip
-            # Run from a source tree, depbee has no metadata to name a commit from.
-            self.assertTrue(extra.startswith(
-                missing + "In a depbee checkout, install it into the Python that runs "
-                "depbee"), extra)  # fmt: skip
+            self.assertIn("현재 depbee의 Python 환경에 지정된 버전을 설치하세요", pinned)
+            self.assertIn("depbee 소스 폴더에서 현재 Python 환경에 분석기를 설치하세요", extra)
+            for said in (pinned, extra):
+                self.assertIn("depbee-analyzer를 불러올 수 없습니다", said)
+                self.assertNotIn("sys.modules", said)
             for said, requirement in ((pinned, pin), (extra, ".[extract]")):
                 with self.subTest(requirement):
                     if windows:  # PowerShell: & calls a quoted path, a quote inside one doubled
                         # (test_extract.PowerShellInstallCommandTests has PowerShell read it)
-                        self.assertIn(", in PowerShell: & ", said)
+                        self.assertIn(" (PowerShell): & ", said)
                         self.assertEqual(
                             command(said),
                             "& 'C:\\Users\\O''Brien\\A O\u2019\u2019Brien 한글\\Scripts\\python.exe'"

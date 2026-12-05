@@ -496,7 +496,7 @@ class NothingInspectedTextTests(test_dashboard.DashboardFixture):
                 self.write(self.base, base)
                 code, text = self.run_cli()
                 self.assertEqual(code, 0)
-                self.assertTrue(text.startswith("depbee 검사 결과: 검사한 버전 없음 (종료 코드 0)\n"))
+                self.assertTrue(text.startswith(f"--- 프로젝트: {self.project} ---\ndepbee 검사 결과: 검사한 버전 없음\n"))
                 self.assertIn(summary, text)
                 self.assertNotIn("결과: 통과", text)
                 code, markdown = self.run_cli("--format", "markdown")

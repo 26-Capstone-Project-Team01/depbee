@@ -78,7 +78,7 @@ class AssetArgumentTests(unittest.TestCase):
                             main([*command, option, blank])
                         self.assertEqual(cm.exception.code, 2)
                         self.assertIn(
-                            f"{option}: give a non-empty trusted directory", err.getvalue()
+                            f"{option}: 신뢰할 수 있는 폴더 경로를 입력하거나", err.getvalue()
                         )
 
 
@@ -246,6 +246,8 @@ class ServiceTests(IndexMixin, MCPFixture):
                                     "--known-malicious-dir", str(other), "--format", "text")  # fmt: skip
         self.assertEqual(code, 2)  # unanalyzed, as before; the list did not match
         self.assertIn("기지 악성 목록: OSV npm MAL", out)
+        self.assertIn("이번 검사 범위에서의 판정", out)
+        self.assertNotIn("모델의 판정일 뿐", out)
         self.assertNotIn("소요 시간", out)
         self.assertEqual(self.backend.fetched, [])
 
@@ -282,7 +284,7 @@ class ServiceTests(IndexMixin, MCPFixture):
             for argv in (["scan", str(self.project), "--base-lock", str(self.base)],
                          ["check", "example@1.1.0"]):  # fmt: skip
                 with self.subTest(label=label, command=argv[0]):
-                    code, out, err = self.run_cli(*argv, "--model-dir", "m",
+                    code, out, err = self.run_cli(*argv, "--format", "json", "--model-dir", "m",
                                                   "--known-malicious-dir", path)  # fmt: skip
                     self.assertEqual((code, out), (2, ""))
                     error = json.loads(err)
@@ -290,7 +292,8 @@ class ServiceTests(IndexMixin, MCPFixture):
                     self.assertIn("Known malicious index", error["error"])
                     self.assertEqual(self.backend.fetched, [])
         os.environ["DEPBEE_KNOWN_MALICIOUS_DIR"] = str(folder)  # a broken one from the variable
-        code, out, err = self.run_cli("scan", str(self.project), "--base-lock", str(self.base))
+        code, out, err = self.run_cli("scan", str(self.project), "--base-lock", str(self.base),
+                                      "--format", "json")
         self.assertEqual((code, out), (2, ""))
         self.assertIn("SHA-256", json.loads(err)["error"])
         response = mcp.check_package("example@1.1.0")

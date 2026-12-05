@@ -19,7 +19,7 @@ Claude Code가 Bash·PowerShell 도구로 실행하려는 npm 설치·업데이�
 depbee 설치 가드가 이 명령을 실행 전에 막았습니다. npm install: --package-lock-only와 --ignore-scripts가 함께 있어야 합니다. 설치·업데이트는 아래 순서로만 진행합니다.
 1. node_modules 없이 package.json·package-lock.json 변경안만 만듭니다: npm install lodash --package-lock-only --ignore-scripts
 2. (선택) depbee MCP scan_lockfile로 Git HEAD 대비 변경을 검사해 결과를 사용자에게 보여 줍니다.
-3. 설치는 depbee가 같은 파일을 Git HEAD 기준으로 다시 검사한 뒤 통과할 때만 npm ci --ignore-scripts로 실행합니다: 'C:\Users\me\depbee\.venv\Scripts\python.exe' -I -m depbee guard ci 'C:\work\shop-api'
+3. 설치하려면 'C:\Users\me\depbee\.venv\Scripts\python.exe' -I -m depbee guard ci 'C:\work\shop-api' 명령을 실행합니다. depbee가 Git HEAD 대비 변경을 다시 검사하고 최종 lockfile에 남은 기지 악성 버전도 대조합니다. 설치 조건을 충족할 때만 npm ci --ignore-scripts를 실행합니다.
 ...
 ```
 
@@ -119,7 +119,11 @@ depbee guard ci C:\work\shop-api --format json
 
 프로젝트의 `package-lock.json`을 Git HEAD의 lockfile과 비교해 바뀐 항목을 지금 검사하고, 모든 항목이 통과할 때만 그 파일 그대로 `npm ci --ignore-scripts`로 설치합니다. 모델·기지 악성 색인·캐시·비교 기준을 고르는 옵션은 없습니다. 모델과 색인은 다른 depbee 명령과 같은 순서(환경 변수, `depbee setup`으로 저장한 폴더, 동봉 기본값)로 정하고, 기준은 언제나 Git HEAD입니다. 종료 코드는 설치했을 때만 0이고, 위험으로 거부하면 1, 보류·오류·변경 0건·도중 변경·설치 실패는 2입니다.
 
+텍스트 출력은 프로젝트 경로와 검사 단계를 표준 오류에, 바뀐 의존성 요약과 설치 결과를 표준 출력에 씁니다. 규칙은 적중한 이름만 나열하고 실패·미실행 상태를 따로 표시합니다. 자동화에서는 `--format json`으로 `report`와 `apply`를 함께 받습니다.
+
 ### 왜 설치 직전에 다시 검사하는가
+
+변경된 패키지가 모두 통과해도 설치할 lockfile 전체를 로컬 기지 악성 색인과 대조합니다. 변경하지 않은 전이 의존성까지 확인해 일치하면 위치와 기록을 남기고 설치를 멈춥니다. 해당 버전을 제거하거나 교체한 업데이트는 최종 lockfile에 남은 버전으로 판단합니다. 색인을 읽을 수 없는 경우에는 대조 실패를 알립니다.
 
 MCP의 `scan_lockfile` 결과는 에이전트가 읽는 보고서입니다. 그 결과는 나중에 npm이 읽을 바이트, 그 프로젝트, 그 시점과 묶여 있지 않습니다. 검사 뒤 파일이 바뀌거나 다른 프로젝트의 결과나 이전 검사 결과가 쓰일 수 있습니다. 그래서 depbee는 승인 파일이나 영수증을 만들지 않고, 설치하는 depbee 프로세스가 설치할 바로 그 바이트를 직접 검사해 결론을 냅니다. MCP 검사는 사용자에게 결과를 먼저 보여 주는 단계로 남습니다.
 
@@ -136,7 +140,7 @@ MCP의 `scan_lockfile` 결과는 에이전트가 읽는 보고서입니다. 그 
 5. 보고서가 3단계의 변경 목록과 정확히 맞는지(항목마다 행 하나, 같은 위치·버전·삭제 여부) 확인하고, 맞지 않으면 오류로 멈춥니다. 바뀐 항목이 없거나 삭제만 있으면 depbee가 검사한 설치 항목이 없으므로 npm을 실행하지 않습니다. 설치하려면 추가·업데이트가 하나 이상 있고 그 모두가 실제로 분석돼 ML 위험 점수가 있고, ML 기준 미만이며 기지 악성 목록과 대조해 일치가 없어야 합니다(보고서 종료 코드 0). 그다음 `depbee update --apply install`과 같은 반영 게이트를 확인 없이 적용합니다. 기지 악성 일치는 거부, ML 기준 이상·보류·기지 악성 미확인도 거부이며, 경고를 확인하고 진행하는 옵션은 없습니다. 이 조건은 `depbee guard ci`에만 적용되고, 대시보드와 `depbee update --apply`의 반영 규칙은 그대로입니다.
 6. 사용자 npm 설정이 다른 registry를 쓰게 해 `npm ci`가 받는 주소가 바뀌어도, `npm ci`는 lockfile의 같은 sha512로 확인하므로 다른 바이트는 설치되지 않습니다.
 7. 두 파일을 다시 읽어 해시를 비교하고, npm 버전을 확인한 뒤 `npm ci`를 시작하기 바로 전에 두 파일, `.npmrc`, Git HEAD 기준 변경 목록, `node_modules`가 프로젝트 자신의 폴더인지를 한 번 더 확인합니다. 하나라도 다르면 `npm ci`를 시작하지 않습니다.
-8. `npm ci --ignore-scripts`는 `depbee update --apply install`과 같은 고정 옵션으로 실행합니다(설치 스크립트 미실행, Git 실행 파일과 전역 설정을 없는 경로로 고정, `npm_config_*`·`NODE_OPTIONS` 환경 변수 제거, 시간·출력 상한). 끝난 뒤 두 파일이 그대로인지 확인합니다.
+8. `npm ci --ignore-scripts`는 `depbee update --apply install`과 같은 고정 옵션으로 실행합니다(설치 스크립트 미실행, Git 실행 파일과 전역 설정을 없는 경로로 고정, `npm_config_*`·`NODE_OPTIONS` 환경 변수 제거, 시간·출력 상한). 끝난 뒤 두 파일이 그대로인지 확인합니다. 텍스트 결과는 npm ci 성공 또는 실패를 알려 줍니다. npm의 종료 값은 JSON의 `apply.npm_ci_exit_code`에 있습니다.
 
 depbee는 프로젝트 파일을 쓰지 않습니다. 반영 경로를 그대로 쓰므로 설치 전에 두 파일의 사본이 이력 파일 옆 `backups/`에 남습니다. 7단계의 마지막 확인 뒤 npm이 파일을 읽기까지의 사이에 다른 프로세스가 파일을 쓰는 것은 막지 못합니다. 그런 변경은 8단계의 확인이나 npm ci 자신의 `package.json`·lockfile 일치 확인에서 실패로 드러날 수 있지만, 설치가 이미 진행된 뒤일 수 있습니다. 같은 프로젝트에서 사람이나 다른 도구가 동시에 파일을 고치지 않게 합니다. `--format json`의 `apply.npm_ci_started`는 7단계를 마치고 `npm ci`를 시작했는지를 알립니다. npm 프로세스를 만들지 못했거나, Windows에서 npm을 묶을 작업 객체(Job)를 준비하지 못해 멈춘 채 만든 프로세스를 실행 전에 정리했으면 시작하지 않은 것으로 봅니다. 시작한 뒤 실패하거나 시간이 다 되면 `node_modules`는 중간 상태일 수 있고 두 파일은 그대로이며, 출력도 그렇게 안내합니다. 시작 전에 멈췄으면 설치하지 않았다고 안내합니다. 원인을 확인한 뒤 다시 실행하면 처음부터 다시 검사합니다.
 
@@ -179,6 +183,6 @@ depbee는 프로젝트 파일을 쓰지 않습니다. 반영 경로를 그대로
 
 - 명령 문자열의 흔한 형태만 판정합니다. 스크립트 파일, 셸 별칭과 함수, `package.json` 스크립트 안의 npm 실행(`npm run setup`이 내부에서 `npm install`을 실행하는 경우), 변수로 조립하거나 인코딩한 명령, yarn·pnpm·bun은 보지 못합니다. 사용자의 터미널, IDE 작업, 다른 에이전트가 실행하는 명령에는 적용되지 않습니다.
 - lockfile 변경 준비(2단계)는 에이전트의 npm이 프로젝트에서 실행합니다. 설치 스크립트는 실행하지 않지만 사용자 npm 설정을 읽고, registry 패키지가 Git 커밋에 의존하면 npm이 그 tarball을 받아 준비할 수 있습니다([알려진 예외](usage.md#업데이트-미리보기-depbee-update)). 프로젝트 `.npmrc`가 있으면 훅이 이 단계를 거부합니다.
-- 통과는 모델과 목록의 판정일 뿐 패키지가 안전하다는 보증이 아닙니다. 검사 범위는 Git HEAD 대비 바뀐 항목뿐입니다.
+- 통과는 이번 검사 범위에서의 판정이며 패키지가 안전하다는 보증이 아닙니다. 변경 분석은 Git HEAD 대비 바뀐 항목에 적용합니다. 설치 전 기지 악성 대조는 최종 lockfile에 남은 설치 위치를 대상으로 하며, 대조하지 못한 위치와 실패 건수를 따로 표시합니다.
 - `depbee guard ci`는 바뀐 항목의 `integrity`가 sha512 값 하나이고 분석이 받은 registry 메타데이터의 `dist.integrity`도 같은 값 하나일 때만 설치합니다. sha1만 있는 오래된 배포본처럼 이 조건을 맞출 수 없는 패키지는 검사(`depbee scan`, MCP)는 되지만 이 명령으로는 보류되어 설치되지 않으며, 사용자가 판단해 직접 설치합니다. 번들이나 자기 shrinkwrap을 가진 패키지가 트리에 있는 프로젝트도 이 명령으로는 설치하지 않습니다. 이 조건들은 이 명령에만 있고 일반 검사의 결과, 보고서 형식, 캐시 키는 그대로입니다.
 - Windows PowerShell 5.1은 `&` 뒤의 경로를 와일드카드로 찾습니다. depbee 설치 경로에 `[`나 `]`가 있으면 거부 메시지의 PowerShell 명령 대신 Bash 도구를 쓰거나 대괄호 없는 경로에 설치합니다.

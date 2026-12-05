@@ -45,8 +45,7 @@ def user_dir() -> Path:
     if configured:
         if not Path(configured).is_absolute():
             raise GuardError(
-                "DEPBEE_CONFIG_DIR must be the absolute path of a folder of yours, not a "
-                "relative one"
+                "DEPBEE_CONFIG_DIR에는 본인 소유 폴더의 절대 경로를 지정하세요."
             )
         return Path(configured)
     home = Path.home()
@@ -176,8 +175,8 @@ def load() -> dict | None:
     except FileNotFoundError:
         return None
     except OSError as exc:
-        raise GuardError(f"depbee settings cannot be read ({type(exc).__name__}): {file}") from exc
-    invalid = f"depbee settings are not valid, run depbee setup again: {file}"
+        raise GuardError(f"depbee 설정 파일을 읽을 수 없습니다: {file}") from exc
+    invalid = f"depbee 설정 파일의 형식이 올바르지 않습니다. depbee setup을 다시 실행하세요: {file}"
     if len(raw) > MAX_BYTES:
         raise GuardError(invalid)
     try:
@@ -205,8 +204,8 @@ def save(assets_dir: Path, model_dir: Path | None, known_malicious_dir: Path | N
         write_atomic(file, json.dumps(settings, ensure_ascii=True, indent=2) + "\n")
     except (RuntimeError, OSError) as exc:
         raise GuardError(
-            f"depbee settings cannot be saved ({type(exc).__name__}); without a home folder, "
-            "set DEPBEE_CONFIG_DIR to the absolute path of a folder of yours"
+            "depbee 설정을 저장하지 못했습니다. 홈 폴더가 없으면 DEPBEE_CONFIG_DIR에 "
+            "본인 소유 폴더의 절대 경로를 지정하세요."
         ) from exc
     return {**settings, "path": str(file)}
 
@@ -218,5 +217,5 @@ def clear() -> bool:
     except (FileNotFoundError, RuntimeError):
         return False
     except OSError as exc:
-        raise GuardError(f"depbee settings cannot be removed ({type(exc).__name__})") from exc
+        raise GuardError("depbee 설정 파일을 지울 수 없습니다. 폴더 권한을 확인하세요.") from exc
     return True

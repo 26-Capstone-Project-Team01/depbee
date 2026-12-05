@@ -53,70 +53,113 @@ def run(argv, stream, colors=True, columns=100):
 
 
 class StartScreenTests(unittest.TestCase):
-    def test_no_arguments_show_the_start_screen_and_still_exit_2(self):
-        code, out, err = run([], io.StringIO())
-        self.assertEqual((code, err), (2, ""))  # nothing was checked: never a pass
-        lines = out.splitlines()
-        self.assertEqual(lines[:3], [f"depbee {__version__}", *terminal.TAGLINE])
-        for command, text in terminal.GUIDE:
-            self.assertIn(f"{command}  ", out)
-            self.assertIn(text, out)
-        self.assertEqual(lines[-3:], list(terminal.GUIDE_END))
-        for stamp in terminal.STAMP:  # a pipe or a file gets no bee and no color
-            self.assertNotIn(stamp, out)
-        self.assertNotIn("\x1b", out)
-
-    def test_an_interactive_terminal_gets_the_stamp_and_colors_only_if_it_takes_them(self):
-        code, out, _ = run([], Terminal())
-        top, middle, bottom = out.splitlines()[:3]
-        self.assertEqual(code, 2)
-        self.assertEqual([ANSI.sub("", line) for line in (top, middle, bottom)], [
-            terminal.STAMP[0], f"{terminal.STAMP[1]}  depbee {__version__}", terminal.STAMP[2]])  # fmt: skip
-        self.assertTrue(top.startswith("\x1b[33m") and top.endswith("\x1b[0m"))
-        _, plain, _ = run([], Terminal(), colors=False)
-        self.assertEqual(plain, ANSI.sub("", out))  # the same screen without the colors
-        self.assertTrue(all(ord(c) < 128 for line in terminal.STAMP for c in line))
+    def test_boxed_guide_and_korean_warning_on_stdout(self):
+        for columns in (100, 80, 40, 28, 20):
+            for stream in (Terminal, io.StringIO):
+                with self.subTest(columns=columns, stream=stream):
+                    code, plain, err = run([], stream(), colors=False, columns=columns)
+                    self.assertEqual((code, err), (2, ""))
+                    self.assertNotIn("\x1b", plain)
+                    lines = plain.splitlines()
+                    self.assertEqual(lines[0], lines[-1])
+                    self.assertTrue(lines[0].startswith("+-"))
+                    self.assertLess(len(lines[0]), columns)
+                    self.assertTrue(all(terminal._width(line) == len(lines[0]) for line in lines))
+                    self.assertTrue(
+                        all(line.startswith("| ") and line.endswith(" |") for line in lines[1:-1])
+                    )
+                    content = " ".join(" ".join(line[2:-2].split()) for line in lines[1:-1])
+                    self.assertIn(f"depbee {__version__}", content)
+                    self.assertIn(terminal.TAGLINE, content)
+                    self.assertIn(terminal.GUIDE_WARNING, content)
+                    self.assertNotIn("종료 코드", content)
+                    self.assertEqual(terminal.STAMP[0] in plain, stream is Terminal)
+                    if columns >= 40:
+                        for command, _ in terminal.GUIDE:
+                            self.assertIn(command, plain)
+                    _, color, _ = run([], stream(), columns=columns)
+                    self.assertEqual(ANSI.sub("", color), plain)
+                    red = re.findall(r"\x1b\[1;31m(.*?)\x1b\[0m", color)
+                    self.assertEqual(
+                        " ".join(red), terminal.GUIDE_WARNING if stream is Terminal else ""
+                    )
 
     def test_colors_follow_no_color_and_dumb_terminals(self):
         stream = Terminal()
         with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
             self.assertIs(terminal.painter(stream), terminal.plain)
+            with contextlib.redirect_stdout(stream):
+                self.assertEqual(main([]), 2)
+            self.assertNotIn("\x1b", stream.getvalue())
+            self.assertIn(terminal.GUIDE_WARNING, stream.getvalue())
         with mock.patch.dict(os.environ, {"TERM": "dumb"}):
             os.environ.pop("NO_COLOR", None)
             self.assertIs(terminal.painter(stream), terminal.plain)
-        self.assertIs(terminal.painter(io.StringIO()), terminal.plain)  # not a terminal
+        self.assertIs(terminal.painter(io.StringIO()), terminal.plain)
         closed = io.StringIO()
-        closed.close()  # its isatty() raises
+        closed.close()
         self.assertFalse(terminal.interactive(closed))
         self.assertFalse(terminal.interactive(object()))
 
-    def test_the_guide_fits_the_width_or_puts_descriptions_under_commands(self):
-        for columns, beside in ((80, True), (120, True), (60, False), (30, False)):
-            with self.subTest(columns=columns):
-                size = os.terminal_size((columns, 24))
-                with mock.patch("shutil.get_terminal_size", return_value=size):
-                    rows = terminal.guide()[1 : -len(terminal.GUIDE_END) - 1]
-                self.assertEqual(len(rows), len(terminal.GUIDE) * (1 if beside else 2))
-                if beside or columns >= 60:
-                    self.assertLess(max(map(terminal._width, rows)), columns)
-        self.assertEqual(terminal._width("가나 ab"), 7)  # a Korean character takes two columns
+    def test_each_help_lists_commands_and_describes_the_options_in_korean(self):
+        commands = "plan scan check update setup guard mcp dashboard".split()
+        paths = [[], *([cmd] for cmd in commands)]
+        paths.extend(["guard", action] for action in ("ci", "enable", "disable", "status"))
+        for path in paths:
+            with self.subTest(path=path):
+                code, out, err = run([*path, "--help"], io.StringIO())
+                self.assertEqual((code, err), (0, ""))
+                self.assertTrue(out.startswith("사용법: " + " ".join(["depbee", *path])))
+                self.assertRegex(out, r"--help\s+이 도움말을 표시합니다")
+                self.assertNotRegex(out, r"usage:|options:|positional arguments|show this help")
+                if not path:
+                    for cmd in commands:
+                        self.assertRegex(out, rf"(?m)^  {cmd}\s+\S")
+                    self.assertNotIn("{plan,scan", out)
+                    self.assertIn(terminal.TAGLINE, out)
+                if path == ["scan"]:
+                    self.assertIn("--analysis", out)
+                    self.assertIn("--known-only", out)
+                    self.assertNotIn("--extract", out)
+        _, help_text, _ = run(["--help"], Terminal(), columns=38)
+        _, start, _ = run([], Terminal(), columns=38)
+        self.assertIn(start.rstrip(), help_text)
+        self.assertTrue(
+            all(terminal._width(line) < 38 for line in ANSI.sub("", help_text).splitlines())
+        )
 
-    def test_help_starts_like_the_start_screen_and_lists_every_command(self):
-        code, out, _ = run(["--help"], io.StringIO())
-        self.assertEqual(code, 0)
-        self.assertTrue(out.startswith("usage: depbee "))
-        self.assertIn("\n".join([f"depbee {__version__}", *terminal.TAGLINE]), out)
-        self.assertIn("{plan,scan,check,update,setup,guard,mcp,dashboard}", out)
-        self.assertTrue(out.rstrip("\n").endswith("\n".join(terminal.GUIDE_END)))
-        _, stamped, _ = run(["--help"], Terminal(), colors=False)
-        self.assertIn("\n".join(terminal.STAMP[:1]), stamped)
-        _, dashboard, _ = run(["dashboard", "--help"], io.StringIO())
-        for option in ("--background", "--status", "--stop", "--port"):
-            self.assertIn(option, dashboard)
-        _, scan_help, _ = run(["scan", "--help"], io.StringIO())
-        self.assertIn("--known-only", scan_help)
-        self.assertIn("--analysis", scan_help)
-        self.assertNotIn("--extract", scan_help)
+    def test_argument_errors_keep_exit_2_and_offer_the_relevant_help(self):
+        for argv, expected in (
+            (["unknown"], "알 수 없는 명령 'unknown'"),
+            (["guard", "bad"], "알 수 없는 명령 'bad'"),
+            (["scan"], "필수 인자를 입력하세요: PROJECT"),
+            (["--wat"], "필수 인자를 입력하세요"),
+            (["scan", ".", "--wat"], "알 수 없는 인자: --wat"),
+            (["dashboard", "--port"], "--port 뒤에 값을 입력하세요"),
+            (["dashboard", "--port", "x"], "--port에는 정수를 입력하세요"),
+            (["dashboard", "--s"], "옵션 이름을 더 길게"),
+            (["dashboard", "--background=yes"], "--background 옵션에는 값을 지정할 수 없습니다"),
+            (["scan", ".", "--base-lock", "x", "--base-ref", "x"], "함께 사용할 수 없습니다"),
+            (["scan", ".", "--format", "other"], "가능한 값:"),
+        ):
+            with self.subTest(argv=argv):
+                code, out, err = run(argv, io.StringIO())
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn(expected, err)
+                self.assertIn("도움말: depbee", err)
+                self.assertNotIn("error:", err)
+
+    def test_unknown_parser_diagnostic_uses_a_korean_fallback(self):
+        from depbee.cli import _parser
+
+        with (
+            contextlib.redirect_stderr(io.StringIO()) as err,
+            self.assertRaises(SystemExit) as stop,
+        ):
+            _parser().error("synthetic internal diagnostic")
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn("입력한 명령이나 옵션의 형식을 확인하세요.", err.getvalue())
+        self.assertNotIn("synthetic", err.getvalue())
 
 
 class ReportScreenTests(FormatFixture):
@@ -124,14 +167,15 @@ class ReportScreenTests(FormatFixture):
         with mock.patch("depbee.cli.scan_project", return_value=copy.deepcopy(report)):
             return run(["scan", str(self.project), *extra], stream, **options)
 
-    def test_a_pipe_or_file_gets_the_text_as_it_always_was(self):
+    def test_a_pipe_or_file_gets_a_project_boundary_and_plain_report(self):
+        boundary = f"--- 프로젝트: {self.project} ---\n"
         for label, report in self.cases().items():
             with self.subTest(label):
                 code, out, err = self.scan_cli(report, io.StringIO())
                 self.assertEqual((code, err), (report["exit_code"], ""))
-                self.assertEqual(out, capture(_print_text, report))
+                self.assertEqual(out, boundary + capture(_print_text, report))
         example = json.loads((EXAMPLES / "05-detectors-not-configured.json").read_text("utf-8"))
-        self.assertEqual(self.scan_cli(example, io.StringIO())[1], EXAMPLE_05_TEXT)
+        self.assertEqual(self.scan_cli(example, io.StringIO())[1], boundary + EXAMPLE_05_TEXT)
 
     def test_a_terminal_gets_the_stamp_the_steps_and_the_results_in_the_same_words(self):
         report = self.cases()["mixed"]
@@ -148,32 +192,30 @@ class ReportScreenTests(FormatFixture):
                 # No color support: the words alone (the verdict's colored end space aside).
                 colored = [line.rstrip() for line in ANSI.sub("", out).splitlines()]
                 self.assertEqual(plain.splitlines(), colored)
-                # The stamp with the title and the verdict on its color, the exit code by the legs;
-                # where the verdict does not fit beside the title, under the stamp, broken at
-                # spaces where it does not fit there either.
-                code_line = f" {legs}".ljust(len(f" {bee}  ")) + "종료 코드 2"  # under the title
-                top = [f" {wings}", f" {bee}  {terminal.REPORT_TITLE}", code_line]
+                top = [f" {wings}", f" {bee}  {terminal.REPORT_TITLE}", f" {legs}"]
                 parts = ["보류(완료하지 못한 항목", "있음)"] if columns == 30 else [verdict]
                 if columns == 100:
                     top[1] += f"  {verdict}"
                 else:
                     top += [f"   {part}" for part in parts]
-                self.assertEqual(plain.splitlines()[: len(top) + 2], ["", *top, ""])
+                boundary = f"--- 프로젝트: {self.project} ---"
+                self.assertEqual(plain.splitlines()[: len(top) + 3], [boundary, "", *top, ""])
+                self.assertNotIn("종료 코드", plain)
                 for part in parts:
                     self.assertIn(f"\x1b[30;43m {part} \x1b[0m", out)
                 # Then numbered steps with the plain text's facts, then its notices, each line
                 # within the width but for a single word wider than it (left whole to copy).
-                screen = plain.partition("\n\n  [")[0]
-                for line in screen.splitlines():
+                screen = plain.partition("\n\n  [위험]")[0]
+                for line in screen.splitlines()[1:]:
                     self.assertTrue(
                         terminal._width(line) < columns or " " not in line.strip(), line
                     )
                 # A notice's emphasis keeps its color on every line it is broken onto.
-                lit = re.findall(r"\x1b\[1;31m(.*?)\x1b\[0m", out.partition("\n\n  [")[0])
+                lit = re.findall(r"\x1b\[1;31m(.*?)\x1b\[0m", out.partition("\n\n  [\x1b[1;31m위험")[0])
                 self.assertEqual(" ".join(lit), notices[0].partition(".")[0] + ".")
                 rest = " ".join(screen.split())
-                for part in ("1. 범위", scope.removeprefix("범위: "), "2. 탐지기", model, known,
-                             rules, "3. 판정", summary, *(f"- {notice}" for notice in notices)):  # fmt: skip
+                for part in (summary, "1. 범위", scope.removeprefix("범위: "), "2. 탐지기", model,
+                             known, rules, *(f"- {notice}" for notice in notices)):  # fmt: skip
                     self.assertIn(part, rest)
                     rest = rest.partition(part)[2]
                 # Each result as in the plain text, indented under the steps.
@@ -225,6 +267,47 @@ class ReportScreenTests(FormatFixture):
         _, out, _ = self.scan_cli(report, Terminal(), "--format", "markdown")
         self.assertEqual(out, capture(_print_markdown, report))
 
+    def test_final_lockfile_refusal_is_distinct_from_the_changed_package_report(self):
+        report = self.scan_with(0.1)
+        hits = [
+            {"name": "kept", "version": "1.0.0", "location": f"node_modules/p{i}/node_modules/kept",
+             "matches": [{"advisory_id": f"SYNTH-{j}"} for j in range(4)]} for i in range(12)
+        ]
+        inventory = {
+            "detector": {"source": "Synthetic index", "list_as_of": "2026-01-01"},
+            "checked_at": "2026-12-01", "hits": hits,
+            "counts": {"locations": 15, "checked": 13, "hit": 12, "unchecked": 1, "failed": 1},
+        }
+        apply = {
+            "mode": "install", "outcome": "refused", "reason": "known_malicious_hit", "error": None,
+            "install_known": inventory, "blocked": [{"location": h["location"]} for h in hits],
+            "confirmation_required": [], "confirmed": False, "files": [], "backup": None,
+            "npm_version": None, "npm_ci_exit_code": None, "notices": [],
+        }
+        result = {"preview": dict(PREVIEW), "report": report, "apply": apply}
+        with mock.patch("depbee.cli.apply_update", return_value=result), mock.patch("depbee.cli._record"):
+            for fmt in ("text", "markdown", "json"):
+                code, out, _ = run(["update", "--apply", "install", "--format", fmt], io.StringIO())
+                self.assertEqual(code, 1)  # final-lockfile risk despite a passing change report
+                if fmt == "json":
+                    self.assertEqual(json.loads(out)["apply"], apply)
+                else:
+                    self.assertIn("최종 lockfile", out)
+                    for field in ("kept", "1.0.0", "node_modules/p0/node_modules/kept", "SYNTH-0",
+                                  "Synthetic index", "2026-01-01", "2026-12-01", "외 2개 위치", "외 1건"):
+                        self.assertIn(field, out)
+                    self.assertNotIn("node_modules/p10/node_modules/kept", out)
+                    self.assertNotIn("SYNTH-3", out)
+                    self.assertNotIn("기지 악성 기록 일치로 거부한 항목", out)
+                    self.assertIn("제거하거나 교체", out)
+
+            del apply["install_known"]
+            apply.update(blocked=[], reason="known_index_unavailable", error="unreadable index")
+            code, out, _ = run(["update", "--apply", "install"], io.StringIO())
+            self.assertEqual(code, 2)
+            self.assertIn("색인 경로와 읽기 권한", out)
+            self.assertIn("오류: unreadable index", out)
+
     def test_plan_keeps_stdout_for_the_json_and_hints_on_stderr_of_a_terminal(self):
         argv = ["plan", str(self.project), "--base-lock", str(self.base)]
         code, piped, err = run(argv, io.StringIO())
@@ -243,7 +326,7 @@ class ReportScreenTests(FormatFixture):
             _, piped, _ = run(["update", "--project", str(self.project)], io.StringIO())
         self.assertEqual(code, 0)
         preview = _preview_lines(PREVIEW, _clean)
-        self.assertEqual(piped, "\n".join(["depbee 업데이트 미리보기", *preview, "", ""])
+        self.assertEqual(piped, "\n".join([f"--- 프로젝트: {self.project} ---", "depbee 업데이트 미리보기", *preview, "", ""])
                          + capture(_print_text, report))  # fmt: skip
         # One stamp over the preview and the report; the preview is the first step.
         plain = ANSI.sub("", out)
@@ -251,7 +334,7 @@ class ReportScreenTests(FormatFixture):
         self.assertIn("\x1b[30;42m 통과 \x1b[0m", out)
         self.assertNotIn("depbee 업데이트 미리보기", plain)
         rest = " ".join(plain.split())
-        for part in ("1. 미리보기", *preview, "2. 범위", "3. 탐지기", "4. 판정"):
+        for part in ("[요약] 바뀐 의존성", "1. 미리보기", *preview, "2. 범위", "3. 탐지기"):
             self.assertIn(part, rest)
             rest = rest.partition(part)[2]
         steps = " ".join(plain.partition(f"\n{terminal.NEXT_TITLE}\n")[2].split())
@@ -270,8 +353,7 @@ class ReportScreenTests(FormatFixture):
                                Terminal())  # fmt: skip
         self.assertEqual(code, 2)  # refused with a passing report: the apply did not happen
         self.assertIn("depbee 업데이트 반영: \x1b[1;33m반영하지 않음\x1b[0m\n", out)
-        # The exit code by the stamp is the command's own: the apply did not happen.
-        self.assertIn(f"{terminal.STAMP[2]}\x1b[0m    \x1b[2m종료 코드 2\x1b[0m\n", out)
+        self.assertNotIn("종료 코드", out)
         self.assertNotIn("--apply lockfile을", ANSI.sub("", out))  # an apply was already asked
 
 
@@ -315,7 +397,8 @@ class NextStepTests(FormatFixture):
         # As typed in a terminal: the report, and no step that speaks of installing.
         code, out, err = run(["scan", str(self.project), "--base-lock", str(self.base)],
                              Terminal(), colors=False)  # fmt: skip
-        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(code, 0)
+        self.assertIn("모델 점수 계산 건너뜀", err)
         self.assertIn("[삭제] example@1.0.0", out)
         self.assertNotIn("설치는 검사한 버전 그대로", " ".join(out.split()))
 
@@ -414,50 +497,32 @@ class LaunchTests(unittest.TestCase):
                 terminal.launch(stream, "foreground", URL, pause=waits.append)
             self.assertEqual((stream.getvalue(), len(waits)), (still, 7))
 
-    def test_each_start_lists_its_own_steps_in_order_under_the_address_then_what_to_do(self):
-        for kind, has, lacks in (
-            ("foreground", ("1. 포트 열기  127.0.0.1:18765", "Ctrl+C"), ("--stop", "--status")),
-            ("started", ("터미널을 닫아도 계속 실행", "--status", "--stop"), ("Ctrl+C",)),
-            ("running", ("이미 백그라운드에서 실행 중", "--stop"), ("Ctrl+C", "--status")),
+    def test_each_start_lists_its_numbered_instructions_under_the_address(self):
+        for kind, notes in (
+            ("foreground", ("브라우저에서 위 주소를 여세요.", "이 터미널에서 실행 중 (포그라운드)",
+                            "종료: Ctrl+C")),
+            ("started", ("브라우저에서 위 주소를 여세요.", "백그라운드 시작 (터미널을 닫아도 계속 실행)",
+                         "주소 다시 보기: depbee dashboard --status", "종료: depbee dashboard --stop")),
+            ("running", ("이미 백그라운드에서 실행 중", "브라우저에서 위 주소를 여세요.",
+                         "옵션을 바꾸려면 depbee dashboard --stop 뒤에 다시 시작하세요.")),
         ):
-            for columns in (100, 52, 40):  # with the trail, without it, steps under their names
+            for columns in (100, 52, 40, 28):
                 with self.subTest(kind=kind, columns=columns):
                     out, _ = launched(kind, columns=columns, colors=False)
-                    steps, notes = terminal.LAUNCH[kind]
-                    lines = out.splitlines()
-                    self.assertLess(max(map(terminal._width, lines)), columns)
-                    # In reading order: the bee, the address, each step as it was done with
-                    # what is known of it, then what to do next.
-                    host = URL.removeprefix("http://").rstrip("/")
-                    parts = [terminal.STAMP[1].strip(), URL]
-                    for number, (label, detail) in enumerate(steps, 1):
-                        parts += [f"\n  {number}. {label}", detail.format(address=host)]
-                    rest = out
-                    for part in [*parts, "\n\n  - "]:
-                        self.assertIn(part, rest)
-                        rest = rest.partition(part)[2]
-                    told = out.rpartition("\n\n")[2].splitlines()
-                    self.assertEqual(" ".join(line[4:] for line in told), " ".join(notes))
-                    self.assertEqual(sum(line.startswith("  - ") for line in told), len(notes))
-                    if columns == 100:
-                        for word in has:
-                            self.assertIn(word, out)
-                    for word in (*lacks, "PID", chr(0x2014)):  # no process ID, no em dash
-                        self.assertNotIn(word, out)
-                    # The only numbers are the address and the steps' own: no version, no PID.
-                    self.assertEqual(re.findall(r"\d+", out.replace(host, "")),
-                                     [str(number + 1) for number in range(len(steps))])  # fmt: skip
-                    # ASCII and Korean only: a Korean Windows console's code page takes it all.
-                    self.assertTrue(all(ord(c) < 128 or "가" <= c <= "힣" for c in out))
+                    self.assertLess(max(map(terminal._width, out.splitlines())), columns)
+                    art, instructions = out.split("\n\n  [depbee 대시보드]\n")
+                    self.assertIn(terminal.STAMP[1], art)
+                    self.assertEqual(art.count(URL), 1)
+                    self.assertEqual(instructions.replace("\n     ", " ").splitlines(),
+                                     [f"  {i}. {s}" for i, s in enumerate(notes, 1)])
                     out.encode("cp949")
         # The address as it is, whatever the port (--port): shorter here, so the trail still fits.
         out, _ = launched("foreground", columns=51, colors=False, url="http://127.0.0.1:80/")
         self.assertIn(
             f"{terminal.TRAIL}  {terminal.STAMP[1].strip()}     http://127.0.0.1:80/\n", out
         )
-        self.assertIn("  1. 포트 열기  127.0.0.1:80\n", out)
 
-    def test_a_narrow_terminal_gets_the_title_beside_the_bee_and_the_address_under_it(self):
+    def test_a_narrow_terminal_gets_the_bee_then_the_address_and_instructions(self):
         wings, bee, legs = terminal.STAMP
         wide = len(f" {bee}  {terminal.TRAIL}   {URL} ")
         for columns, trail in ((wide + 1, True), (wide, False), (40, False), (31, False)):
@@ -471,19 +536,21 @@ class LaunchTests(unittest.TestCase):
                 for line in text.split("\r\x1b[2A")[-1].splitlines():
                     self.assertLess(terminal._width(line), columns, line)
         stacked = ANSI.sub("", launched("started", columns=40)[0]).splitlines()
-        self.assertEqual(stacked[:12], [
-            "", f" {wings}", f" {bee}  {terminal.LAUNCH_TITLE}", f" {legs}", f"   {URL} ", "",
-            "  1. 실행 여부 확인", "     실행 중인 대시보드 없음",
-            "  2. 백그라운드 시작", "     터미널을 닫아도 계속 실행",
-            "  3. 응답 확인", "     준비 완료",
+        self.assertEqual(stacked[:8], [
+            "", f" {wings}", f" {bee}", f" {legs}", f"   {URL} ", "",
+            "  [depbee 대시보드]", "  1. 브라우저에서 위 주소를 여세요.",
         ])  # fmt: skip
 
     def test_a_background_start_is_drawn_on_a_terminal_and_plain_in_a_pipe(self):
         from depbee import cli
         from depbee.dashboard import lifecycle
 
-        for started, kind, plain in ((True, "started", cli.BACKGROUND_STARTED),
-                                     (False, "running", cli.BACKGROUND_RUNNING)):  # fmt: skip
+        for started, kind, plain in (
+            (True, "started", "백그라운드에서 실행 중입니다.\n이 주소를 브라우저에서 여세요.\n"
+             "주소를 다시 보려면 depbee dashboard --status, 종료하려면 depbee dashboard --stop을 실행하세요."),
+            (False, "running", "이미 백그라운드에서 실행 중이어서 새로 시작하지 않았습니다.\n"
+             "옵션을 바꿔 다시 시작하려면 depbee dashboard --stop 뒤에 실행하세요."),
+        ):
             with self.subTest(started=started), \
                     mock.patch.object(lifecycle, "start", return_value=({"url": URL}, started)), \
                     mock.patch.object(cli, "_warn_shared"), \
@@ -491,7 +558,7 @@ class LaunchTests(unittest.TestCase):
                 code, out, err = run(["dashboard", "--background"], Terminal(), colors=False)
                 self.assertEqual((code, err, out), (0, "", launched(kind, colors=False)[0]))
                 code, out, err = run(["dashboard", "--background"], io.StringIO())
-                self.assertEqual((code, out, err), (0, f"{URL}\n{plain}\n", ""))
+                self.assertEqual((code, out, err), (0, f"{URL}\n\n{plain}\n", ""))
 
     @unittest.skipUnless(WEB, "web extra ([web]) not installed; serve() is not tested here")
     def test_a_foreground_start_is_drawn_on_a_terminal_and_ctrl_c_ends_it_in_one_line(self):

@@ -293,6 +293,7 @@ class DecisionTests(Fixture):
         reason = self.decide("npm install lodash@4.17.21")
         self.assertIn("npm install lodash@4.17.21 --package-lock-only --ignore-scripts", reason)
         self.assertIn("scan_lockfile", reason)
+        self.assertIn("최종 lockfile에 남은 기지 악성 버전", reason)
         self.assertIn(guard.guard_command(str(self.project), False), reason)
         self.assertIn(guard.CLOSING, reason)
         shell = self.decide("npm ci", "PowerShell")
@@ -520,10 +521,19 @@ class SettingsTests(Fixture):
         self.assertTrue(os.path.isabs(handler["command"]))
         (backup,) = self.backups()
         self.assertEqual(backup.read_bytes(), original)
+        self.assertIn(f"\n\n이전 파일은 사용자 전용 폴더에 백업했습니다: {backup}\n", out)
+        self.assertIn(f"되돌리려면 그 파일을 {self.settings}에 복사합니다.", out)
         self.assertEqual(self.leftovers(), [])
 
     def test_enable_creates_a_missing_file_and_is_idempotent(self):
-        self.assertEqual(self.cli("enable", str(self.settings))[0], 0)
+        code, out, err = self.cli("enable", str(self.settings))
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out.splitlines(), [
+            f"설정 파일: {self.settings}", "", "[설치 가드 설정 저장 완료]",
+            "depbee 설치 가드 훅을 추가했습니다. 다른 설정과 훅은 그대로입니다.",
+            "Claude Code가 변경된 설정을 다시 읽습니다. /hooks에서 확인하세요.",
+            "onFailure를 사용하려면 Claude Code 2.1.295 이상이 필요합니다.",
+        ])
         first = self.settings.read_bytes()
         self.assertEqual(json.loads(first), {"hooks": {"PreToolUse": [
             {"matcher": "Bash|PowerShell", "hooks": [self.ours()]}]}})  # fmt: skip
@@ -531,6 +541,7 @@ class SettingsTests(Fixture):
         code, out, _ = self.cli("enable", str(self.settings))
         self.assertEqual((code, self.settings.read_bytes(), self.backups()), (0, first, []))
         self.assertIn("바꿀 것이 없습니다", out)
+        self.assertNotIn("저장 완료", out)
 
     def test_a_path_that_only_leads_to_this_python_is_not_taken_for_it(self):
         # This depbee's Python is a stand-in path of the test run, so no real install is read.
@@ -616,6 +627,7 @@ class SettingsTests(Fixture):
                 code, out, _ = self.cli("enable", str(self.settings))
                 self.assertEqual(code, 0, out)
                 self.assertIn("자동으로 지우지 않음", out)
+                self.assertIn("복사합니다.\n\n  주의:", out)
                 groups = json.loads(self.settings.read_text("utf-8"))["hooks"]["PreToolUse"]
                 self.assertEqual(groups, [ORCA, mixed, {"matcher": "Bash|PowerShell",
                                                         "hooks": [self.ours()]}])  # fmt: skip
@@ -707,14 +719,16 @@ class SettingsTests(Fixture):
         self.write(self.settings, SETTINGS)
         original = self.settings.read_bytes()
         with mock.patch("depbee.guard.os.replace", side_effect=OSError("disk full")):
-            code, _, _ = self.cli("enable", str(self.settings))
+            code, out, _ = self.cli("enable", str(self.settings))
+        self.assertNotIn("저장 완료", out)
         self.assertEqual((code, self.settings.read_bytes(), self.leftovers()), (2, original, []))
 
     def test_enable_writes_nothing_when_the_self_test_fails(self):
         self.write(self.settings, SETTINGS)
         original = self.settings.read_bytes()
         with mock.patch("depbee.guard.self_test", return_value="exit 1"):
-            code, _, err = self.cli("enable", str(self.settings))
+            code, out, err = self.cli("enable", str(self.settings))
+        self.assertNotIn("저장 완료", out)
         self.assertEqual((code, self.settings.read_bytes(), self.backups()), (2, original, []))
         self.assertIn("nothing was written", err)
 
@@ -931,6 +945,24 @@ class InstallCheckedTests(ApplyFixture):
         for name, data in self.original.items():  # depbee wrote nothing in the project
             self.assertEqual((self.upd / name).read_bytes(), data, name)
         self.assertEqual(result["apply"]["files"], [])
+
+    def test_guard_ci_refuses_retained_hits_beside_a_passing_update(self):
+        locations = self.retain_two_locations()
+        self.original["package-lock.json"] = self.head.read_bytes()
+        (self.upd / "package-lock.json").write_bytes(self.original["package-lock.json"])
+        self.verdict([PASS], 0)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main(["guard", "ci", str(self.upd), "--format", "json"]), 1)
+        result = json.loads(out.getvalue())
+        self.assertEqual(result["report"]["exit_code"], 0)
+        apply = result["apply"]
+        self.assertEqual((apply["outcome"], apply["reason"]), ("refused", "known_malicious_hit"))
+        self.assertEqual([hit["location"] for hit in apply["install_known"]["hits"]], locations)
+        self.assertFalse(apply["npm_ci_started"])
+        self.assertEqual(self.calls, [])
+        self.assert_not_installed()
+        self.assertFalse(self.backups.exists())
 
     def test_no_change_is_not_a_pass(self):
         (self.upd / "package-lock.json").write_bytes(self.base.read_bytes())
@@ -1396,15 +1428,26 @@ class InstallCheckedTests(ApplyFixture):
         self.assertIn("변경 0건은 통과가 아닙니다", out)
         (self.upd / "package-lock.json").write_bytes(self.original["package-lock.json"])
         self.verdict([PASS], 0)
-        code, out, _ = cli()
+        code, out, err = cli()
         self.assertEqual(code, 0, out)
         self.assertIn("depbee 검사 후 설치: 설치함", out)
-        code, out, _ = cli("--format", "json")
+        self.assertIn("npm ci 성공", out)
+        self.assertNotIn("종료 코드", out)
+        self.assertIn(f"--- 프로젝트: {self.upd} ---", out)
+        self.assertIn("[요약] 바뀐 의존성 1개: 위험 0, 통과 1, 보류 0", out)
+        self.assertIn("검사한 파일로 npm ci 실행 준비", err)
+        code, out, err = cli("--format", "json")
         self.assertEqual((code, sorted(json.loads(out))), (0, ["apply", "report"]))
+        self.assertEqual(json.loads(out)["apply"]["npm_ci_exit_code"], 0)
+        self.assertEqual(err, "")
         self.npm_ci = lambda project: (1, b"", b"")
         code, out, _ = cli()
         self.assertEqual(code, 2)
         self.assertIn("node_modules는 중간 상태일 수 있습니다", out)
+        self.assertIn("npm ci 실패", out)
+        self.assertNotIn("npm ci 종료 코드", out)
+        code, out, err = cli("--format", "json")
+        self.assertEqual((code, json.loads(out)["apply"]["npm_ci_exit_code"], err), (2, 1, ""))
         self.npm_ci = lambda project: (0, b"", b"")
         self.verdict([{"status": "flagged", "reason": None, "ml": "hit", "known": "not_hit"}], 1)
         code, out, _ = cli()

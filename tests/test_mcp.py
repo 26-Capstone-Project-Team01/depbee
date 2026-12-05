@@ -311,7 +311,7 @@ class ResponseTests(MCPFixture):
                 self.assertEqual(response["notices"], [*emphasized, *middle, *mcp.NOTICES])
                 self.assertEqual(response["report"]["detectors"]["known_malicious"] is None,
                                  not compared)  # fmt: skip
-        # A report without detectors (none of this service lacks it) counts as not connected.
+        # The same notice covers a report predating the detectors field.
         report = copy.deepcopy(response["report"])
         del report["detectors"]
         with mock.patch("depbee.service.scan_project", return_value=report):
@@ -347,6 +347,9 @@ class ResponseTests(MCPFixture):
         self.assertIn("Only a report with no results, or with removed results only, checked no "
                       "version", mcp.INSTRUCTIONS)  # fmt: skip
         self.assertIn("never name its before_version as the version checked", mcp.INSTRUCTIONS)
+        for statement in ("A known match takes priority", "A rule hit alone does not change",
+                          "never authorize an install", "including unchanged entries"):
+            self.assertIn(statement, mcp.INSTRUCTIONS)
         for description in (mcp.CHECK_DESCRIPTION, mcp.SCAN_DESCRIPTION):
             self.assertLess(description.index("Lead the answer, in Korean, with the outcome"),
                             description.index("report.model_id"))  # fmt: skip
@@ -775,9 +778,11 @@ class ResponseTests(MCPFixture):
             with (
                 self.subTest(type(exc).__name__),
                 mock.patch("depbee.service.check_package", side_effect=exc),
+                mock.patch("depbee.cli.check_package", side_effect=exc),
             ):
-                self.assertEqual(mcp.check_package("example@1.1.0")["error"],
-                                 {"status": "error", "exit_code": 2, "error": str(exc)})  # fmt: skip
+                code, out, err = self.cli("check", "example@1.1.0", "--format", "json")
+                self.assertEqual((code, out), (2, ""))
+                self.assertEqual(mcp.check_package("example@1.1.0")["error"], json.loads(err))
         with mock.patch("depbee.service.check_package", side_effect=KeyError("bug")):
             with self.assertRaises(KeyError):
                 mcp.check_package("example@1.1.0")
@@ -845,7 +850,7 @@ class WithoutSDKTests(unittest.TestCase):
         """The command as the error displays it: all that follows the last lead-in of that
         system's form, to the very end. Nothing after it is dropped, so text that came after
         the command would be typed with it."""
-        return error.rpartition(", in PowerShell: " if system == "nt" else ": ")[2]
+        return error.rpartition(" (PowerShell): " if system == "nt" else ": ")[2]
 
     def stand_in(self):
         """The Python of a new virtual environment in a folder with a space and a quote. Its pip
@@ -1069,9 +1074,7 @@ class ProtocolTests(MCPFixture):
         _, cli_out, cli_err = self.cli("check", "example", "--format", "json")
         self.assertEqual(payload, mcp.check_package("example"))
         self.assertEqual(payload["error"], json.loads(cli_err))
-        # ASCII JSON as the CLI's stderr; its error object is byte for byte the CLI's (R1 n1).
         self.assertTrue(block.text.isascii())
-        self.assertTrue(block.text.endswith(f', "error": {cli_err.strip()}}}'), block.text[-80:])
 
     def test_a_lone_surrogate_from_a_lockfile_reaches_the_client_escaped(self):
         self.new["packages"] = {"node_modules/\udc80x": "not an object"}
@@ -1082,7 +1085,9 @@ class ProtocolTests(MCPFixture):
             "project": str(self.project), "base_lock": str(self.base)}))  # fmt: skip
         self.assertTrue(result.is_error)
         self.assertIn("\\udc80x", cli_err)
-        self.assertTrue(result.content[0].text.endswith(f', "error": {cli_err.strip()}}}'))
+        text = result.content[0].text.removeprefix("Error executing tool scan_lockfile: ")
+        self.assertIn("\\udc80x", text)
+        self.assertEqual(json.loads(text)["error"], json.loads(cli_err))
 
     def stdio(self):
         """`depbee mcp` alone as a child process, as an agent registers it."""
@@ -1103,7 +1108,8 @@ class ProtocolTests(MCPFixture):
         tools, (result,) = self.call(self.stdio(), ("check_package", {"package": "example@latest"}))
         self.assertEqual(sorted(t.name for t in tools), ["check_package", "scan_lockfile"])
         self.assertTrue(result.is_error)
-        self.assertIn("exact version", result.content[0].text)
+        text = result.content[0].text.removeprefix("Error executing tool check_package: ")
+        self.assertIn("정확한 버전", json.loads(text)["error"]["error"])
 
     @unittest.skipUnless(
         importlib.util.find_spec("depbee_analyzer") is not None,

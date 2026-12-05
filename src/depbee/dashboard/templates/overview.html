@@ -14,9 +14,11 @@
 </form></div>
 </header>
 <section class="ov-chart" aria-labelledby="chart-title">
-<div><h2 id="chart-title">최근 검사 분포</h2><p class="ov-total"><b>{{ portfolio|length }}</b> 프로젝트</p>
+<div><h2 id="chart-title">프로젝트별 대표 상태</h2><p class="ov-total"><b>{{ portfolio|length }}</b> 프로젝트</p>
+{% set known = portfolio|selectattr("state", "equalto", "known")|list|length %}
+{% if known %}<p class="ov-known">위험 중 설치 버전 기지 악성 일치 <strong>{{ known }}개</strong></p>{% endif %}
 </div>
-<div class="ov-map" role="group" aria-label="프로젝트별 최근 검사 상태">
+<div class="ov-map" role="group" aria-label="프로젝트별 대표 상태">
 {% for batch in portfolio|batch(4) %}
 <div class="ov-comb-row">{% for row in batch %}
 <a class="ov-map-link {{ row.cell }}" href="/#overview-project-{{ row.id }}" aria-label="{{ row.name }} · {{ row.label }} · 프로젝트 {{ row.id }}" title="{{ row.name }} · {{ row.label }}"><span class="cell {{ row.cell }}" aria-hidden="true"></span><span aria-hidden="true">{{ row.id }}</span></a>
@@ -29,7 +31,7 @@
 </section>
 <div class="ov-head ov-list-title"><h2>등록한 프로젝트 <span>{{ portfolio|length }}개</span></h2><a href="/?manage=1">프로젝트 관리</a></div>
 <div class="ov-ledger">
-<div class="ov-columns" aria-hidden="true"><span>프로젝트</span><span>최근 검사</span><span>검사 시각</span><span>업데이트 후보</span></div>
+<div class="ov-columns" aria-hidden="true"><span>프로젝트</span><span>대표 상태</span><span>근거 시각</span><span>업데이트 후보</span></div>
 {% for row in portfolio %}
 {% set run = row.run %}
 <article class="ov-row" id="overview-project-{{ row.id }}" aria-labelledby="overview-name-{{ row.id }}" tabindex="-1">
@@ -37,14 +39,15 @@
 <span class="ov-path" title="{{ row.path }}">{{ row.path|short }}</span></div></div>
 {% set check = row.inventory if row.state in ("known", "inventory") else none %}
 {% set result_url = "/inventories/" ~ check.evidence_id if check else ("/runs/" ~ run.id if run else none) %}
-<div class="ov-result"><span class="ov-kind">최근 검사</span>
+<div class="ov-result"><span class="ov-kind">대표 상태</span>
 {% if result_url %}<a href="{{ result_url }}" aria-label="{{ row.name }} {{ row.label }}">{% endif %}
 <span class="verdict {{ row.cell }}"><span class="cell {{ row.cell }}" aria-hidden="true"></span>{{ row.label }}</span>
 {% if result_url %}</a>{% endif %}
 {% if check and check.evidence_id != check.id %}<a href="/inventories/{{ check.id }}">최근 대조 · {{ check.label }} ({{ check.created_at|when }})</a>{% endif %}
 {% if row.state == "known" %}<p class="note">{{ snapshot_note }}</p>{% endif %}
+{% if check and run %}<a href="/runs/{{ run.id }}">최근 변경 버전 검사 · {{ run.status }}</a>{% endif %}
 </div>
-<div class="ov-time"><span class="ov-kind">검사 시각</span>{% if row.at %}<time datetime="{{ row.at }}">{{ row.at|when }}</time>{% else %}기록 없음{% endif %}</div>
+<div class="ov-time"><span class="ov-kind">근거 시각</span>{% if row.at %}<time datetime="{{ row.at }}">{{ row.at|when }}</time>{% else %}기록 없음{% endif %}</div>
 <div class="ov-discovery"><span class="ov-kind">업데이트 후보</span>
 {% set registry = row.registry %}
 <a href="/projects/{{ row.id }}/registry"><span class="visually-hidden">{{ row.name }} 업데이트 후보 </span>{% if registry.status == "ready" %}{{ "후보 " ~ registry.candidates|length ~ "개" if registry.candidates else "후보 없음" }}{% elif registry.status == "partial" %}일부 조회 · 후보 {{ registry.candidates|length }}개{% elif registry.status == "error" %}조회 실패{% elif registry.status == "stale" %}다시 조회 필요{% else %}조회 전{% endif %}</a>

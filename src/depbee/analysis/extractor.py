@@ -151,10 +151,10 @@ def _with_this_python(*requirements: str) -> str:
 
         if set("[]`").isdisjoint(python):
             words = " ".join(map(quote, requirements))
-            return f", in PowerShell: & {quote(python)} -m pip install {words}"
+            return f" (PowerShell): & {quote(python)} -m pip install {words}"
         arguments = subprocess.list2cmdline(["-m", "pip", "install", *requirements])
         return (
-            ", in PowerShell: & { $ErrorActionPreference = 'Stop'; "
+            " (PowerShell): & { $ErrorActionPreference = 'Stop'; "
             "$p = [Diagnostics.Process]::Start([Diagnostics.ProcessStartInfo]@{"
             f"FileName = {quote(python)}; Arguments = {quote(arguments)}; UseShellExecute = $false; "
             "WorkingDirectory = $PWD.ProviderPath}); $p.WaitForExit(); "
@@ -163,15 +163,15 @@ def _with_this_python(*requirements: str) -> str:
     return f": {shlex.join([python, '-m', 'pip', 'install', *requirements])}"
 
 
-def _how_to_get_the_analyzer(cause: ImportError) -> str:
+def _how_to_get_the_analyzer() -> str:
     """What a user without depbee-analyzer can do, said for the depbee at hand.
 
     An installed depbee names the public commit its own metadata pins and its own interpreter:
     a command for any folder and any PATH. Only depbee run from a source tree, which has no
-    metadata, is sent to the extra. The command ends the text, the cause before it: all that
+    metadata, is sent to the extra. The command ends the text: all that
     follows the lead can be typed as it is.
     """
-    missing = f"depbee-analyzer is missing ({cause})."
+    missing = "depbee-analyzer를 불러올 수 없습니다."
     try:
         pins = importlib.metadata.requires("depbee") or []
     except importlib.metadata.PackageNotFoundError:
@@ -179,11 +179,11 @@ def _how_to_get_the_analyzer(cause: ImportError) -> str:
     for pin in pins:
         if pin.startswith("depbee-analyzer @"):
             return (
-                f"{missing} Install the commit that this depbee pins into the Python that runs it"
+                f"{missing} 현재 depbee의 Python 환경에 지정된 버전을 설치하세요"
                 + _with_this_python(pin.split(";")[0].strip())
             )
     return (
-        f"{missing} In a depbee checkout, install it into the Python that runs depbee"
+        f"{missing} depbee 소스 폴더에서 현재 Python 환경에 분석기를 설치하세요"
         + _with_this_python(".[extract]")
     )
 
@@ -251,7 +251,7 @@ class FeatureExtractorBackend:
             from depbee_analyzer.extractors.code_context import FEATURE_NAMES, CodeContextExtractor
             from depbee_analyzer.rules.diff_scan import RULESET_VERSION
         except ImportError as exc:
-            raise GuardError(_how_to_get_the_analyzer(exc)) from exc
+            raise GuardError(_how_to_get_the_analyzer()) from exc
         self.errors = (
             FeatureExtractorError,
             registry.RegistryError,
@@ -533,11 +533,11 @@ class ExtractorAnalyzer:
         if name not in self._packuments:
             packument = self.backend.fetch_packument(name)
             if not isinstance(packument, dict):
-                raise GuardError(f"npm registry metadata for {name} is not a JSON object")
+                raise GuardError(f"npm 레지스트리의 {name} 메타데이터가 JSON 객체 형식이어야 합니다.")
             if not isinstance(packument.get("versions"), dict) or not isinstance(
                 packument.get("time"), dict
             ):
-                raise GuardError(f"npm registry metadata for {name} lacks versions or time objects")
+                raise GuardError(f"npm 레지스트리의 {name} 메타데이터에 versions와 time 객체가 필요합니다.")
             self._packuments[name] = packument
         return self._packuments[name]
 
@@ -632,10 +632,6 @@ class ExtractorAnalyzer:
             new_json = packument["versions"][new]
             flow.mark("fetch", "cached", _CACHED_SOURCE)  # the metadata was still read
             flow.mark("extract", "cached", _CACHED)
-            if self.rules:
-                flow.mark("rules", "cached", _CACHED)
-            else:
-                flow.mark("rules", "skipped")
         else:
             features, new_json, found = self.backend.extract(
                 name, baseline.version, new, packument, local
@@ -647,11 +643,19 @@ class ExtractorAnalyzer:
             # The child announced extract and rules as it reached them (bounded.note); whatever
             # it did not announce ended with it.
             flow.mark("fetch", "done")
-            flow.mark("extract", "done")
-            if not self.rules:
-                flow.mark("rules", "skipped")
-            else:
-                flow.mark("rules", "failed" if "error" in found else "done")
+            flow.mark("extract", "done", X1_FAILED if x1_error is not None else None)
+        if not self.rules:
+            flow.mark("rules", "skipped")
+        elif "error" in found:
+            flow.mark("rules", "failed", found["error"])
+        else:
+            checks = found["checks"]
+            failed = sum(check["status"] == "failed" for check in checks)
+            detail = f"{len(checks)}개 중 {failed}개 판정 불가" if failed else ""
+            if cache_hit:
+                detail = f"{_CACHED}, {detail}" if detail else _CACHED
+            state = "failed" if failed else "cached" if cache_hit else "done"
+            flow.mark("rules", state, detail or None)
         old_json = packument["versions"][baseline.version]
         evidence = self._evidence(
             change, baseline, local, old_json, new_json, features, package_input, skipped

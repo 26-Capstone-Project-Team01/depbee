@@ -293,9 +293,9 @@ class LoadTests(IndexDir, unittest.TestCase):
     def test_duplicate_keys(self):
         raw = self.manifest_bytes.decode()
         self.write(self.index_bytes, raw.replace('{"format"', '{"format":"x","format"', 1).encode())
-        self.assert_refused("Duplicate JSON key")
+        self.assert_refused("중복된 키")
         self.write(self.index_bytes.replace(b'{"counts"', b'{"source":"x","counts"', 1))
-        self.assert_refused("Duplicate JSON key")
+        self.assert_refused("중복된 키")
 
     def test_format_and_version(self):
         for key, value in (("format", "other"), ("format_version", 2), ("format_version", "1"),

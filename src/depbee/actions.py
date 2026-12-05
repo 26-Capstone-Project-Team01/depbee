@@ -18,8 +18,8 @@ from pathlib import Path, PurePosixPath
 
 # Known malicious matches always fail; these can be added with the fail-on input.
 FAIL_ON = ("ml-hit", "incomplete")
-ROW_STATUSES = {"flagged", "not_flagged", "incomplete", "removed"}
-SLOT_STATUSES = {"hit", "not_hit", "not_run", "failed"}
+ROW_STATUSES = ("flagged", "not_flagged", "incomplete", "removed")
+SLOT_STATUSES = ("hit", "not_hit", "not_run", "failed")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # Goes into the Release download URL.
@@ -35,7 +35,7 @@ ASSETS = {
     "detectors.known_malicious.list_as_of": "기지 악성 색인 기준 시점",
 }
 LOCKFILE_NAME = "package-lock.json"
-SAFETY_NOTE = "'통과'는 모델의 판정일 뿐 패키지가 안전하다는 보증이 아닙니다."
+SAFETY_NOTE = "'통과'는 이번 검사 범위에서의 판정입니다. 패키지가 안전하다는 보증이 아닙니다."
 # A score below this would read as 0 in three decimals.
 SMALL_SCORE = Decimal("0.001")
 # The job summary takes at most 1 MiB a step. Items listed at its top (the rest are in the CLI
@@ -306,6 +306,13 @@ def load_report(path: Path) -> tuple[list[dict], dict, object]:
                 f"Report result {index} lacks status, package, location, "
                 "known_malicious.status or ml.status with a known value"
             )
+        if row["status"] == "flagged" and "hit" not in (
+            row["known_malicious"]["status"], row["ml"]["status"],
+        ):
+            raise ActionError(f"Report result {index} is flagged without a known or ML hit")
+        matches = row["known_malicious"].get("matches")
+        if matches is not None and not isinstance(matches, list):
+            raise ActionError(f"Report result {index} has an invalid known_malicious.matches list")
     detectors = report.get("detectors")
     known = detectors.get("known_malicious") if isinstance(detectors, dict) else None
     found = (report.get("model_id"), known.get("list_as_of") if isinstance(known, dict) else None)
@@ -385,8 +392,9 @@ def decide(
         reasons, shown_reasons = [], []
         if known:
             matches = row["known_malicious"].get("matches") or []
-            found = [m.get("advisory_id") for m in matches if isinstance(m, dict)]
-            ids = ", ".join(map(str, found))
+            found = [m["advisory_id"] for m in matches if isinstance(m, dict)
+                     and isinstance(m.get("advisory_id"), str) and m["advisory_id"].strip()]
+            ids = ", ".join(found)
             reasons.append("기지 악성 기록 일치" + (f"({ids})" if ids else ""))
             spans = ", ".join(_md(advisory) for advisory in found[:3])
             more = f" 외 {len(found) - 3}개" if len(found) > 3 else ""
@@ -456,6 +464,8 @@ def decide(
             f"- {label}(`{name}`): {absent if assets[name] is None else _md(assets[name])}"
             for name, label in ASSETS.items()
         ),
+        f"- ML 위험 점수 기준(`threshold`): {plain_number(threshold)}",
+        "- 이 판정은 보고서의 lockfile 변경 항목에만 적용됩니다. 색인 대조 범위는 색인의 기준 시점까지입니다.",
         f"- 기지 악성 기록 일치 {counts['known']}개: 항상 실패",
         f"- ML 위험 점수 기준 이상 {counts['ml']}개: "
         + ("실패(fail-on ml-hit)" if "ml-hit" in fail_on else "경고"),
@@ -470,10 +480,23 @@ def decide(
 
 
 def _rules_note(row: dict) -> str:
-    """A static rule hit, which the CLI table also shows, said beside this gate's own words."""
+    """Review evidence beside this gate's decision, including partial rule failures."""
     rules = row.get("rules")
-    hit = isinstance(rules, dict) and rules.get("status") == "hit"
-    return "; 정적 규칙 적중(사람이 검토할 근거, 판정에 쓰지 않음)" if hit else ""
+    if not isinstance(rules, dict) or rules.get("status") != "hit":
+        return ""
+    note = "; 정적 규칙 적중(사람이 검토할 근거, 판정에 쓰지 않음)"
+    checks = rules.get("checks")
+    if isinstance(checks, list):
+        hits = [c["rule_id"] for c in checks if isinstance(c, dict) and c.get("status") == "hit"
+                and isinstance(c.get("rule_id"), str) and c["rule_id"].strip()]
+        if hits:
+            note += " " + ", ".join(_md(rule) for rule in hits[:3])
+            if len(hits) > 3:
+                note += f" 외 {len(hits) - 3}개"
+        failed = sum(isinstance(c, dict) and c.get("status") == "failed" for c in checks)
+        if failed:
+            note += f", 규칙 판정 실패 {failed}개"
+    return note
 
 
 def gate(
@@ -500,7 +523,7 @@ def gate(
         failed, annotations, lines_out = decide(rows, assets, fail_on, lockfile, lines, self_test,
                                                 threshold)  # fmt: skip
         # Written by the depbee CLI from the same report; it already escapes package data.
-        cli_markdown = markdown.read_text(encoding="utf-8") if markdown is not None else ""
+        cli_markdown = _capped(markdown) if markdown is not None else ""
     except (ActionError, OSError, ValueError, RecursionError) as exc:
         print(command("error", f"depbee 보고서를 판정하지 못했습니다(실패로 처리): {exc}"))
         summary.write(
@@ -513,24 +536,24 @@ def gate(
     # This gate's verdict and items first, then the CLI's own Markdown, which ends with the note.
     summary.write("\n".join(lines_out) + "\n")
     if cli_markdown.strip():
-        summary.write("\n" + _capped(cli_markdown.rstrip("\n")) + "\n")
+        summary.write("\n" + cli_markdown.rstrip("\n") + "\n")
     else:
         summary.write(f"\n> {SAFETY_NOTE}\n")
     return 1 if failed else 0
 
 
-def _capped(markdown: str) -> str:
+def _capped(markdown: Path) -> str:
     """The CLI Markdown up to MAX_MARKDOWN_BYTES, cut only between lines (package data sits in
     one-line code spans, so a cut never opens one), with a note and the safety note after a cut."""
-    kept, size = [], 0
-    for line in markdown.split("\n"):
-        size += len(line.encode("utf-8")) + 1
-        if size > MAX_MARKDOWN_BYTES:
-            return "\n".join([*kept, "", "> depbee 검사 결과가 길어 앞부분만 보였습니다. "
-                              "전체는 artifact `depbee-report`의 `report.json`입니다.", "",
-                              f"> {SAFETY_NOTE}"])  # fmt: skip
-        kept.append(line)
-    return markdown
+    with markdown.open("rb") as stream:
+        prefix = stream.read(MAX_MARKDOWN_BYTES + 1)
+    if len(prefix) <= MAX_MARKDOWN_BYTES:
+        return prefix.decode("utf-8").replace("\r\n", "\n")
+    complete = prefix[:MAX_MARKDOWN_BYTES].rpartition(b"\n")[0]
+    return (complete.decode("utf-8").replace("\r\n", "\n").rstrip("\r") +
+            "\n\n> depbee 검사 결과가 길어 앞부분만 보였습니다. "
+            "전체는 artifact `depbee-report`의 `report.json`입니다.\n\n"
+            f"> {SAFETY_NOTE}")
 
 
 def _parser() -> argparse.ArgumentParser:
