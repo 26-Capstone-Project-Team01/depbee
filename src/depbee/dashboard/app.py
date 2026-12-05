@@ -5,10 +5,11 @@ connection per call), lockfile rows through service.list_dependencies(), package
 individual update buttons, and every verdict,
 label and line through the depbee.cli helpers the text output uses.
 
-Every page but the first is one console: the registered projects are tabs (_tabs), and a
-project has three views, its packages, its update candidates and its history. A candidate is
-only ever a stored update preview of that project made from the files as they are now
-(_update_state); a GET reads files and the history and never runs npm or reaches the network.
+Registered projects have views for locked packages, registry candidates, inspected updates
+and history. The overview refresh form looks up candidate versions in public npm metadata.
+The app keeps those results for its session, bound to the project registration and its two
+input files. Inspected updates come from stored previews of the current files (_update_state).
+GET requests read the local files, history and session results.
 The console's first page is the overview of the registered projects (_portfolio, _chart), and
 the management page when the address asks for it (?manage=1). While no project is registered it
 is the start page instead: one button that adds the first one, and nothing else. Registering
@@ -71,6 +72,7 @@ from ..cli import (
     CAUSE_LABELS,
     DETECTOR_REASON_LABELS,
     KNOWN_STATUS_LABELS,
+    ML_DERIVED,
     MODE_LABELS,
     NOT_CHECKED,
     NOT_CONFIGURED,
@@ -90,20 +92,21 @@ from ..cli import (
     _feature_label,
     _feature_value,
     _ml_score,
+    _ml_status,
     _nothing_inspected,
     _notices,
     _ordered,
     _preview_lines,
     _rest_line,
     _slot,
+    _slot_status,
     _summary,
     _text_label,
-    _unchecked,
 )
 from ..contracts import MAX_JSON_BYTES, GuardError, parse_json, read_json
-from ..inputs.npm import EXACT_VERSION, MAX_NAME_LENGTH, PACKAGE_NAME
+from ..inputs.npm import MAX_NAME_LENGTH, PACKAGE_NAME
 from ..inputs.npm_cli import DEPENDENCY_FIELDS, UPDATE_NAME
-from . import picker, theme
+from . import discovery, picker, theme
 
 HOST = "127.0.0.1"
 MAX_BODY = 16 * 1024  # bytes of a request body (Starlette answers 413 above it)
@@ -112,7 +115,6 @@ MAX_PATH = 1024  # characters of a chosen folder's path
 MAX_TARGETS = 1024  # characters of the update target names field
 KEPT_PREVIEWS = 10  # update checks kept in memory, whatever their state; the oldest goes first
 CHECK_REFRESH = 3  # seconds between two reads of a running update check's page
-RECENT_RUNS = 10  # runs per project in the list's trend table
 MAX_ID = 2**63 - 1  # SQLite's largest integer; a larger id in a URL is simply not found
 # A candidate's key in an address (<run id>.<position>), as _back carries it.
 ITEM = re.compile(r"[0-9]{1,19}\.[0-9]{1,9}")
@@ -121,6 +123,19 @@ ITEM = re.compile(r"[0-9]{1,19}\.[0-9]{1,9}")
 ESCAPED_SURROGATE = "\\ud"
 # The hexagon mark (style.css .cell) next to a stored status; the words beside it say the status.
 CELLS = {"flagged": "risk", "incomplete": "hold", "not_flagged": "pass"}
+# Rule IDs can survive changes to the conditions. Describe only this recorded ruleset.
+RULE_HELP = {
+    "2026-12-03.6-final-review-experimental": {
+        "R_download_exec": "새 설치 훅에서 내려받은 내용을 실행하는 경로를 찾습니다.",
+        "R_secret_send": "새 설치 경로에서 읽은 인증 정보가 외부 전송에 쓰이는지 확인합니다.",
+        "R_new_gyp_command_exec": "설치 중 새로 사용되는 GYP 빌드 설정에서 명령 실행을 찾습니다.",
+        "R_install_second_stage_process": "설치 스크립트가 새로 추가되거나 바뀐 실행 파일을 호출하는지 확인합니다.",
+        "R_install_encoded_file_exec": "설치 스크립트가 Base64 데이터를 파일에 쓰고 그 파일을 실행하는 경로를 찾습니다.",
+        "R_install_native_loader": "설치 스크립트가 네이티브 로더로 새로 추가되거나 바뀐 DLL을 여는지 확인합니다.",
+        "R_install_remote_code_exec": "새 설치 스크립트가 HTTP 응답을 모아 코드로 실행하는 경로를 찾습니다.",
+        "R_diff_obfuscation": "바뀐 코드가 디코딩한 결과를 동적 실행 함수에 바로 전달하는지 확인합니다.",
+    }
+}
 TAB_STATES = {
     "flagged": ("risk", "위험"),
     "incomplete": ("hold", "보류"),
@@ -133,6 +148,12 @@ RAIL_ORDER = ("gone", "risk", "hold", "unknown", "none", "pass")
 # The packages view's tabs (show): every entry, those with a current candidate, those no current
 # check covers, and those a check covered that have no candidate (_kind).
 SHOWS = ("all", "candidates", "unchecked", "none")
+INVENTORY_KIND = "lockfile 설치 버전"
+INVENTORY_TITLES = {
+    "update_preview": "업데이트 전 lockfile 대조",
+    "update_preview_failed": "업데이트 검사 실패 전 lockfile 대조",
+}
+SNAPSHOT_NOTE = "확인 당시 lockfile의 결과입니다. 반영 후 상태는 다음 업데이트 검사를 실행할 때 다시 확인합니다."
 # The overview's state of a project (_portfolio), in the order its chart lists them, what needs
 # a look first: the hexagon mark, the words, and whether the chart lists the state while no
 # project is in it. The first three are the stored status of the project's newest run.
@@ -144,16 +165,13 @@ STATES = {
     "stale": ("stale", "파일 바뀜", False),
     # The newest lockfile check (inventories) matched the known malicious index, whatever the
     # newest run says; and a project with such checks alone.
-    "known": ("risk", "lockfile 전체 확인 기지 악성 일치", False),
-    "inventory": ("none", "lockfile 전체 확인", False),
+    "known": ("risk", f"{INVENTORY_KIND} 기지 악성 일치", False),
+    "inventory": ("none", INVENTORY_KIND, False),
     # A pass of no incoming version (no change, or removals only): not drawn as a pass.
     "idle": ("none", NOTHING_INSPECTED, False),
     "gone": ("gone", "폴더 없음", False),
     "unknown": ("none", "알 수 없음", False),
 }
-# The mark of a stored apply outcome on the overview: only an apply that changed the files is a
-# success, a refusal stops and a failure is told from it by its own mark.
-APPLY_CELLS = {"applied": "pass", "refused": "risk", "failed": "fail"}
 # Whether one candidate could be applied (_decision), worded as the update gate decides it.
 DECISIONS = {
     "refused": ("risk", "반영 거부"),
@@ -194,9 +212,6 @@ DECLARED_LABELS = {
     "peerDependencies": "피어",
 }
 NPM_PAGE = "https://www.npmjs.com/package/"
-# A package name that every shell takes as it is written (check_command): letters, digits and
-# . _ - after a letter or a digit, with or without a scope. An npm name may also hold ~ ! * ' ( ).
-SHELL_PLAIN = re.compile(r"(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*")
 # The stylesheets and the one script, each under its own route /static/<name>: nothing else of
 # static/ is served, and no file name is ever taken from a request.
 STYLES = ("style.css", "overview.css", "check.css", "workbench.css")
@@ -233,7 +248,7 @@ THEME_FAILED_TITLE = "화면 테마를 저장하지 못했습니다"
 THEME_FAILED = "설정 폴더에 쓸 수 없어 지금 화면 테마를 그대로 둡니다."
 # The pages of the console a GET opens: where the theme form may go back to.
 PAGES = re.compile(
-    r"/(?:|model|help|projects/[0-9]+(?:/updates|/history|/unregister)?|runs/[0-9]+|inventories/[0-9]+"
+    r"/(?:|model|help|projects/[0-9]+(?:/updates|/registry|/history|/unregister)?|runs/[0-9]+|inventories/[0-9]+"
     r"|previews/[A-Za-z0-9_-]+)"
 )
 # Taking a project off the list (build_app's unregister): what the management page says once it
@@ -248,9 +263,6 @@ UNREGISTER_BUSY = (
 )
 UNREGISTER_BUSY_NOTE = "실행 중인 작업이 끝난 뒤 프로젝트 관리에서 다시 시도하세요."
 MAX_BACK = 2048  # characters of the address the theme form goes back to, decoded
-MODEL_LIMITS = (
-    "학습 데이터 버전과 공격 유형별 탐지율은 저장된 보고서에 출처가 없어 보이지 않습니다."
-)
 # Why the folder chosen in the dialog was not registered (_registration_problem).
 REGISTER_ERRORS = {
     "long": f"고른 폴더의 경로가 너무 깁니다({MAX_PATH}자 이하).",
@@ -330,20 +342,13 @@ SCAN_NOT_RECORDED = (
 )
 APPLY_FAILED = "반영 중 예기치 않은 오류가 났습니다. 프로젝트 파일과 백업 폴더를 직접 확인하세요."
 LOCK_UNREADABLE = "package-lock.json을 읽을 수 없습니다(지원하지 않는 형식이거나 손상됨)."
-# The check of every installed version against the known malicious index (check_inventory).
-INVENTORY_KIND = "lockfile 전체 확인"
-# Its word in the rail, by status and mark (_inventory_mark): what a project with checks alone
+# The installed check's word in the rail, by status and mark (_inventory_mark): what a project with checks alone
 # says there instead of "미검사".
 INVENTORY_WORDS = {
     ("hit", "risk"): "기지 악성", ("incomplete", "hold"): "확인 못 함",
     ("no_targets", "none"): "대상 없음", ("not_hit", "none"): "일치 없음",
     ("not_hit", "hold"): "일부 미확인",
 }  # fmt: skip
-INVENTORY_TITLE = "lockfile 전체 버전 기지 악성 확인 오류"
-INVENTORY_FAILED = "설치된 버전을 확인하지 못했습니다(package-lock.json이나 색인을 읽지 못함)."
-INVENTORY_NOT_RECORDED = (
-    "확인은 끝났지만 로컬 이력에 기록하지 못했습니다. 필요한 결과를 이 화면에서 보관하세요."
-)
 # Its result (pipeline.inventory status): the mark and the words. A miss is said as a miss of the
 # list, never as safe; a check that found nothing to look up says so.
 INVENTORY_STATES = {
@@ -511,6 +516,20 @@ def build_app(
     if known_malicious_dir is not None:  # else the options stay as before (the service's default)
         scan_options["known_malicious_dir"] = known_malicious_dir
 
+    registry_results = {}
+    refreshing = threading.Lock()
+
+    def registry_view(project: dict) -> dict:
+        result = registry_results.get((project["id"], project["generation"]))
+        if result is None:
+            return {"status": "unchecked", "candidates": [], "checked_at": None, "message": ""}
+        if result["hashes"] is not None:
+            now = tuple(_sha256(project["path"], name) for name in ("package.json", "package-lock.json"))
+            if result["hashes"] != now or os.path.lexists(Path(project["path"]) / "npm-shrinkwrap.json"):
+                return {**result, "status": "stale", "candidates": [],
+                        "message": "프로젝트 파일이 바뀌었습니다. 현황판에서 다시 조회하세요."}
+        return result
+
     def page(request: Request, name: str, status: int = 200, *, project: dict | None = None,
              section: str | None = None, tabs: list[dict] | None = None, **context) -> Response:  # fmt: skip
         """A page of the console. project: the registered project the page is about, shown as
@@ -518,10 +537,15 @@ def build_app(
         (packages, updates, history; manage and model for the two pages outside a project).
         The theme buttons on a GET page return to that page. A POST has no return address."""
         tabs = _tabs(project) if tabs is None else tabs
+        if project and "head" in context:
+            registry = registry_view(project)
+            context["registry"] = registry
+            if registry["status"] == "ready" or registry["candidates"]:
+                context["head"]["registry"] = len(registry["candidates"])
         query = urlencode(request.query_params.multi_items())
         back = request.url.path + (f"?{query}" if query else "")
         html = ENV.get_template(name).render(
-            safety_note=SAFETY_NOTE, csrf=csrf, tabs=tabs, section=section,
+            safety_note=SAFETY_NOTE, snapshot_note=SNAPSHOT_NOTE, csrf=csrf, tabs=tabs, section=section,
             project=next((tab for tab in tabs if tab["current"]), None), rail=_rail(tabs),
             attention=sum(tab["cell"] in RAIL_ORDER[:3] for tab in tabs),
             theme=theme.load(), theme_back=back if request.method == "GET" else None, **context,
@@ -570,15 +594,11 @@ def build_app(
                  notice: str | None = None) -> Response:  # fmt: skip
         """The management page. error: why the folder dialog registered nothing. notice: what
         was just done here (a project taken off the list)."""
-        tabs = _tabs(None, RECENT_RUNS)
-        query = request.query_params.get("q", "").strip()
-        needle = query.casefold()
-        listed = [tab for tab in tabs if needle in _clean(tab["name"]).casefold()
-                  or needle in _clean(tab["path"]).casefold()]
+        tabs = _tabs(None)
+        for tab in tabs:
+            tab["dependencies"], tab["problem"] = _dependencies(tab["path"])
         return page(request, "projects.html", status, section="manage",
-                    tabs=tabs, listed=listed, query=query, error=error, notice=notice,
-                    query_suffix="?" + urlencode({"q": query}) if query else "",
-                    pick_seconds=picker.PICK_SECONDS, switch_keys=SWITCH_KEYS)  # fmt: skip
+                    tabs=tabs, listed=tabs, error=error, notice=notice)  # fmt: skip
 
     async def unregister(request: Request) -> Response:
         """Take one registered project off the list. A GET is the confirmation: the project by
@@ -603,10 +623,7 @@ def build_app(
         if target is None:
             return _text(404, "등록된 프로젝트가 아닙니다.")
         if request.method != "POST":
-            query = request.query_params.get("q", "").strip()
             return page(request, "unregister.html", section="manage", tabs=tabs, target=target,
-                        query_suffix="?" + urlencode({"q": query}) if query else "",
-                        manage_url="/?" + urlencode({"manage": 1, "q": query}) if query else "/?manage=1",
                         runs=history.count_runs(project_id))  # fmt: skip
 
         def running() -> Response:
@@ -643,8 +660,35 @@ def build_app(
         if request.query_params.getlist("manage") == ["1"]:
             return projects(request)
         portfolio = _portfolio(tabs)
+        for row, tab in zip(portfolio, tabs, strict=True):
+            row["registry"] = registry_view(tab)
         return page(request, "overview.html", section="overview", tabs=tabs,
                     portfolio=portfolio, chart=_chart(portfolio))  # fmt: skip
+
+    async def refresh_registry(request: Request) -> Response:
+        nonlocal registry_results
+        form = await read_form(request)
+        if isinstance(form, Response):
+            return form
+        if form.keys() != {"csrf"}:
+            return _text(400, "등록된 프로젝트만 조회할 수 있습니다.")
+        if not refreshing.acquire(blocking=False):
+            return page(request, "error.html", 409, section="overview",
+                        title="후보를 조회하고 있습니다", message="잠시 후 현황판에서 결과를 확인하세요.",
+                        note=None)
+        try:
+            registry_results = await run_in_threadpool(discovery.refresh, history.list_projects())
+        finally:
+            refreshing.release()
+        return RedirectResponse("/", 303)
+
+    def registry_candidates(request: Request) -> Response:
+        found = _project(request.path_params["project_id"])
+        if found is None:
+            return _text(404, "등록된 프로젝트가 아닙니다.")
+        dependencies, problem = _dependencies(found["path"])
+        head = _head(found, dependencies, problem, _update_state(found))
+        return page(request, "registry_candidates.html", project=found, section="registry", head=head)
 
     def enroll(request: Request, path: str) -> Response:
         """Register the folder selected in the dialog after validating its path. The first
@@ -692,9 +736,7 @@ def build_app(
         if outcome == "stopped" or ending():
             return _text(503, PICK_STOPPED)
         if outcome == "cancelled":
-            query = request.query_params.get("q", "").strip()
-            back = "/?" + urlencode({"manage": 1, "q": query}) if query else "/?manage=1"
-            return RedirectResponse(back, 303)
+            return RedirectResponse("/?manage=1", 303)
         if outcome != "chosen":
             return projects(request, 503, PICK_ERRORS[outcome])
         return enroll(request, folder)
@@ -809,7 +851,6 @@ def build_app(
         targets = _preview_targets(found["path"]) if any(row["direct"] for row in rows) else set()
         shown = [row["candidate"] for row in rows if row["candidate"] is not None]
         return page(request, "project.html", project=found, section="packages", rows=rows,
-                    check_example=_check_example(rows),
                     direct_count=direct_count, nested_count=len(dependencies) - direct_count,
                     query=query, scope=scope, show=show, counts=counts,
                     targets=targets, max_query=MAX_NAME_LENGTH, problem=problem, state=state,
@@ -819,8 +860,7 @@ def build_app(
     def updates(request: Request) -> Response:
         """The updates view: the named preview, the previews this process still holds (held),
         each linked to the page where it is reviewed and applied, and the current candidates in
-        groups (_grouped). selected: the candidate opened beside the list, the first one shown
-        when the address names none."""
+        groups (_grouped). selected: the candidate opened beside the list, if the address names a visible row."""
         found = _project(request.path_params["project_id"])
         if found is None:
             return _text(404, "등록된 프로젝트가 아닙니다.")
@@ -838,7 +878,7 @@ def build_app(
         groups = _grouped(state["rows"])
         shown = [row for group in groups for row in group["rows"]]
         return page(request, "updates.html", project=found, section="updates", state=state,
-                    head=head, groups=groups, check_example=_check_example(dependencies),
+                    head=head, groups=groups,
                     previews=held(found, state), applied_at=applied_at, max_targets=MAX_TARGETS,
                     underway=underway(found),
                     selected=_selected(request.query_params, shown))  # fmt: skip
@@ -851,6 +891,15 @@ def build_app(
         runs = history.list_runs(found["id"], with_peak=True)
         scores = history.list_run_scores(found["id"])
         recent = {score["id"]: score for score in scores}
+        installed = {}
+        inventories = []
+        for row in history.list_inventories(found["id"], include_integrated=True):
+            cell, label = _inventory_mark(row["status"], row["counts"])
+            if row["source"] == "update_preview":
+                installed[row["id"]] = {"cell": cell, "label": label}
+            else:
+                inventories.append({**row, "cell": cell, "label": label,
+                                    "title": INVENTORY_TITLES.get(row["source"], "lockfile 설치 버전 대조")})
         journal = {}
         for run in runs:
             stamp = _when(run["created_at"])
@@ -859,11 +908,9 @@ def build_app(
             journal.setdefault(day, []).append({
                 **_run_row(run), "time": stamp[11:] if dated else stamp,
                 "peak_score": run["peak_score"], "score_details": recent.get(run["id"]),
+                "installed": installed.get(run["installed_known_id"]),
             })
         applies = [_apply_row(row) for row in history.list_applies(found["id"])]
-        inventories = [{**row, **dict(zip(("cell", "label"),
-                                          _inventory_mark(row["status"], row["counts"]), strict=True))}
-                       for row in history.list_inventories(found["id"])]  # fmt: skip
         head = _head(found, *_dependencies(found["path"]), _update_state(found),
                      len(runs) + len(inventories))
         return page(request, "history.html", project=found, section="history", journal=journal,
@@ -877,10 +924,18 @@ def build_app(
         if stored is None:
             return _text(404, "저장된 실행이 아닙니다.")
         preview, applied = stored["preview"], stored["apply"]
+        inventory_id = (preview or {}).get("installed_known_id")
+        inventory = None
+        if type(inventory_id) is int and 0 < inventory_id <= MAX_ID:
+            inventory = history.get_inventory(inventory_id)
+        if inventory and inventory["project_id"] != stored["project_id"]:
+            inventory = None
         return page(
             request, "run.html", run=_run_row(stored), project=_project(stored["project_id"]),
             section="history",
             preview=None if preview is None else _preview_lines(preview, _clean),
+            installed=_inventory_view(inventory["summary"]) if inventory else None,
+            inventory_id=inventory_id if inventory else None,
             apply=None if applied is None else _apply_view(
                 applied["apply"], CONFIRMED_STORED, threshold=stored["report"].get("threshold")),
             **flow_of(run_id), **_report(stored["report"]),
@@ -922,6 +977,8 @@ def build_app(
             project=_project(kept["project_id"]), section="updates",
             created_at=kept["created_at"],
             scope=_scope(result, kept["declared"], kept["declared_new"]),
+            installed=_inventory_view(result["preview"]["installed_known"])
+            if "installed_known" in result["preview"] else None,
             run_id=kept["run_id"], not_recorded=PREVIEW_NOT_RECORDED if kept["run_id"] is None
             else None, lines=_preview_lines(result["preview"], _clean),
             blocked=[_apply_item(item, _clean, _text_label, threshold) for item in blocked],
@@ -951,6 +1008,8 @@ def build_app(
             analyzing=progress is not None, done=done, total=total, current=name,
             current_version=version, width=round(100 * done / total) if total else 0,
             refresh=CHECK_REFRESH, job_kind="update", job_url=f"/previews/{preview_id}",
+            installed=_inventory_view(kept["installed_known"]) if "installed_known" in kept else None,
+            inventory_id=kept.get("inventory_id"),
             **_flow_context(kept),
         )  # fmt: skip
 
@@ -988,15 +1047,29 @@ def build_app(
             after = change.get("after") or {}
             job["progress"] = (index - 1, total, after.get("name"), after.get("version"))
 
+        def installed(summary: dict) -> None:
+            job["installed_known"] = summary
+
         try:
             try:
                 with flow.tracking(job["flow"]):
-                    outcome = _run_preview(path, names, {**scan_options, "progress": progress})
+                    outcome = _run_preview(path, names, {
+                        **scan_options, "progress": progress, "on_installed": installed,
+                    })
             except Exception:  # nothing leaves a check running for ever
                 outcome = PREVIEW_FAILED
             if isinstance(outcome, str):
                 job["flow"].fail()  # before the state: a failed check shows where it stopped
                 job["error"] = outcome
+                if "installed_known" in job:
+                    # npm can fail after the local index already identified an installed version.
+                    try:
+                        job["inventory_id"] = history.record_inventory(
+                            job["project_id"], job["generation"],
+                            {**job["installed_known"], "source": "update_preview_failed"},
+                        )
+                    except Exception:
+                        job["inventory_id"] = None
                 job["state"] = "failed"
             else:
                 result, new_package, new_lock, run_id = outcome
@@ -1136,33 +1209,6 @@ def build_app(
                             **_report(report))  # fmt: skip
         return RedirectResponse(f"/runs/{run_id}", 303)
 
-    async def check_inventory(request: Request) -> Response:
-        """Match every version the registered project's package-lock.json installs against the
-        known malicious index (service.check_installed; POST from the project's head), record it
-        and open its stored page. It reads the lockfile and the index alone, writes nothing of
-        the project and runs no npm, so it neither waits for nor stops a check, a scan or an
-        apply that runs (busy). The lockfile is checked as the packages view reads it on each
-        POST (_lock_problem), and the result is recorded only for the registration it was
-        asked for (its generation). A result that could not be recorded is shown here once,
-        also when the rail cannot be read then (finished)."""
-        form = await read_form(request)
-        if isinstance(form, Response):
-            return form
-        found = _project(request.path_params["project_id"])
-        if found is None:
-            return _text(404, "등록된 프로젝트가 아닙니다.")
-        outcome = await run_in_threadpool(_run_inventory, found,
-                                          scan_options.get("known_malicious_dir"))  # fmt: skip
-        if isinstance(outcome, str):
-            return finished(request, "error.html", found, 400, section="history",
-                            message=outcome, title=INVENTORY_TITLE)  # fmt: skip
-        summary, inventory_id = outcome
-        if inventory_id is None:
-            return finished(request, "inventory.html", found, section="history",
-                            inventory_id=None, not_recorded=INVENTORY_NOT_RECORDED,
-                            **_inventory_view(summary))  # fmt: skip
-        return RedirectResponse(f"/inventories/{inventory_id}", 303)
-
     def show_inventory(request: Request) -> Response:
         inventory_id = request.path_params["inventory_id"]
         stored = history.get_inventory(inventory_id) if inventory_id <= MAX_ID else None
@@ -1170,6 +1216,7 @@ def build_app(
             return _text(404, "저장된 확인 기록이 아닙니다.")
         return page(request, "inventory.html", project=_project(stored["project_id"]),
                     section="history", inventory_id=inventory_id, not_recorded=None,
+                    title=INVENTORY_TITLES.get(stored["source"], "lockfile 설치 버전 대조"),
                     **_inventory_view(stored["summary"]))  # fmt: skip
 
     def show_scan(request: Request) -> Response:
@@ -1254,8 +1301,7 @@ def build_app(
         )  # fmt: skip
 
     def model(request: Request) -> Response:
-        return page(request, "model.html", section="model", models=_models(),
-                    limits=MODEL_LIMITS)  # fmt: skip
+        return page(request, "model.html", section="model", models=_models())
 
     def help_page(request: Request) -> Response:
         return page(request, "help.html", section="help")
@@ -1299,14 +1345,15 @@ def build_app(
     app = Starlette(
         routes=[
             Route("/", home),
+            Route("/registry/refresh", refresh_registry, methods=["POST"]),
             Route("/projects/pick", pick, methods=["POST"]),
             Route("/projects/{project_id:int}", project),
             Route("/projects/{project_id:int}/updates", updates),
+            Route("/projects/{project_id:int}/registry", registry_candidates),
             Route("/projects/{project_id:int}/history", project_history),
             Route("/projects/{project_id:int}/unregister", unregister, methods=["GET", "POST"]),
             Route("/projects/{project_id:int}/previews", check_update, methods=["POST"]),
             Route("/projects/{project_id:int}/scans", scan, methods=["POST"]),
-            Route("/projects/{project_id:int}/inventories", check_inventory, methods=["POST"]),
             Route("/inventories/{inventory_id:int}", show_inventory),
             Route("/scans/{scan_id}", show_scan),
             Route("/previews/{preview_id}", show_preview),
@@ -1455,7 +1502,7 @@ def _tabs(current: dict | None, recent: int = 1) -> list[dict]:
         elif unresolved:
             source, cell, word = "inventory", "risk", "기지 악성"
             state = (f"{INVENTORY_KIND} {check['label']}" if settled["id"] == check["id"]
-                     else f"{INVENTORY_KIND} 기지 악성 일치 미해소, 최근 확인 {check['label']}")  # fmt: skip
+                     else f"{INVENTORY_KIND} 기지 악성 일치 미해소")  # fmt: skip
         elif check is not None and (
             run is None
             or (_severity(check["cell"]), check["created_at"])
@@ -1464,6 +1511,9 @@ def _tabs(current: dict | None, recent: int = 1) -> list[dict]:
             source, cell, state = "inventory", check["cell"], f"{INVENTORY_KIND} {check['label']}"
             word = INVENTORY_WORDS.get((check["status"], check["cell"]), "알 수 없음")
         if source == "inventory":
+            evidence = settled if unresolved else check
+            check["evidence_id"] = evidence["id"]
+            check["evidence_at"] = evidence["created_at"]
             unchecked = check["counts"].get("unchecked", 0) + check["counts"].get("failed", 0)
             hits = settled["counts"].get("hit", 0) if unresolved else 0
             tally = (hits, unchecked, "기지 악성", "미확인")
@@ -1528,24 +1578,16 @@ def _portfolio(tabs: list[dict]) -> list[dict]:
     that the project's files no longer are (_stale); unknown for a status that is not one of
     the three a report has. Never a new verdict.
 
-    attempt: its most recently recorded apply, whatever the outcome (history.latest_applies):
-    {run_id, created_at, mode, outcome and reason worded as in the history view, cell, applied
-    (it changed the files)}, None if nothing was ever tried. success: the last apply that did
-    change the files, {run_id, created_at}, only when the newest attempt is not that one.
-
-    The newest run is the one the tab already has, and both kinds of apply are read once for
-    all the projects. Only stored run and apply columns are read, no report or apply document;
-    the two project files are hashed only for a project whose newest run is an update preview.
+    The latest successful apply supplies the expected file hashes after an update.
 
     known: a known malicious match that no later check settled; inventory: the newest check is
     what the tab shows (_tabs), with its mark and words. at: when the shown state was
-    recorded, for those two the newest check's; inventory: the tab's."""
+    recorded, for a known match the matching check's; inventory: the tab's."""
     portfolio = []
-    attempts, successes = history.latest_applies(applied=False), history.latest_applies()
+    successes = history.latest_applies()
     for tab in tabs:
         run = tab["runs"][0] if tab["runs"] else None
         check = tab.get("inventory")
-        attempt, success = attempts.get(tab["id"]), successes.get(tab["id"])
         if not tab["found"]:
             state = "gone"
         elif tab.get("source") == "inventory":
@@ -1554,7 +1596,7 @@ def _portfolio(tabs: list[dict]) -> list[dict]:
             state = "none"
         elif tab["cell"] == "none" and not tab.get("idle"):  # a status none of TAB_STATES
             state = "unknown"
-        elif run["preview"] and _stale(tab, run["id"], success):
+        elif run["preview"] and _stale(tab, run["id"], successes.get(tab["id"])):
             state = "stale"
         elif tab.get("idle"):
             state = "idle"
@@ -1563,23 +1605,10 @@ def _portfolio(tabs: list[dict]) -> list[dict]:
         cell, label, _ = STATES[state]
         if state in ("known", "inventory"):  # the tab's mark and words (_tabs)
             cell, label = tab["cell"], tab["state"]
-        at = check["created_at"] if state in ("known", "inventory") else run and run["created_at"]
-        row = {**{key: tab[key] for key in ("id", "name", "path", "found")},
-               "state": state, "cell": cell, "label": label, "run": run, "at": at,
-               "inventory": check, "attempt": None, "success": None}  # fmt: skip
-        if attempt is not None:
-            applied = attempt["outcome"] == "applied"
-            reason = attempt["reason"]
-            row["attempt"] = {
-                "run_id": attempt["run_id"], "created_at": attempt["created_at"],
-                "mode": _text_label(MODE_LABELS, attempt["mode"]),
-                "outcome": _text_label(OUTCOME_LABELS, attempt["outcome"]),
-                "reason": None if reason is None else _text_label(DASHBOARD_REASONS, reason),
-                "cell": APPLY_CELLS.get(attempt["outcome"], "none"), "applied": applied,
-            }  # fmt: skip
-            if not applied and success is not None:
-                row["success"] = {key: success[key] for key in ("run_id", "created_at")}
-        portfolio.append(row)
+        at = check["evidence_at"] if state in ("known", "inventory") else run and run["created_at"]
+        portfolio.append({**{key: tab[key] for key in ("id", "name", "path", "found")},
+                          "state": state, "cell": cell, "label": label,
+                          "run": run, "at": at, "inventory": check})  # fmt: skip
     return portfolio
 
 
@@ -1721,20 +1750,11 @@ def _candidates(checks: list[dict]) -> dict:
 
 
 def _selected(params, shown: list[dict]) -> dict | None:
-    """The update candidate a view opens beside its list: one of shown, the candidate rows the
-    view lists (_candidates rows, in the view's order). It is the row whose run and position the
-    item query names, written <run id>.<position> as in the row's link to its report; else the
-    first row shown, None when the view shows none.
-
-    The query is only compared as text with the keys of the rows shown: it is never read as a
-    number and nothing is looked up by it. So an item that is repeated, malformed, of a check
-    of other files or of another project, or of a row the view's filter leaves out is the same
-    as no item."""
+    """Open a candidate only when its exact key is selected in the visible list."""
     given = params.getlist("item")
-    first = shown[0] if shown else None
     if len(given) != 1:
-        return first
-    return next((row for row in shown if f"{row['run_id']}.{row['position']}" == given[0]), first)
+        return None
+    return next((row for row in shown if f"{row['run_id']}.{row['position']}" == given[0]), None)
 
 
 def _crosses(start: tuple, end: tuple, box: tuple) -> bool:
@@ -1983,13 +2003,6 @@ def _back(given: list[str]) -> str | None:
     return urlencode(pairs)
 
 
-def _check_example(rows: list[dict]) -> str | None:
-    """The check of one version as a line to run (check_command), for the first of the lockfile
-    entries given that has one: an example that is a real package of this project."""
-    commands = (check_command(row["name"], row["version"]) for row in rows)
-    return next((command for command in commands if command is not None), None)
-
-
 def _lock_problem(path: str) -> str | None:
     """Why the registered folder's package-lock.json is not to be read now, as a fixed message
     (no error text, which can hold paths), else None: the folder as at registration (_found),
@@ -2230,27 +2243,6 @@ def _run_scan(project: Path, options: dict) -> tuple | str:
     return report, run_id
 
 
-def _run_inventory(found: dict, known_malicious_dir: Path | None) -> tuple | str:
-    """(summary, inventory id or None) of service.check_installed on the registered project
-    found, recorded at its generation; or the error page's message (a fixed one for the folder
-    and the lockfile, a GuardError's own, else fixed). Runs in a worker thread."""
-    problem = _lock_problem(found["path"])
-    if problem is not None:
-        return problem
-    try:
-        summary = service.check_installed(Path(found["path"]),
-                                          known_malicious_dir=known_malicious_dir)  # fmt: skip
-    except GuardError as exc:
-        return str(exc)
-    except (OSError, ValueError, RecursionError):
-        return INVENTORY_FAILED
-    try:
-        inventory_id = history.record_inventory(found["id"], found["generation"], summary)
-    except Exception:  # the result is still shown; the page says it was not recorded
-        inventory_id = None
-    return summary, inventory_id
-
-
 def _inventory_view(summary: dict) -> dict:
     """The context of inventory.html from a stored summary (pipeline.inventory with the
     lockfile hash and time of service.check_installed): its mark and words, its counts, the list
@@ -2283,6 +2275,8 @@ def _inventory_view(summary: dict) -> dict:
 def _inventory_mark(status: object, counts: dict) -> tuple[str, str]:
     """The mark and the words of a stored check (INVENTORY_STATES): a miss beside locations it
     could not look up is not drawn as a clean miss."""
+    if status == "incomplete" and not counts:
+        return "hold", "대조하지 못함"
     if status == "not_hit" and counts.get("unchecked"):
         return "hold", f"일치 없음, 확인 못 한 위치 {counts['unchecked']}개"
     return INVENTORY_STATES.get(status, ("none", _clean(status)))
@@ -2377,23 +2371,6 @@ def npm_link(name: object) -> str | None:
     return NPM_PAGE + quote(name, safe="@/")
 
 
-def check_command(name: object, version: object) -> str | None:
-    """The CLI command that checks this one registry version and writes nothing, depbee check
-    NAME@VERSION, as a line to copy: the dashboard runs no check of its own. None for a name
-    or a version that depbee check would refuse (service.check_package), and for a name with a
-    character some shell reads (SHELL_PLAIN): a pasted line must be the words it shows."""
-    if (
-        not isinstance(name, str)
-        or not isinstance(version, str)
-        or len(name) > MAX_NAME_LENGTH
-        or not PACKAGE_NAME.fullmatch(name)
-        or not SHELL_PLAIN.fullmatch(name)
-        or not EXACT_VERSION.fullmatch(version)
-    ):
-        return None
-    return f"depbee check {name}@{version}"
-
-
 def _decision(row: dict) -> dict:
     """Whether this one result could be applied as an update, by the update gate's own rule
     (service.update_gate, asked of the row alone; nothing is decided here): refused for a known
@@ -2424,44 +2401,28 @@ def _decision(row: dict) -> dict:
 
 def _signal(row: dict, key: str, labels: dict, report: dict) -> dict:
     """One detector slot of a result on its own (key: known_malicious or rules), as the report
-    words it: {cell, status, lines (its matches or checks), note (the display-only line on how
-    the rules and the ML path agree)}. A slot the report does not have is said to be unknown or
-    unconnected and never not_hit (cli._unchecked). The mark is a risk for a hit, a hold for a
-    failure and hollow for what did not run; a slot that ran and found nothing has none."""
+    words it: {cell, headline, status (including reason and detail), lines (matches or checks),
+    note (the display-only line on how the rules and ML agree)}. A missing result is unknown
+    unless the report explicitly records a disconnected detector. The mark is a risk for a hit,
+    a hold for a failure and hollow for what did not run; a slot that ran and found nothing has none."""
     slot = row.get(key)
-    if not slot:
-        missing = NOT_CHECKED if _unchecked(row, key, report) else NOT_CONFIGURED
-        return {"cell": "none", "status": missing, "lines": [], "note": None}
+    if not slot or not slot.get("status"):
+        setup = report.get("detectors")
+        disconnected = isinstance(setup, dict) and key in setup and setup[key] is None
+        missing = NOT_CONFIGURED if disconnected else NOT_CHECKED
+        return {"cell": "none", "status": missing, "headline": missing, "lines": [], "note": None}
     # The slot alone, so that cli._detector_lines words its matches or checks and nothing else.
-    alone = {"known_malicious": None, "rules": None, key: slot}
+    alone = {"known_malicious": None, "rules": None, key: {"matches": [], "checks": [], **slot}}
     if key == "rules" and "rule_ml_agreement" in row:
         alone["rule_ml_agreement"] = row["rule_ml_agreement"]
     found = _detector_lines(alone, _clean, _text_label, {})
     return {
         "cell": {"hit": "risk", "failed": "hold", "not_hit": None}.get(slot.get("status"), "none"),
         "status": _slot(slot, labels, _clean, _text_label),
+        "headline": _slot_status(slot, labels, _text_label),
         "lines": found[0][1] if found else [],
         "note": found[1][0] if len(found) > 1 else None,
     }
-
-
-def _gauge(score: object, threshold: object) -> dict | None:
-    """The ML tile's gauge in the inspector, drawn from 0 to 100: the score's bar (width), the
-    threshold's place (tick, None for one that is not a number from 0 to 1) and whether the score
-    is at or over it (over). None for a score that is not a number from 0 to 1: the tile then
-    shows the score's words alone."""
-
-    def place(value: object) -> float | int | None:
-        if isinstance(value, bool) or not isinstance(value, int | float) or not 0 <= value <= 1:
-            return None
-        spot = round(value * 100, 2)
-        return int(spot) if spot == int(spot) else spot
-
-    width = place(score)
-    if width is None:
-        return None
-    tick = place(threshold)
-    return {"width": width, "tick": tick, "over": tick is not None and score >= threshold}
 
 
 def _result(row: dict, report: dict) -> dict:
@@ -2472,6 +2433,15 @@ def _result(row: dict, report: dict) -> dict:
     explanation = row.get("explanation") or []
     scale = max((abs(item["contribution"]) for item in explanation), default=0) or 1
     alternative = _alternative(row)
+    # Only pre-detector reports used the item's verdict for ML alone. An omitted ML slot in
+    # a detector-era report cannot turn an index hit or a rule failure into a model outcome.
+    if "ml" not in row and (
+        "detectors" in report or row.keys() & {"known_malicious", "rules", "rule_ml_agreement"}
+    ):
+        row = {**row, "ml": None}
+    ml_status, derived = _ml_status(row, report)
+    ml_label = _text_label(RULE_STATUS_LABELS, ml_status) if ml_status else NOT_CHECKED
+    checks = (row.get("rules") or {}).get("checks") or []
     return {
         "status": row["status"],
         "label": _text_label(STATUS_LABELS, row["status"]),
@@ -2479,21 +2449,30 @@ def _result(row: dict, report: dict) -> dict:
         "decision": _decision(row),
         "known": _signal(row, "known_malicious", KNOWN_STATUS_LABELS, report),
         "rules": _signal(row, "rules", RULE_STATUS_LABELS, report),
+        "ml": {"headline": f"{ml_label} ({ML_DERIVED})" if derived else ml_label,
+               "cell": {"hit": "risk", "not_hit": "pass", "failed": "hold"}.get(ml_status, "none")},
+        "matched_rules": [
+            {**check, "rule_id": check.get("rule_id") or "규칙 ID 기록 없음",
+             "help": RULE_HELP.get(check.get("rule_version"), {}).get(check.get("rule_id"))
+             or next(iter(check.get("evidence") or []), None) or check.get("detail")
+             or "이 규칙의 설명이 보고서에 없습니다."}
+            for check in checks if check.get("status") == "hit"
+        ],
+        "rule_failures": list(dict.fromkeys(
+            check["detail"] for check in checks if check.get("status") == "failed" and check.get("detail")
+        )),
         "package": row["package"],
         "version": row["after_version"] or row["before_version"],
         "before": row.get("before_version"),
         "after": row.get("after_version"),
         "location": row["location"],
         "npm": npm_link(row["package"]),
-        "check": check_command(row["package"], row["after_version"]),
         "score": _ml_score(row, _text_label, report),
         "score_raw": None if row.get("score") is None else repr(row["score"]),
-        "gauge": _gauge(row.get("score"), report.get("threshold")),
         "compared": row.get("compared_version"),
         "reason": _text_label(REASON_LABELS, row["reason"]) if row.get("reason") else None,
         "alternative": None if alternative is None else (alternative[0], alternative[1]),
         "detail": row.get("detail"),
-        "detectors": _detector_lines(row, _clean, _text_label, report),
         "known_hit": (row.get("known_malicious") or {}).get("status") == "hit",
         "rule_hit": (row.get("rules") or {}).get("status") == "hit",
         "evidence": row.get("evidence") or [],
@@ -2574,9 +2553,9 @@ def _models() -> list[dict]:
             "model_sha256": (provenance.get("model") or {}).get("model_sha256"),
             "manifest_sha256": (provenance.get("model") or {}).get("manifest_sha256"),
             "analyzer_version": report.get("analyzer_version"),
-            "extractor": [f"{k}: {extractor[k]}" for k in ("commit", "files_sha256", "python")
-                          if extractor.get(k) is not None],
-            "provenance": "provenance" in report,
+            "extractor": [(label, extractor[key]) for key, label in (
+                ("commit", "특징 추출기 커밋"), ("files_sha256", "추출기 파일 SHA-256"),
+                ("python", "Python 버전")) if extractor.get(key) is not None],
             "runs": seen["runs"],
             "last": stored["created_at"],
         })  # fmt: skip

@@ -512,7 +512,6 @@ def record(
         kind, created_at, __version__, _text(base_ref), base_lock, _text(report.get("status")),
         report.get("exit_code"), _text(report.get("model_id")), _text(model.get("model_sha256")),
         *(counts[status] for status in STATUSES), _json(report),
-        None if preview is None else _json(preview),
     )  # fmt: skip
     columns = _preview_columns(preview) if kind == "update_preview" else None
     # The first seven columns are result keys; the last three the detector slots' statuses.
@@ -535,10 +534,17 @@ def record(
             if found is None:
                 return None
             (project_id,) = found
+            stored_preview = preview
+            if kind == "update_preview" and preview and "installed_known" in preview:
+                stored_preview = preview.copy()
+                summary = stored_preview.pop("installed_known")
+                stored_preview["installed_known_id"] = _insert_inventory(
+                    connection, project_id, created_at, {**summary, "source": "update_preview"}
+                )
             run_id = connection.execute(
                 f"INSERT INTO runs (project_id, {', '.join(RUN_COLUMNS[2:])}, report, preview) "
                 f"VALUES (?, {', '.join('?' * (len(RUN_COLUMNS) - 2))}, ?, ?)",
-                (project_id, *run),
+                (project_id, *run, _json(stored_preview) if stored_preview is not None else None),
             ).lastrowid
             connection.executemany(
                 f"INSERT INTO results (run_id, position, {', '.join(RESULT_COLUMNS)}) "
@@ -631,7 +637,6 @@ def record_inventory(project_id: int, generation: int, summary: dict) -> int | N
         return None
     if not path.exists():
         return None
-    detector = summary.get("detector") or {}
     with _connect(path, create=False) as connection:
         _check(connection)
         with _write(connection):
@@ -642,25 +647,33 @@ def record_inventory(project_id: int, generation: int, summary: dict) -> int | N
             ).fetchone()  # fmt: skip
             if found is None:
                 return None
-            for statement in INVENTORIES.split(";"):
-                connection.execute(statement)
-            return connection.execute(
-                "INSERT INTO inventories (project_id, created_at, depbee_version, status, "
-                "list_as_of, summary) VALUES (?, ?, ?, ?, ?, ?)",
-                (project_id, _now(), __version__, _text(summary.get("status")),
-                 _text(detector.get("list_as_of")), _json(summary)),
-            ).lastrowid  # fmt: skip
+            return _insert_inventory(connection, project_id, _now(), summary)
 
 
-# What a list of checks reads of each: its columns and the counts out of its stored summary
+def _insert_inventory(connection, project_id: int, created_at: str, summary: dict) -> int:
+    detector = summary.get("detector") or {}
+    for statement in INVENTORIES.split(";"):
+        connection.execute(statement)
+    return connection.execute(
+        "INSERT INTO inventories (project_id, created_at, depbee_version, status, "
+        "list_as_of, summary) VALUES (?, ?, ?, ?, ?, ?)",
+        (project_id, created_at, __version__, _text(summary.get("status")),
+         _text(detector.get("list_as_of")), _json(summary)),
+    ).lastrowid  # fmt: skip
+
+
+# What a list of checks reads of each: its columns, source and counts out of its stored summary
 # (SQLite's JSON functions), never the rest of the summary (the hits and the kept locations).
-INVENTORY_BRIEF = f"{', '.join(INVENTORY_COLUMNS)}, json_extract(summary, '$.counts') AS counts"
+INVENTORY_BRIEF = (
+    f"{', '.join(INVENTORY_COLUMNS)}, json_extract(summary, '$.counts') AS counts, "
+    "json_extract(summary, '$.source') AS source"
+)
 
 
 def _inventories(where: str, parameters: tuple = (), *, whole: bool = False) -> list[dict]:
     """Rows of the inventories table of registered projects, newest first; none without a
     database or without the table (a file no check was recorded in is not changed). Each has
-    INVENTORY_COLUMNS and counts; whole: the stored summary too."""
+    INVENTORY_COLUMNS, source and counts; whole: the stored summary too."""
     path = db_path()
     if not path.exists():
         return []
@@ -678,7 +691,7 @@ def _inventories(where: str, parameters: tuple = (), *, whole: bool = False) -> 
             "ORDER BY id DESC",
             parameters,
         ).fetchall()
-    return [{**{name: row[name] for name in INVENTORY_COLUMNS},
+    return [{**{name: row[name] for name in (*INVENTORY_COLUMNS, "source")},
              "counts": _object(row["counts"]),
              **({"summary": json.loads(row["summary"])} if whole else {})}
             for row in rows]  # fmt: skip
@@ -693,9 +706,12 @@ def _object(text: str | None) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def list_inventories(project_id: int) -> list[dict]:
-    """A project's installed-version checks, newest first, with their counts (no summary)."""
-    return _inventories("project_id = ?", (project_id,))
+def list_inventories(project_id: int, *, include_integrated: bool = False) -> list[dict]:
+    """A project's standalone checks, optionally including the checks shown on its update runs."""
+    where = "project_id = ?"
+    if not include_integrated:
+        where += " AND json_extract(summary, '$.source') IS NOT 'update_preview'"
+    return _inventories(where, (project_id,))
 
 
 # A check that settles whether the lockfile installs a known malicious version: a match, a miss
@@ -784,7 +800,7 @@ def list_runs(
     flagged rows: known_hits, those whose known malicious slot is hit, and known_unknown, those
     whose slot said neither hit nor not_hit (a report without the slot, a list not connected, a
     failed lookup). The history journal also asks for the highest stored numeric score without
-    opening each report.
+    opening each report, and the installed check linked by each update preview.
     """
     flagged = "FROM results AS item WHERE item.run_id = runs.id AND item.status = 'flagged'"
     columns = ", ".join(RUN_COLUMNS) + (
@@ -794,7 +810,11 @@ def list_runs(
     )
     if with_peak:
         columns += f""", (SELECT MAX(item.score) FROM results AS item
-                          WHERE item.run_id = runs.id AND {VALID_SCORE}) AS peak_score"""
+                          WHERE item.run_id = runs.id AND {VALID_SCORE}) AS peak_score,
+                    CASE WHEN kind = 'update_preview' AND json_valid(preview)
+                         THEN CASE WHEN json_type(preview, '$.installed_known_id') = 'integer'
+                                   THEN json_extract(preview, '$.installed_known_id') END
+                    END AS installed_known_id"""
     query = f"SELECT {columns} FROM runs WHERE project_id = ?"
     parameters: tuple = (project_id,)
     if kind is not None:
@@ -803,7 +823,9 @@ def list_runs(
     if limit is not None:
         query, parameters = query + " LIMIT ?", (*parameters, limit)
     rows = _read(query, parameters)
-    known = ("known_hits", "known_unknown", *("peak_score",) * with_peak)
+    known = ("known_hits", "known_unknown")
+    if with_peak:
+        known += ("peak_score", "installed_known_id")
     return [{**_run(row), **{name: row[name] for name in known}} for row in rows]
 
 

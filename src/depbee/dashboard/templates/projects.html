@@ -9,53 +9,28 @@
 <div class="manager-body">
 <section class="add" aria-labelledby="register">
 <h2 id="register">프로젝트 등록</h2>
-<p class="lead">{% if not tabs %}등록한 프로젝트가 없습니다. {% endif %}package-lock.json이 있는 npm 프로젝트 폴더를 고르면 업로드 없이 바로 등록하고 {% if tabs %}그 프로젝트를{% else %}현황판을{% endif %} 엽니다.</p>
+<p class="lead" id="pick-hint">package-lock.json이 있는 npm 프로젝트 폴더를 선택하세요.</p>
 {% if error %}<p class="error" id="pickerror">{{ error }}</p>{% endif %}
-<form method="post" action="/projects/pick{{ query_suffix }}">
+<form method="post" action="/projects/pick">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <button class="primary" type="submit" aria-describedby="pick-hint{% if error %} pickerror{% endif %}" data-busy-label="폴더 선택 창을 확인하세요…">프로젝트 폴더 선택</button>
 </form>
-<details class="pick-help"><summary>폴더 선택 도움말</summary><p class="note" id="pick-hint">이 PC의 폴더 선택 창에서 고르고, 고른 폴더의 파일을 읽습니다. 창은 {{ pick_seconds }}초 뒤 닫히며, 보이지 않거나 키보드 입력을 받지 않으면 {{ switch_keys }}으로 전환하세요. 창을 닫거나 시간이 지나면 등록하지 않으며 이 버튼으로 다시 고릅니다.</p>
-<p class="note">등록만 하고 아무것도 실행하지 않습니다. 등록한 뒤 프로젝트 화면에서 "전체 업데이트 검사(update)"나 "lockfile 변경 검사(scan)"를 실행합니다. 이 폴더에서 CLI로 실행한 depbee update·depbee scan도 기록됩니다. 같은 폴더를 다시 고르면 처음 등록한 프로젝트가 열립니다.</p></details>
 </section>
 {% if tabs %}
 <section aria-labelledby="registered">
 <h2 id="registered">등록한 프로젝트 {{ tabs|length }}개</h2>
-<form class="manage-search" role="search" method="get" action="/">
-<input type="hidden" name="manage" value="1">
-<label for="project-query">이름 또는 전체 경로 검색</label>
-<div><input type="search" id="project-query" name="q" value="{{ query }}"><button type="submit">검색</button>{% if query %}<a class="action" href="/?manage=1">전체 보기</a>{% endif %}</div>
-</form>
-{% if query %}<p role="status" class="note">{% if listed %}검색 결과 {{ listed|length }}개{% else %}일치하는 프로젝트가 없습니다. 이름이나 경로를 다시 확인하세요.{% endif %}</p>{% endif %}
-{% set manage_url = "/?manage=1" ~ ("&" ~ query_suffix[1:] if query_suffix else "") %}
 <ul class="projects">
 {% for project in listed %}
 {% set url = "/projects/" ~ project.id %}
 <li>
-<h3><a href="{{ url }}">{{ project.name }}</a> <span class="verdict {{ project.cell }}"><span class="cell {{ project.cell }}" aria-hidden="true"></span>{{ project.state }}</span></h3>
+<h3><a href="{{ url }}">{{ project.name }}</a></h3>
 <p class="path">{{ project.path }}</p>
-{% if not project.found %}<p class="flag">찾을 수 없음. 폴더를 원래 위치로 되돌리거나, 옮긴 폴더를 위에서 새로 등록하세요. 지난 기록은 그대로 볼 수 있습니다. 더 쓰지 않는 프로젝트는 아래 "등록 해제"로 목록에서 뺄 수 있습니다.</p>{% endif %}
-{% if project.runs %}
-{% set latest = project.runs[0] %}
-<details><summary>최근 실행과 기록</summary>
-<dl class="latest">
-<div><dt>최근 실행</dt><dd><a href="/runs/{{ latest.id }}">#{{ latest.id }}</a> {{ latest.kind }}, {{ latest.created_at|when }}</dd></div>
-<div><dt>결과</dt><dd>{{ latest.status }}</dd></div>
-<div><dt>위험</dt><dd>{{ latest.counts.flagged }}</dd></div>
-{% if latest.risk %}<div><dt>기지 악성 여부</dt><dd>{{ latest.risk }}</dd></div>{% endif %}
-<div><dt>보류</dt><dd>{{ latest.counts.incomplete }}</dd></div>
-<div><dt>통과</dt><dd>{{ latest.counts.not_flagged }}</dd></div>
-<div><dt>삭제</dt><dd>{{ latest.counts.removed }}</dd></div>
-</dl>
-<h4>최근 {{ project.runs|length }}개 실행 추이</h4>
-{% with runs = project.runs %}{% include "counts.html" %}{% endwith %}
+<p class="project-links"><span class="note">등록 {{ project.registered_at|when }}</span><a class="unregister" href="{{ url }}/unregister" data-confirm-dialog="unregister-{{ project.id }}"><span class="visually-hidden">{{ project.name }} </span>등록 해제</a></p>
+<details class="managed-packages"><summary>패키지 목록{% if not project.problem %} <span>{{ project.dependencies|length }}개</span>{% endif %}</summary>
+{% if project.problem %}<p class="note">{{ project.problem }}</p>
+{% elif project.dependencies %}<ul>{% for dep in project.dependencies %}<li><span>{{ dep.name or "이름 없음" }}</span><code>{{ dep.version or "-" }}</code></li>{% endfor %}</ul>
+{% else %}<p class="note">설치된 패키지가 없습니다.</p>{% endif %}
 </details>
-{% endif %}
-{% if project.inventory %}<p>lockfile 전체 확인: <a href="/inventories/{{ project.inventory.id }}">확인 #{{ project.inventory.id }}</a> <span class="verdict {{ project.inventory.cell }}"><span class="cell {{ project.inventory.cell }}" aria-hidden="true"></span>{{ project.inventory.label }}</span>, {{ project.inventory.created_at|when }}</p>{% endif %}
-{% if not project.runs %}
-<p>기록된 실행이 없습니다. 프로젝트 화면에서 "전체 업데이트 검사(update)"나 "lockfile 변경 검사(scan)"를 실행하거나, 이 폴더에서 CLI로 depbee update나 depbee scan을 실행하면 기록됩니다.</p>
-{% endif %}
-<p class="project-links"><a class="action" href="{{ url }}">패키지</a> <a class="action" href="{{ url }}/updates">업데이트</a> <a class="action" href="{{ url }}/history">기록</a> <span class="note">등록 {{ project.registered_at|when }}</span> <a class="unregister" href="{{ url }}/unregister{{ query_suffix }}" data-confirm-dialog="unregister-{{ project.id }}"><span class="visually-hidden">{{ project.name }} </span>등록 해제</a></p>
 <dialog class="remove-modal" id="unregister-{{ project.id }}" aria-labelledby="unregister-title-{{ project.id }}">
 {% with target = project %}{% include "unregister_sheet.html" %}{% endwith %}
 </dialog>

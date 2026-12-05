@@ -10,7 +10,6 @@ import contextlib
 import io
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -97,19 +96,13 @@ class PickRouteTests(DashboardFixture):
         add = html.split('<section class="add"', 1)[1].split("</section>", 1)[0]
         self.assertEqual((add.count("<form "), add.count("<input "), add.count("<button ")),
                          (1, 1, 1))  # fmt: skip
-        # The dialog's time limit, the way back to its window and what closing it does are in
-        # view under the button, as what the button is described by.
-        hint = re.search(r'<p class="note" id="pick-hint">(.*?)</p>', add)[1]
-        self.assertIn("이 PC의 폴더 선택 창에서 고르고", hint)
-        self.assertIn(f"창은 {picker.PICK_SECONDS}초 뒤 닫히며", hint)
-        self.assertIn(f"{self.app.SWITCH_KEYS}으로 전환하세요.", hint)
-        self.assertIn("창을 닫거나 시간이 지나면 등록하지 않으며 이 버튼으로 다시 고릅니다.", hint)
+        self.assertIn('<p class="lead" id="pick-hint">package-lock.json이 있는 npm 프로젝트 폴더를 선택하세요.</p>', add)
         self.assertEqual(html.count('class="primary"'), 1)
         self.assertNotIn('role="alert"', html)
         # No path is typed and no folder is uploaded: no such field or form on the page.
         for absent in TYPED:
             self.assertNotIn(absent, html)
-        self.assertIn('<summary>폴더 선택 도움말</summary>', add)
+        self.assertNotIn('폴더 선택 도움말', add)
         # The section comes before the list of the registered projects.
         self.assertLess(html.index(PICK_FORM), html.index("등록한 프로젝트 1개"))
         self.assertEqual(self.choose.call_count, 0)  # looking opens no dialog
@@ -248,7 +241,7 @@ class PickRouteTests(DashboardFixture):
         self.assertIn(f"<h1>{self.app.PICK_OPEN_TITLE}</h1>", again.text)
         self.assertIn(f'<p class="error">{self.app.PICK_OPEN}</p>', again.text)
         self.assertIn(f"<p>{self.app.PICK_OPEN_NOTE}</p>", again.text)
-        self.assertIn('<a class="tab manage" href="/?manage=1" aria-current="page">프로젝트 관리</a>',
+        self.assertIn('<a class="tab manage" href="/?manage=1" aria-current="page"><svg',
                       again.text)  # fmt: skip
         self.assertNotIn("이력에 기록하지 않았습니다.", again.text)
         self.assertEqual(seen["page"].status_code, 200)

@@ -3,12 +3,14 @@
 .overview p { max-width: none; }
 .ov-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
 .ov-head :is(h1,h2,p,form) { margin: 0; }
+.ov-actions { display: flex; align-items: center; gap: .5rem; }
+.registry-refresh { display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem; min-height: 2.75rem; padding: .55rem; }
+.registry-refresh svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .ov-head .note { margin-top: .35rem; }
 .ov-chart { display: grid; grid-template-columns: minmax(0,1fr); align-items: center; gap: 1rem; margin-top: 1.3rem; padding: 1.25rem; border-radius: .75rem; background: var(--rail-bg); color: var(--rail-ink); --glyph: var(--rail-glyph); }
 .ov-chart h2 { margin: 0; color: inherit; font-size: 1rem; }
 .ov-chart .ov-total { margin: .4rem 0; color: var(--rail-muted); }
 .ov-total b { color: var(--rail-ink); font: 800 2.25rem/1.1 var(--mono); }
-.ov-chart .ov-map-hint { max-width: 24ch; margin: 0; color: var(--rail-muted); font-size: .8125rem; }
 .ov-map { min-width: 0; padding: .45rem .15rem; max-height: 18rem; overflow: auto; scroll-padding: .5rem; }
 .ov-comb-row { display: flex; gap: .2rem; }
 .ov-comb-row + .ov-comb-row { margin-top: -.5rem; }
@@ -33,7 +35,7 @@
 .ov-chart .cell.stale { --mark: var(--rail-fail); }
 .ov-list-title { margin-top: 1.5rem; }
 .ov-list-title h2 span { color: var(--muted); font-size: .875rem; }
-.ov-list-title a,.ov-row a,.ov-more summary { display: inline-flex; align-items: center; min-height: 2.75rem; }
+.ov-list-title a,.ov-row a { display: inline-flex; align-items: center; min-height: 2.75rem; }
 .ov-ledger { min-width: 0; }
 .ov-columns { display: none; }
 .ov-row { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .4rem .8rem; padding: .8rem; margin: .6rem 0 0; background: var(--sheet); border: 1px solid var(--line); border-radius: .5rem; }
@@ -46,18 +48,13 @@
 .ov-name { font-weight: 800; }
 .ov-path,.ov-row time { color: var(--muted); font: .8125rem/1.5 var(--mono); overflow-wrap: anywhere; }
 .ov-path { display: block; }
-.ov-kind,.ov-reason { display: block; color: var(--muted); font-size: .8125rem; }
+.ov-kind { display: block; color: var(--muted); font-size: .8125rem; }
 .ov-kind { font-weight: 650; }
-.ov-reason { margin-top: .3rem; overflow-wrap: anywhere; }
 .ov-result { grid-column: 1/-1; }
+.ov-result a, .ov-result .verdict { max-width: 100%; }
+.ov-result .verdict { white-space: normal; overflow-wrap: anywhere; }
 .ov-time { display: none; }
-.ov-apply,.ov-more { font-size: .875rem; }
-.ov-last { display: block; font-size: .8125rem; font-weight: 500; }
-.ov-apply a,.ov-last a { margin-inline-start: .25rem; font-size: .8125rem; }
-.ov-more { grid-column: 1/-1; margin: 0; padding: 0; }
-.ov-more summary { display: list-item; width: fit-content; max-width: 100%; padding: .2rem; color: var(--muted); overflow-wrap: anywhere; cursor: pointer; }
-.ov-more dl { display: flex; flex-wrap: wrap; gap: .5rem 2rem; padding: .7rem; margin: 0; background: var(--head); }
-.ov-more :is(dd,dt) { margin: 0; }.ov-more dt { color: var(--muted); font-size: .8125rem; }
+.ov-discovery { grid-column: 1/-1; font-size: .9375rem; }
 .overview .verdict.gone { --ground: var(--risk-wash); --tone: var(--risk); }
 .overview .verdict.stale,.overview .verdict.fail { --ground: var(--fail-wash); --tone: var(--fail); }
 @container overview (min-width: 34rem) {
@@ -68,7 +65,7 @@
   .ov-chart { grid-template-columns: minmax(0,1fr) minmax(13.5rem,1.1fr) minmax(8rem,.6fr); padding: 1.5rem; }
   .ov-states { display: grid; grid-column: auto; grid-template-columns: 1fr; gap: .2rem; }
   .ov-ledger { margin-top: .5rem; border: 1px solid var(--line); border-radius: .5rem; overflow: clip; background: var(--sheet); }
-  .ov-columns,.ov-row { display: grid; grid-template-columns: minmax(0,1.45fr) minmax(0,.65fr) minmax(0,.8fr) minmax(0,1.5fr); column-gap: 1rem; padding: .65rem 1rem; }
+  .ov-columns,.ov-row { display: grid; grid-template-columns: minmax(0,1.45fr) minmax(0,1.1fr) minmax(0,.95fr) minmax(0,.65fr); column-gap: 1rem; padding: .65rem 1rem; }
   .ov-columns { background: var(--head); color: var(--muted); font-size: .8125rem; font-weight: 650; }
   .ov-row { border: 0; border-top: 1px solid var(--line); border-radius: 0; margin: 0; align-items: start; }
   .ov-identity { grid-column: 1; grid-row: 1; }
@@ -76,12 +73,7 @@
   .ov-result { grid-column: 2; grid-row: 1; }
   .ov-kind { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .ov-time { display: block; grid-column: 3; grid-row: 1; }
-  .ov-more { grid-column: 4; grid-row: 1; }
-  @supports selector(details::details-content) {
-    .ov-more { display: contents; }
-    .ov-more summary { grid-column: 4; grid-row: 1; }
-    .ov-more::details-content { grid-column: 1/-1; }
-  }
+  .ov-discovery { grid-column: 4; grid-row: 1; }
 }
 body.start { background: var(--surface); color: var(--ink); }
 .start .start-card { width: min(100%,25rem); margin: 0; padding: 2rem; text-align: center; border: 1px solid var(--line); border-radius: .75rem; background: var(--sheet); box-shadow: var(--shadow); }
@@ -93,9 +85,12 @@ body.start { background: var(--surface); color: var(--ink); }
 .start .theme button:not(:hover),.start .guide-link:not(:hover) { color: var(--ink); }
 .project-manager { width: min(100%,42rem); max-width: 100%; justify-self: start; }
 .manager-body { display: grid; grid-template-columns: minmax(0,1fr); gap: 1.4rem; }
-.manager-body > section { min-width: 0; margin: 0; }.manager-body .pick-help { margin-bottom: 0; }
-.manage-search { margin-block: .6rem; }.manage-search label { font-weight: 700; }
-.manage-search > div { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }.manage-search input { min-width: min(100%,9rem); flex: 1 1 10rem; }
+.manager-body > section { min-width: 0; margin: 0; }
+.managed-packages { border-top: 1px solid var(--line); }
+.managed-packages summary { padding-block: .55rem; cursor: pointer; font-weight: 650; }
+.managed-packages summary span { color: var(--muted); font-weight: 500; }
+.managed-packages ul { max-height: 16rem; margin: .25rem 0; padding: 0; overflow: auto; list-style: none; }
+.managed-packages li { display: flex; justify-content: space-between; gap: .75rem; padding: .25rem 0; overflow-wrap: anywhere; }
 .project-manager .path,.project-manager .projects h3 a,.remove-modal .path { overflow-wrap: anywhere; }
 .remove-modal { box-sizing: border-box; width: min(32rem,calc(100% - 2rem)); max-height: 85vh; padding: 0; border: 1px solid var(--line); border-radius: .65rem; color: var(--ink); background: var(--sheet); overflow-y: auto; }
 .remove-modal::backdrop { background: color-mix(in srgb,var(--rail-bg) 65%, transparent); }

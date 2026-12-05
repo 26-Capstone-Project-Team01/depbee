@@ -25,7 +25,7 @@ dev = ["ruff>=0.12,<1", "build>=1.2,<2", "httpx2>=2.16,<3"]
 # Read-only MCP entry point (depbee mcp); the depbee package itself never imports it.
 mcp = ["mcp>=2.3,<3"]
 # Local history dashboard (depbee dashboard); only depbee.dashboard.app imports these.
-web = ["starlette>=1.10,<2", "jinja2>=3.1.6,<4", "uvicorn>=0.54,<0.55"]
+web = ["starlette>=1.10,<2", "jinja2>=3.1.6,<4", "uvicorn>=0.54,<0.55", "node-semver>=0.9.1,<1"]
 
 [project.scripts]
 depbee = "depbee.cli:main"

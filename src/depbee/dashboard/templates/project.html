@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ project.name }} 패키지 - depbee{% endblock %}
-{% block shell %}{% if project.found and not problem %} class="split"{% endif %}{% endblock %}
+{% block shell %}{% if selected %} class="split"{% endif %}{% endblock %}
 {% block main %}
 {% set url = "/projects/" ~ project.id %}
 {# selected: the candidate the view opens (app.project), one of the rows listed here. A pick
@@ -17,7 +17,13 @@
 <div class="bench">
 <section class="pane" aria-labelledby="packages-title">
 <div class="pane-head">
-<h2 id="packages-title">패키지</h2>
+<h2 id="packages-title">설치된 패키지</h2>
+{% if project.found and not problem %}
+<div class="kind-help">
+<button type="button" class="help" popovertarget="help-reading" aria-label="의존성 종류 설명" aria-describedby="help-reading" popovertargetaction="show"><span aria-hidden="true">?</span></button>
+<div class="help-pop" id="help-reading" popover><p><strong>직접 의존성</strong> 프로젝트가 직접 선언한 이름으로 설치한 패키지입니다.</p><p><strong>간접 의존성</strong> 다른 패키지가 필요로 해서 설치한 패키지입니다.</p></div>
+</div>
+{% endif %}
 </div>
 {% if not project.found %}
 {# The head above says that the folder is missing and where to go. #}
@@ -25,17 +31,12 @@
 {% elif problem %}
 <p class="error">{{ problem }}</p>
 {% else %}
-<div class="help-pop" id="help-reading" popover>
-<p>"직접 의존성"은 package-lock.json 루트 항목에 이름이 선언되어 node_modules/&lt;이름&gt;에 설치된 패키지이고, 뒤의 일반·개발·선택·피어는 그 선언이 dependencies·devDependencies·optionalDependencies·peerDependencies 중 어디에 있는지입니다(여러 곳이면 모두). "선언 이름"은 패키지 이름과 다른 이름(alias)으로 선언된 경우입니다.</p>
-<p>"간접 의존성"은 그 밖의 모든 항목으로, 루트에 선언되지 않았지만 다른 패키지가 필요로 해서 설치된 패키지입니다. 직접 의존성과 이름이 같아도 다른 패키지 아래(node_modules/a/node_modules/b)에 따로 설치된 사본은 간접 의존성입니다. 예를 들어 mime-types를 선언하면 mime-types가 필요로 하는 mime-db가 간접 의존성으로 함께 설치됩니다. 둘 다 node_modules 바로 아래에 놓일 수 있어 설치 위치로는 구분되지 않고, 선언 여부로 구분합니다. 간접 의존성은 따로 지정해 검사할 수 없으며, 그것을 필요로 하는 직접 의존성을 검사할 때 함께 다시 계산됩니다.</p>
-<p>후보는 package.json이 허용하는 범위 안에서 npm이 고른 버전이며, 지금의 package.json과 package-lock.json으로 만든 업데이트 미리보기(depbee update)의 결과만 보입니다. 후보 옆의 반영 가능·확인 필요·반영 거부는 그 후보 하나를 업데이트 반영 기준으로 본 결과입니다. "검사 전" 항목은 위의 전체 업데이트 검사로 한꺼번에, 직접 의존성은 그 행의 버튼으로 하나씩 검사합니다. 검사는 대상을 확인한 뒤에 시작하고 프로젝트 파일을 바꾸지 않으며, 진행 화면이 끝나면 변경을 검토하고 반영하는 화면이 됩니다. "후보 없음"은 그 미리보기에서 바뀌지 않은 항목입니다. 후보를 누르면 검사 근거가 열리고, 그 안의 "보고서에서 전체 근거 보기"가 그 미리보기를 저장한 보고서의 해당 항목을 엽니다.</p>
-</div>
 {% include "dep_split.html" %}
 {# The tabs (app.SHOWS): links that keep the search and the kind, each with how many of the
    rows those leave it holds (app.project). A tab with none is words, not a link; before any
    preview no row has been previewed, which is not "0 candidates". #}
 <nav class="filter-tabs" aria-label="패키지 목록 거르기">
-{% for key, label in (("all", "전체"), ("candidates", "후보"), ("unchecked", "검사 전"), ("none", "후보 없음")) %}
+{% for key, label in (("all", "전체"), ("candidates", "검사한 후보"), ("unchecked", "검사 전"), ("none", "후보 없음")) %}
 {% set target = search ~ ("show=" ~ key ~ "&" if key != "all" else "") ~ open_item %}
 {% if counts[key] %}<a href="{{ url }}{% if target %}?{{ target[:-1] }}{% endif %}"{% if show == key %} aria-current="true"{% endif %}>{{ label }} <span class="filter-count">{{ counts[key] }}</span></a>{% else %}<span class="filter-off"{% if show == key %} aria-current="true"{% endif %}>{{ label }} <span class="filter-count">0</span></span>{% endif %}
 {% endfor %}
@@ -56,16 +57,15 @@
 {% endif %}
 {# What the stored update previews of the files as they are now say (app._update_state). #}
 <p class="state">
-{% if state.rows and state.full %}전체 업데이트 검사에서 후보 {{ state.rows|length }}개를 찾았습니다. 후보를 고르면 반영 여부와 검사 근거를 이 화면에서 보고, 그 후보의 미리보기에서 반영합니다.
-{% elif state.rows %}지정한 패키지만 검사했고 업데이트 후보 {{ state.rows|length }}개를 찾았습니다. 나머지 패키지는 검사 전입니다. 후보를 고르면 반영 여부와 검사 근거를 이 화면에서 보고, 그 후보의 미리보기에서 반영합니다.
+{% if state.rows and state.full %}전체 업데이트 검사에서 후보 {{ state.rows|length }}개를 찾았습니다.
+{% elif state.rows %}지정한 패키지만 검사했고 업데이트 후보 {{ state.rows|length }}개를 찾았습니다. 나머지 패키지는 검사 전입니다.
 {% elif state.full %}{{ state.full.created_at|when }}의 전체 업데이트 검사에서 바뀌는 항목이 없었습니다. 후보 0개입니다.
 {% elif state.checks %}지정한 패키지만 검사했고 그 패키지에는 업데이트 후보가 없었습니다. 나머지 패키지는 검사 전입니다.
 {% elif not state.readable %}package.json이나 package-lock.json을 읽을 수 없어 업데이트 후보를 알 수 없습니다.
 {% elif state.last %}마지막 업데이트 검사 뒤에 package.json이나 package-lock.json이 바뀌었습니다. 업데이트 검사를 다시 실행하세요.
-{% else %}아직 업데이트 검사를 실행하지 않았습니다. 검사 전은 후보 0개와 다릅니다.
+{% else %}아직 업데이트 검사를 실행하지 않았습니다.
 {% endif %}
 </p>
-<p class="note">이 목록의 상태는 업데이트 검사(update) 결과입니다. lockfile 변경 검사(scan)와 lockfile 전체 버전 기지 악성 확인 결과는 <a href="{{ url }}/history">기록</a>에 있습니다.</p>
 {% if query or scope != "all" or show != "all" %}
 <p class="filter-summary">검색 결과 <strong>{{ rows|length }}개</strong>. <a href="{{ url }}">필터 초기화</a></p>
 {% endif %}
@@ -75,7 +75,7 @@
    candidate's after an arrow), then whether the candidate could be applied. The candidate is
    the one link of the row that picks it; a pointer anywhere on the row reaches it (style.css),
    and the report's own row is reached from the inspector. #}
-<thead><tr><th scope="col">패키지</th><th scope="col">버전</th><th scope="col">반영 여부</th></tr></thead>
+<thead><tr><th scope="col">패키지</th><th scope="col">버전</th><th scope="col">업데이트 검사</th></tr></thead>
 <tbody>
 {% for row in rows %}
 {% set candidate = row.candidate %}
@@ -107,8 +107,5 @@
 {% endif %}
 {% endif %}
 </section>
-{% if project.found and not problem and not shown.inspector %}
-{% include "inspector.html" %}
-{% endif %}
 </div>
 {% endblock %}

@@ -2,24 +2,28 @@
 {% block title %}모델 정보 - depbee{% endblock %}
 {% block main %}
 <h1>모델 정보</h1>
-<p class="lead">저장된 실행의 보고서에 있는 값만 보입니다(모델마다 가장 최근 실행 기준).</p>
-<p class="note">{{ limits }}</p>
+<p class="lead">모델별 최근 실행 보고서를 기준으로 표시합니다.</p>
 {% if not models %}
-<p class="empty">저장된 실행이 없습니다. 등록한 프로젝트에서 lockfile 변경 검사나 업데이트 검사를 실행하면 그 보고서의 모델 정보가 여기에 나옵니다.</p>
+<p class="empty">아직 실행 기록이 없습니다. 업데이트 검사나 lockfile 변경 검사 후 모델 정보를 볼 수 있습니다.</p>
 {% endif %}
 {% for model in models %}
 <section class="model-sheet">
-<h2>{{ model.model_id if model.model_id is not none else "모델 없이 실행" }}</h2>
-<dl class="pairs identity">
-<dt>판정 기준 점수</dt><dd>{{ model.threshold|plain if model.threshold is not none else "보고서에 기록 없음" }}</dd>
-<dt>실행 수</dt><dd>{{ model.runs }}</dd>
-<dt>마지막 실행</dt><dd>{{ model.last|when }}</dd>
-<dt>model_sha256</dt><dd>{{ model.model_sha256 if model.model_sha256 is not none else "보고서에 기록 없음" }}</dd>
-<dt>manifest_sha256</dt><dd>{{ model.manifest_sha256 if model.manifest_sha256 is not none else "보고서에 기록 없음" }}</dd>
-<dt>분석기</dt><dd>{{ model.analyzer_version if model.analyzer_version is not none else "보고서에 기록 없음" }}</dd>
-<dt>depbee-analyzer</dt><dd>{% if model.extractor %}{{ model.extractor|join(", ") }}{% else %}보고서에 기록 없음{% endif %}</dd>
+<h2>{{ model.model_id if model.model_id is not none else "모델 정보 없음" }}</h2>
+<dl class="model-metrics">
+<div><dt>ML 판정 기준 점수</dt><dd>{{ model.threshold|plain if model.threshold is not none else "기록 없음" }}</dd></div>
+<div><dt>실행 수</dt><dd>{{ model.runs }}회</dd></div>
+<div><dt>마지막 실행</dt><dd>{{ model.last|when }}</dd></div>
 </dl>
-{% if not model.provenance %}<p class="note">이 보고서에는 provenance가 없어 해시를 확인할 수 없습니다.</p>{% endif %}
+<details class="model-source">
+<summary>모델 출처와 분석기</summary>
+<dl class="identity">
+<dt>모델 SHA-256</dt><dd>{{ model.model_sha256 or "기록 없음" }}</dd>
+<dt>매니페스트 SHA-256</dt><dd>{{ model.manifest_sha256 or "기록 없음" }}</dd>
+<dt>분석기 버전</dt><dd>{{ model.analyzer_version or "기록 없음" }}</dd>
+{% for label, value in model.extractor %}<dt>{{ label }}</dt><dd>{{ value }}</dd>
+{% else %}<dt>특징 추출기</dt><dd>기록 없음</dd>{% endfor %}
+</dl>
+</details>
 </section>
 {% endfor %}
 {% endblock %}

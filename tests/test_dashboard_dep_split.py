@@ -46,12 +46,13 @@ class DependencyScopeTests(test_dashboard.DashboardFixture):
                 self.assertEqual(sum(data[2] for data in controls.values()), 1)
                 self.assertEqual(html.count('popovertarget="help-reading"'), 1)
                 self.assertLess(html.index('class="scope-counts"'), html.index('class="filter-tabs"'))
-                self.assertIn("package-lock.json의 설치 위치 3곳을 셉니다.", html)
+                self.assertNotIn("설치 위치 3곳을 셉니다.", html)
+                self.assertIn('aria-describedby="help-reading"', html)
                 self.assertNotIn('id="dep-scope"', html)
         for kind, count in (("all", 3), ("direct", 1), ("nested", 2)):
             target = keys(self.page(url))[kind][1]
             self.assertEqual(len(test_dashboard.package_rows(self.page(target))), count)
-        self.assertIn("node_modules 바로 아래에 놓여도 선언하지 않았으면 간접 의존성", html)
+        self.assertIn("<strong>간접 의존성</strong> 다른 패키지가 필요로 해서 설치한 패키지", html)
 
     def test_scope_links_keep_search_and_status_with_an_explicit_way_back(self):
         self.lockfile(["example"], ["example", "hoisted"])
@@ -84,7 +85,7 @@ class DependencyScopeTests(test_dashboard.DashboardFixture):
         self.assertEqual(keys(html), {"all": ("span", None, True, 0),
                                       "direct": ("span", None, False, 0),
                                       "nested": ("span", None, False, 0)})
-        self.assertIn("package-lock.json을 읽었고 설치 위치가 0곳입니다.", html)
+        self.assertIn("설치된 의존성이 없습니다.", html)
         self.head.write_text("{broken", encoding="utf-8")
         html = self.page("/projects/1")
         self.assertIn("package-lock.json을 읽을 수 없습니다", html)

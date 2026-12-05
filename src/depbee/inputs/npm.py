@@ -133,7 +133,7 @@ def registry_identity_problem(entry: dict) -> str | None:
     registry.npmjs.org tarball that names another package or version, or that carries anything
     beyond its path. The tarball path is /<name>/-/<last part of name>-<version>.tgz, the scope's
     slash also encoded (%2f); its version may leave out the build metadata the entry has. Used by
-    the installed-version check (pipeline.inventory) alone; a scan keeps its own rules."""
+    the installed-version check and dashboard registry discovery; a scan keeps its own rules."""
     from ..known_malicious import version_key  # here: known_malicious imports pipeline
 
     name, version = entry.get("name"), entry.get("version")

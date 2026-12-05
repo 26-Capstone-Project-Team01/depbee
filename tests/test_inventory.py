@@ -226,16 +226,16 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
         self.addCleanup(client.close)
         return client
 
-    def test_the_dashboard_action_records_and_reopens_its_result_after_a_restart(self):
+    def test_only_stored_inventory_results_reopen_after_a_restart(self):
         project_id = history.register_project(self.project)
-        head = self.page(f"/projects/{project_id}")
-        self.assertIn(f'action="/projects/{project_id}/inventories"', head)
-        self.assertIn(">lockfile 전체 버전 기지 악성 확인</button>", head)
-        self.assertEqual(self.post(project_id, csrf="other").status_code, 403)
-        response = self.post(project_id, client=self.client_with(self.folder))
-        self.assertEqual(response.status_code, 303)
-        address = response.headers["location"]
-        self.assertRegex(address, r"\A/inventories/[0-9]+\Z")
+        with mock.patch.object(service, "check_installed") as check:
+            head = self.page(f"/projects/{project_id}")
+            self.assertNotIn(f'action="/projects/{project_id}/inventories"', head)
+            self.assertEqual(self.post(project_id).status_code, 404)
+            check.assert_not_called()
+        self.assertEqual(history.list_inventories(project_id), [])
+        stored = history.record_inventory(project_id, 0, self.check())
+        address = f"/inventories/{stored}"
         # Another start of the dashboard (a new app and csrf) finds it in the project history.
         restarted = self.client_with(None)
         listed = restarted.get(f"/projects/{project_id}/history").text
@@ -250,14 +250,6 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
             self.assertIn(shown, html)
         self.assertNotIn("MAL-EXAMPLE-0103", html)
         self.page(address)  # the page rules: one script, own links only
-
-    def test_a_missing_index_is_an_error_page_and_records_nothing(self):
-        project_id = history.register_project(self.project)
-        response = self.post(project_id)  # this app has no index, and none is shipped in tests
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("lockfile 전체 버전 기지 악성 확인 오류", response.text)
-        self.assertEqual(history.list_inventories(project_id), [])
-        self.assertIn("아직 확인하지 않았습니다.", self.page(f"/projects/{project_id}/history"))
 
     def test_an_unchanged_known_hit_is_no_change_for_a_scan_and_a_hit_for_the_check(self):
         # The lockfile is its own base: the diff has no change, the installed version is listed.
@@ -323,62 +315,6 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
         # The scan's own rule for a registry tarball is not this one.
         self.assertIsNone(registry_identity_problem({**reg("other"), "name": "other"}))
 
-    def test_each_post_checks_the_lockfile_as_the_packages_view_does(self):
-        project_id = history.register_project(self.project)
-        client = self.client_with(self.folder)
-        seen, unlinked = [], dashboard_app.mcp._unlinked
-
-        def spy(path, what):
-            seen.append(what)
-            return unlinked(path, what)
-
-        with mock.patch.object(dashboard_app.mcp, "_unlinked", spy):
-            self.assertEqual(self.post(project_id, client=client).status_code, 303)
-        self.assertIn("package-lock.json", seen)
-        # A lockfile that became a link to a share (the guard refuses it), or a folder.
-        refused = mock.patch.object(dashboard_app.mcp, "_unlinked", side_effect=lambda path, what:
-                                    unlinked(path, what) if what != "package-lock.json"
-                                    else (_ for _ in ()).throw(GuardError("synthetic share")))  # fmt: skip
-        with refused, mock.patch.object(service, "check_installed") as checked:
-            response = self.post(project_id, client=client)
-        self.assertEqual(response.status_code, 400)
-        self.assertIn(dashboard_app.LOCK_UNREADABLE, response.text)
-        checked.assert_not_called()
-        self.head.unlink()
-        self.head.mkdir()
-        with mock.patch.object(service, "check_installed") as checked:
-            response = self.post(project_id, client=client)
-        self.assertIn("package-lock.json이 일반 파일이 아닙니다.", response.text)
-        checked.assert_not_called()
-        self.assertEqual(len(history.list_inventories(project_id)), 1)
-
-    def test_a_check_is_not_recorded_under_a_registration_made_while_it_ran(self):
-        project_id = history.register_project(self.project)
-        real = service.check_installed
-
-        def meanwhile(*args, **kwargs):
-            history.unregister_project(project_id)
-            history.register_project(self.project)
-            return real(*args, **kwargs)
-
-        with mock.patch.object(service, "check_installed", side_effect=meanwhile):
-            response = self.post(project_id, client=self.client_with(self.folder))
-        self.assertEqual(response.status_code, 200)
-        self.assertIn(dashboard_app.INVENTORY_NOT_RECORDED, response.text)
-        self.assertIn("MAL-EXAMPLE-0101", response.text)
-        self.assertEqual(history.list_inventories(project_id), [])
-
-    def test_a_finished_check_is_shown_when_the_history_fails_after_it(self):
-        project_id = history.register_project(self.project)
-        outage = sqlite3.OperationalError("synthetic outage")
-        with mock.patch.object(history, "record_inventory", side_effect=outage), \
-                mock.patch.object(history, "latest_inventories", side_effect=outage):
-            response = self.post(project_id, client=self.client_with(self.folder))
-        self.assertEqual(response.status_code, 200)
-        for shown in (dashboard_app.INVENTORY_NOT_RECORDED, dashboard_app.RAIL_UNREAD,
-                      "MAL-EXAMPLE-0101"):  # fmt: skip
-            self.assertIn(shown, response.text)
-
     def test_a_given_index_needs_no_saved_settings(self):
         settings = config.path()
         settings.parent.mkdir(parents=True, exist_ok=True)
@@ -393,7 +329,7 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
         self.write(self.head, {"lockfileVersion": 3, "packages": {"node_modules/other": reg("other")}})
         history.record_inventory(project_id, 0, self.check())
         overview = self.page("/")
-        self.assertIn("lockfile 전체 확인 기지 악성 일치 없음", overview)
+        self.assertIn("lockfile 설치 버전 기지 악성 일치 없음", overview)
         self.assertIn('aria-hidden="true">일치 없음</span>', overview)  # the rail's word
         self.assertIn("기록<span class=\"view-count\">1</span>", self.page(f"/projects/{project_id}"))
         # An older passing scan and a newer check that matched: never drawn as a pass.
@@ -402,19 +338,60 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
         self.write(self.head, installed())
         check = history.record_inventory(project_id, 0, self.check())
         overview = self.page("/")
-        self.assertIn("lockfile 전체 확인 기지 악성 일치", overview)
+        self.assertIn("lockfile 설치 버전 기지 악성 일치", overview)
         self.assertNotIn('<span class="verdict pass">', overview)
-        self.assertIn(f'href="/inventories/{check}"', overview)
+        self.assertIn(f'href="/inventories/{check}"', test_dashboard.main_of(overview))
         self.assertIn('<span class="n-risk">기지 악성 3</span>', overview)  # the check's count
         self.assertIn("기록<span class=\"view-count\">3</span>", self.page(f"/projects/{project_id}"))
         manage = self.page("/?manage=1")
-        self.assertIn(f'href="/inventories/{check}"', manage)
-        # A newer run with a mixed risk: management says how many are known matches too.
+        self.assertNotIn(f'href="/inventories/{check}"', test_dashboard.main_of(manage))
+        # The journal preserves the known-match count for later runs.
         history.record("scan", self.project, RiskWordsTests.two_risks(self))
-        self.assertIn("위험 2건 중 기지 악성 1건", self.page("/?manage=1"))
+        self.assertIn("위험 2건 중 기지 악성 1건", self.page(f"/projects/{project_id}/history"))
         # The check still stands over the newer run: only a newer check can clear it.
-        self.assertIn("lockfile 전체 확인 기지 악성 일치", self.page("/"))
+        self.assertIn("lockfile 설치 버전 기지 악성 일치", self.page("/"))
 
+    def test_installed_hit_and_later_incomplete_check_link_to_their_own_evidence(self):
+        project_id = history.register_project(self.project)
+        incomplete = {"status": "incomplete", "counts": {}}
+        legacy = history.record_inventory(project_id, 0, incomplete)
+        hit = self.check()
+        self.save_locks()
+        report = self.scan_with(0.1, known_malicious=KnownList())
+        self.assertEqual(report["status"], "passed")
+        run = history.record("update_preview", self.project, report,
+                             {**test_dashboard.PREVIEW, "installed_known": hit})
+        matched = history.get_run(run)["preview"]["installed_known_id"]
+        self.assertNotEqual(matched, run)
+
+        for rechecked in (False, True):
+            with self.subTest(rechecked=rechecked):
+                if rechecked:
+                    latest = history.record_inventory(project_id, 0, incomplete)
+                overview = self.page("/")
+                row = overview.split(f'id="overview-project-{project_id}"', 1)[1].split("</article>")[0]
+                rail = overview.split('<nav id="project-nav"', 1)[1].split("</nav>")[0]
+                self.assertIn("다음 업데이트 검사", row)
+                for surface in (rail, row):
+                    self.assertIn(f'href="/projects/{project_id}"', surface)
+                    hit_link = surface.split(f'href="/inventories/{matched}"', 1)[1].split("</a>")[0]
+                    self.assertIn("기지 악성 일치", hit_link)
+                    if rechecked:
+                        latest_link = surface.split(f'href="/inventories/{latest}"', 1)[1].split("</a>")[0]
+                        self.assertIn("대조하지 못함", latest_link)
+                self.assertIn("MAL-EXAMPLE-0101", self.page(f"/inventories/{matched}"))
+                if rechecked:
+                    self.assertIn("대조하지 못했습니다.", self.page(f"/inventories/{latest}"))
+
+        journal = test_dashboard.main_of(self.page(f"/projects/{project_id}/history"))
+        card = journal.split(f'class="journal-card" href="/runs/{run}"', 1)[1].split("</a>")[0]
+        for label in ("새로 들어오는 버전", "통과", "업데이트 전 lockfile", "기지 악성 일치 있음",
+                      "다음 업데이트 검사"):
+            self.assertIn(label, card)
+        self.assertNotIn(f'class="journal-card" href="/inventories/{matched}"', journal)
+        self.assertEqual(journal.count('class="journal-card"'), 3)
+        self.assertIn(f'class="journal-card" href="/inventories/{legacy}"', journal)
+        self.assertIn(f'href="/inventories/{matched}"', test_dashboard.main_of(self.page(f"/runs/{run}")))
 
     def test_a_match_stands_until_a_check_settles_it(self):
         """A recheck that could not look the matched location up (nothing to look up, some
@@ -439,7 +416,7 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
                 history.record_inventory(project_id, 0, summary)
                 overview = self.page("/")
                 self.assertNotIn('<span class="verdict pass">', overview)
-                self.assertIn("기지 악성 일치 미해소, 최근 확인", overview)
+                self.assertIn("기지 악성 일치 미해소", overview)
                 self.assertIn('<span class="n-risk">기지 악성 1</span>', overview)
         for packages in ({"node_modules/other": reg("other")}, {}):
             with self.subTest(settled=len(packages)):
@@ -461,7 +438,7 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
             "node_modules/linked": {"link": True}}})
         history.record_inventory(project_id, 0, self.check())
         overview = self.page("/")
-        self.assertIn("lockfile 전체 확인 확인할 수 있는 버전 없음", overview)
+        self.assertIn("lockfile 설치 버전 확인할 수 있는 버전 없음", overview)
         self.assertNotIn('<span class="verdict pass">', overview)
         # A newer run that found a risk is not hidden by a check of another scope either.
         self.save_locks()
@@ -560,7 +537,7 @@ class RiskWordsTests(test_dashboard.DashboardFixture):
             html = self.page(f"/runs/{run_id}")
             self.assertIn("위험 1건(기지 악성 여부는 색인으로 확인 안 됨)", html)
             self.assertNotIn("기지 악성 0건", html)
-        self.assertIn("위험 1건(기지 악성 여부는 색인으로 확인 안 됨)", self.page("/"))
+        self.assertIn(f'href="/runs/{old}"', self.page("/"))
 
 
 class RuleOnlyTests(test_dashboard.DashboardFixture):
@@ -590,9 +567,9 @@ class RuleOnlyTests(test_dashboard.DashboardFixture):
             with self.subTest(rule_hit=hit):
                 self.assertEqual((report["results"][0]["status"], report["exit_code"]),
                                  ("not_flagged", 0))  # fmt: skip
-                history.record("update_preview", self.project, report, self.made_now())
+                run = history.record("update_preview", self.project, report, self.made_now())
                 for url in (f"/projects/{self.project_id}", f"/projects/{self.project_id}/updates"):
-                    html = self.page(url)
+                    html = self.page(f"{url}?item={run}.0")
                     self.assertIn("반영 가능", html)
                     self.assertEqual("정적 규칙 적중 · 근거 확인" in html, hit, url)
                     self.assertEqual(self.app.RULE_FREE_WHY in html, hit, url)

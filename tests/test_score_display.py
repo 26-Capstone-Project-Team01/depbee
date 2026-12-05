@@ -296,7 +296,7 @@ class DashboardTests(test_dashboard.DashboardFixture):
         chart = self.app._score_chart(rows)
         self.assertEqual([point["label"] for point in chart["points"]], ["<0.001", FULL])
 
-    def test_update_candidate_and_its_inspector_show_the_same_score(self):
+    def test_update_candidate_and_its_linked_report_show_the_same_score(self):
         self.manifest = self.project / "package.json"
         root = test_dashboard.lock()["packages"][""]
         self.manifest.write_text(json.dumps(root), encoding="utf-8")
@@ -305,9 +305,12 @@ class DashboardTests(test_dashboard.DashboardFixture):
         self.report = self.scored(TINY, 0.0005)  # both under 0.001
         self.write(self.head, self.old)  # the project as it is now
         project = history.register_project(self.project)
-        self.check(targets=None)
+        run_id = self.check(targets=None)
         html = self.page(f"/projects/{project}/updates")
         self.assertIn(f"<td>{FULL} (기준 미만)</td>", html)
+        inspector = self.page(f"/projects/{project}/updates?item={run_id}.0")
+        self.assertIn(f'href="/runs/{run_id}#r0"', inspector)
+        html = self.page(f"/runs/{run_id}")
         self.assertIn(f"<dt>ML 위험 점수</dt><dd>{FULL} (기준 미만)</dd>", html)
         self.assertIn(f"<dt>점수 원값</dt><dd>{TINY!r}</dd>", html)
         self.assertIn("<dt>판정 기준 점수</dt><dd>0.0005</dd>", html)

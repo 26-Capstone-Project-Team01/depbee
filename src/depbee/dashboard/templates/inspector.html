@@ -1,153 +1,29 @@
-{# The inspector of a project's packages and updates views: the candidate the view opens (selected,
-   one of the listed rows) without leaving the list. First whether it could be applied and why,
-   in one line (app._decision), on the decision's own wash; then one row per detector, the
-   known malicious index, the static rules (app._signal) and the ML score with its gauge
-   (app._gauge); then the evidence of each, the extracted facts and what the stored report says. It is written right after that row, whose cell holds the id the row's link names, so one
-   address opens it under the row on a narrow screen and brings the row beside it on a wide one.
-   With no candidate to open it says what would be here. Nothing is applied here: the top links
-   the preview this candidate came from while this process still holds it, the page where it is
-   reviewed and applied, and says how to get one otherwise. Needs csrf, url, pick (the
-   address of a pick up to the item's value), section, project, state, previews and, on the
-   packages view, targets and kept (the view's search and filter): from there the way to a
-   preview says what the view showed, so that the preview's page leads back to it (app._back). #}
-{% set picked = selected if selected is defined and selected else none %}
-{% if picked is not none %}
 {% set key = picked.run_id ~ "." ~ picked.position %}
 {% set held = namespace(id=none) %}
 {% for held_preview in previews if held_preview.run_id == picked.run_id and held.id is none %}{% set held.id = held_preview.id %}{% endfor %}
 {% set from_here = kept ~ "item=" ~ key if section == "packages" else none %}
 <aside class="inspector" aria-labelledby="inspector-title">
 <div class="inspect-top">
-<h2 id="inspector-title">선택한 후보</h2>
-<p class="subject"><strong>{{ picked.package }}</strong> <span class="row-tags">{{ "직접 의존성" if picked.direct else "간접 의존성" }}</span> <button type="button" class="help" popovertarget="help-kind" aria-label="직접 의존성과 간접 의존성"><span aria-hidden="true">?</span></button> <span class="where">{{ picked.location }}</span></p>
-<div class="help-pop" id="help-kind" popover><p>직접 의존성은 package.json에 선언한 패키지이고, 간접 의존성은 선언하지 않았지만 다른 패키지가 필요로 해서 설치되는 패키지입니다. 예를 들어 mime-types를 선언하면 mime-types가 필요로 하는 mime-db가 간접 의존성으로 따라옵니다. 둘 다 node_modules 바로 아래에 놓일 수 있어 설치 위치로는 구분되지 않습니다.</p><p>업데이트 검사에서 이름으로 지정할 수 있는 것은 직접 의존성뿐입니다. 간접 의존성은 그것을 필요로 하는 직접 의존성이나 전체를 검사할 때 npm이 함께 다시 계산합니다.</p></div>
+<div class="inspector-heading"><h2 id="inspector-title">선택한 후보</h2>
+<a class="inspect-close" href="{% if section == 'packages' %}{{ url }}{{ '?' ~ kept[:-1] if kept else '' }}#packages-title{% else %}{{ url }}/updates#candidates-title{% endif %}" aria-label="후보 상세 닫기" title="후보 상세 닫기"><span aria-hidden="true">×</span></a></div>
+<p class="subject"><strong>{{ picked.package }}</strong> <span class="row-tags">{{ "직접 의존성" if picked.direct else "간접 의존성" }}</span></p>
 <dl class="hop">
-<div><dt>사용 버전</dt><dd>{% if picked.before is none %}<span class="quiet">새로 추가</span>{% else %}{{ picked.before }}{% endif %}</dd></div>
-<div><dt>후보 버전</dt><dd>{% if picked.after is none %}<span class="quiet">삭제</span>{% else %}{{ picked.after }}{% endif %}</dd></div>
-{% if picked.compared is not none %}<div><dt>비교 버전</dt><dd>{{ picked.compared }}</dd></div>{% endif %}
+<div><dt>사용 버전</dt><dd>{{ picked.before if picked.before is not none else "새로 추가" }}</dd></div>
+<div><dt>후보 버전</dt><dd>{{ picked.after if picked.after is not none else "삭제" }}</dd></div>
 </dl>
 <div class="ruling {{ picked.decision.cell }}">
 <p class="decision"><span class="cell {{ picked.decision.cell }}" aria-hidden="true"></span>{{ picked.decision.label }}</p>
-<p class="why">{{ picked.decision.why }}</p>
+{% if picked.decision.key != "free" or picked.rule_hit %}<p class="why">{{ picked.decision.why }}</p>{% endif %}
 </div>
-{# Each detector's result on its own row. A mark stands only beside a result that is not a
-   plain "found nothing": a match, a failure, or a detector that did not run. The gauge is the
-   score from 0 to 1 with a tick at the threshold; the words beside it say the same. #}
-<dl class="detectors" aria-label="반영 근거">
-<div><dt>기지 악성 색인</dt><dd>{% if picked.known.cell %}<span class="cell {{ picked.known.cell }}" aria-hidden="true"></span>{% endif %}<b>{{ picked.known.status }}</b><small>목록 기준 시점: {{ picked.list_as_of|when if picked.get("list_as_of") is not none else "보고서에 기록 없음" }}</small></dd></div>
-<div><dt>정적 규칙</dt><dd>{% if picked.rules.cell %}<span class="cell {{ picked.rules.cell }}" aria-hidden="true"></span>{% endif %}<b>{{ picked.rules.status }}</b></dd></div>
-<div><dt>ML 점수</dt><dd>{% if picked.score_raw is none and picked.status == "removed" %}<b>해당 없음(삭제)</b>{% elif picked.score_raw is none %}<b>점수 없음</b>{% else %}<b class="score">{{ picked.score }}</b>{% endif %}{% set gauge = picked.gauge %}{% if gauge %}<svg class="gauge" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="10"/><rect class="fill{% if gauge.over %} over{% endif %}" width="{{ gauge.width }}" height="10"/>{% if gauge.tick is not none %}<line class="tick" x1="{{ gauge.tick }}" x2="{{ gauge.tick }}" y1="0" y2="10"/>{% endif %}</svg>{% endif %}{% if picked.status != "removed" and picked.get("threshold") is not none %}<small>판정 기준 점수 {{ picked.threshold|plain }}</small>{% endif %}</dd></div>
-</dl>
-{# What must not be misread stays here, in view while the evidence under it is folded. #}
-{% if picked.rules.cell == "none" %}<p class="note">정적 규칙: 실행하지 않은 것은 통과가 아닙니다.</p>{% endif %}
-{% if picked.score_raw is none and picked.status != "removed" %}<p class="note">ML 점수: 점수가 없는 것은 0점이 아닙니다.</p>{% endif %}
-<p class="note">이 화면에서는 반영하지 않습니다. {% if held.id is none %}반영하려면 업데이트 검사를 다시 실행합니다. {% endif %}<button type="button" class="help" popovertarget="help-apply" aria-label="반영은 어디서 하나요"><span aria-hidden="true">?</span></button></p>
-{% if held.id is not none %}<p class="inspect-apply"><a class="action" href="/previews/{{ held.id }}{% if from_here is not none %}?back={{ from_here|urlencode }}{% endif %}">이 후보의 미리보기 검토·반영</a></p>{% endif %}
-<div class="help-pop" id="help-apply" popover><p>반영 여부는 이 후보 하나를 본 결과이고, 실제 반영은 미리보기 화면에서 그 미리보기의 전체 결과로 정합니다. 미리보기는 대시보드를 끄면 사라지므로, 없으면 업데이트 검사를 다시 실행합니다.</p></div>
-{# The check of one version is the CLI's alone (app.check_command): the line to run, in view,
-   and no button. #}
-{% if picked.check is not none %}<p class="note">이 버전만 검사(check)는 CLI에서만 실행합니다: <code>{{ picked.check }}</code></p>{% endif %}
-{# One address, three uses: it opens the evidence under the row, folds it, or shows the row. #}
-<p class="inspect-nav"><a class="when-closed" href="{{ pick }}{{ key }}#candidate-evidence">검사 근거 펼치기<span class="visually-hidden"> {{ picked.package }}</span></a><a class="when-open" href="{{ pick }}{{ key }}#picked">검사 근거 접기</a><a class="when-wide" href="{{ pick }}{{ key }}#picked">목록에서 이 행 보기</a></p>
-</div>
-<div class="inspect-body">
-{# The evidence of each detector, whose result the ledger shows. #}
-<section class="signal" aria-labelledby="known-title">
-<h3 id="known-title">기지 악성 색인</h3>
-{% if picked.known.lines %}
-<ul>
-{% for line in picked.known.lines %}<li>{{ line }}</li>
-{% endfor %}
-</ul>
-{% endif %}
-{% if not picked.known.lines %}<p class="quiet">요약 외에 적힌 내용이 없습니다.</p>{% endif %}
-</section>
-<section class="signal" aria-labelledby="rules-title">
-<h3 id="rules-title">정적 규칙</h3>
-{% if not picked.rules.lines and not picked.rules.note %}<p class="quiet">요약 외에 적힌 내용이 없습니다.</p>{% endif %}
-{% if picked.rules.lines %}
-<ul>
-{% for line in picked.rules.lines %}<li>{{ line }}</li>
-{% endfor %}
-</ul>
-{% endif %}
-{% if picked.rules.note %}<p class="note">{{ picked.rules.note }}</p>{% endif %}
-</section>
-<section class="signal" aria-labelledby="score-title">
-<h3 id="score-title">ML 모델</h3>
-<dl class="pairs">
-<dt>ML 위험 점수</dt><dd>{{ picked.score if picked.score is not none else "-" }}</dd>
-{% if picked.score_raw is not none %}<dt>점수 원값</dt><dd>{{ picked.score_raw }}</dd>{% endif %}
-{% if picked.get("threshold") is not none %}<dt>판정 기준 점수</dt><dd>{{ picked.threshold|plain }}</dd>{% endif %}
-<dt>모델</dt><dd>{{ picked.model_id if picked.get("model_id") is not none else "보고서에 기록 없음" }}</dd>
-</dl>
-{% with shap = picked.shap %}{% include "shap.html" %}{% endwith %}
-</section>
-<section class="signal" aria-labelledby="facts-title">
-{% if picked.evidence %}
-<h3 id="facts-title">추출된 사실 {{ picked.evidence|length }}개</h3>
-<ul>
-{% for line in picked.evidence %}<li>{{ line }}</li>
-{% endfor %}
-</ul>
-{% else %}
-<h3 id="facts-title">추출된 사실</h3>
-<p class="quiet">이 보고서에 추출된 사실이 없습니다.</p>
-{% endif %}
-</section>
-{# What the stored report says of this row, in the report's own words. #}
-<section class="signal" aria-labelledby="basis-title">
-<h3 id="basis-title">저장된 보고서</h3>
-<dl class="pairs">
-<dt>판정</dt><dd><span class="verdict {{ picked.cell }}"><span class="cell {{ picked.cell }}" aria-hidden="true"></span>{{ picked.label }}</span>{% if picked.known_hit %} <strong class="known">기지 악성 기록 일치</strong>{% endif %}</dd>
-{% if picked.reason is not none %}<dt>이유</dt><dd>{{ picked.reason }}</dd>{% endif %}
-{% if picked.detail is not none %}<dt>상세</dt><dd>{{ picked.detail }}</dd>{% endif %}
-{% if picked.alternative is not none %}<dt>대안(안전 보증 아님)</dt><dd>{{ picked.alternative[0] }} ({{ picked.alternative[1] }})</dd>{% endif %}
-<dt>미리보기한 실행</dt><dd><a href="/runs/{{ picked.run_id }}">#{{ picked.run_id }}</a></dd>
-</dl>
-</section>
-<ul class="inspect-actions">
-<li><a class="action" href="/runs/{{ picked.run_id }}#r{{ picked.position }}">보고서에서 전체 근거 보기<span class="visually-hidden"> {{ picked.package }}</span></a></li>
-{% if picked.npm is not none %}<li><a class="action" href="{{ picked.npm }}" rel="noreferrer noopener">npm 페이지 열기<span class="visually-hidden"> {{ picked.package }}</span></a></li>{% endif %}
-{% if section == "packages" %}
-{# Without a held preview (the top links one), a new preview of this package alone. #}
-{% if held.id is none and picked.package in targets and picked.location == "node_modules/" ~ picked.package %}<li><form method="post" action="{{ url }}/previews">
+<p><a href="/runs/{{ picked.run_id }}#r{{ picked.position }}">보고서에서 전체 근거 보기<span class="visually-hidden"> {{ picked.package }}</span></a></p>
+{% if held.id is not none %}<p class="inspect-apply"><a class="action" href="/previews/{{ held.id }}{% if from_here is not none %}?back={{ from_here|urlencode }}{% endif %}">이 후보의 미리보기 검토·반영</a></p>
+{% else %}<p class="note">반영하려면 업데이트 검사를 다시 실행합니다.</p>
+{% if section == "packages" and picked.package in targets and picked.location == "node_modules/" ~ picked.package %}
+<form method="post" action="{{ url }}/previews">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <input type="hidden" name="back" value="{{ from_here }}">
 <button type="submit" name="packages" value="{{ picked.package }}">이 패키지 업데이트 검사(update)</button>
-</form></li>{% endif %}
-<li><a class="action" href="{{ url }}/updates?item={{ key }}#candidate-evidence">업데이트 화면에서 보기</a></li>
-{% endif %}
-</ul>
+</form>
+{% endif %}{% endif %}
 </div>
 </aside>
-{% else %}
-<aside class="inspector idle" id="candidate-evidence" aria-labelledby="inspector-title">
-<div class="inspect-top">
-<h2 id="inspector-title">검사 근거</h2>
-</div>
-<div class="inspect-body">
-{% if section == "packages" and state.rows %}
-<p>이 목록에는 업데이트 후보가 없습니다. 이 프로젝트의 현재 후보 {{ state.rows|length }}개는 <a href="{{ url }}/updates">업데이트</a>에서 모두 봅니다.</p>
-{% else %}
-<p>지금은 열어 볼 업데이트 후보가 없습니다. 업데이트 검사에서 후보가 나오면 고른 후보의 반영 여부와 이유, 기지 악성 색인, 정적 규칙, ML 위험 점수가 여기에 나옵니다.</p>
-{% endif %}
-{# What the pages run and do not run, each with its CLI command, in view before any preview.
-   The check's example is a package of this project (app._check_example). #}
-<h3>실행할 수 있는 것</h3>
-<ul class="ops">
-<li><strong>업데이트 검사(update)</strong>: 전체는 위의 "전체 업데이트 검사", 직접 의존성 하나는 패키지 목록 그 행의 "이 패키지 업데이트 검사", 여러 개는 업데이트 화면의 "패키지를 지정해 업데이트 검사"입니다. CLI의 <code>depbee update</code>, <code>depbee update 이름</code>과 같습니다. 대상을 확인한 뒤에 시작하고, 끝나면 검토·반영 화면이 열립니다.</li>
-<li><strong>lockfile 변경 검사(scan)</strong>: 지금 package-lock.json과 Git HEAD의 차이를 검사합니다. CLI의 <code>depbee scan . --extract</code>와 같습니다.</li>
-<li><strong>lockfile 전체 버전 기지 악성 확인</strong>: 지금 package-lock.json이 설치하는 모든 버전(중첩 포함)을 기지 악성 색인과만 대조합니다. 패키지를 받거나 ML을 쓰지 않으며, 결과는 기록에 남습니다.</li>
-<li><strong>패키지 한 버전 검사(check)</strong>: 대시보드에서는 실행하지 않고 CLI에서만 실행합니다. lockfile 없이 그 버전 하나만 읽어 검사하며 프로젝트 파일과 이력을 바꾸지 않습니다. 예: <code>{{ check_example if check_example is not none else "depbee check 이름@버전" }}</code></li>
-</ul>
-<h3>반영 여부 표시</h3>
-<dl class="legend">
-<dt><span class="verdict pass"><span class="cell pass" aria-hidden="true"></span>반영 가능</span></dt><dd>기지 악성 색인과 일치하지 않고 ML 위험 점수가 판정 기준 미만입니다. 안전 보증은 아닙니다.</dd>
-<dt><span class="verdict hold"><span class="cell hold" aria-hidden="true"></span>확인 필요</span></dt><dd>ML 위험 점수가 기준 이상이거나, 검사를 끝내지 못했거나, 기지 악성 색인으로 확인하지 못했습니다.</dd>
-<dt><span class="verdict risk"><span class="cell risk" aria-hidden="true"></span>반영 거부</span></dt><dd>기지 악성 색인과 일치합니다. 확인으로도 반영할 수 없습니다.</dd>
-<dt><span class="verdict none"><span class="cell none" aria-hidden="true"></span>검사 전</span></dt><dd>지금 파일로는 아직 업데이트 검사를 실행하지 않았습니다.</dd>
-</dl>
-</div>
-</aside>
-{% endif %}

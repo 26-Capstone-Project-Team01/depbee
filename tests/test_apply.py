@@ -182,6 +182,38 @@ class GateTests(ApplyFixture):
 
 
 class PreviewFilesTests(ApplyFixture):
+    def test_installed_check_uses_original_snapshot_and_is_part_of_one_journal_entry(self):
+        self.verdict([PASS], 0)
+        project_id = history.register_project(self.upd)
+        old_lock = self.original["package-lock.json"]
+
+        def installed(snapshot, *, known_malicious_dir):
+            self.assertNotEqual(snapshot, self.upd)
+            self.assertEqual((snapshot / "package-lock.json").read_bytes(), old_lock)
+            return {"status": "hit", "counts": {"locations": 1, "checked": 1, "hit": 1}}
+
+        received = []
+        with mock.patch.object(service, "check_installed", side_effect=installed):
+            result, _, new_lock = service.preview_files(self.upd, model_dir=self.root,
+                                                       on_installed=received.append)  # fmt: skip
+        preview, report = result["preview"], result["report"]
+        self.assertEqual(received, [preview["installed_known"]])
+        self.assertNotEqual(new_lock, old_lock)
+        self.assertEqual(service.update_gate(report), ([], []))  # the outgoing version can be replaced
+        run_id = history.record("update_preview", self.upd, report, preview)
+        stored = history.get_run(run_id)["preview"]
+        self.assertNotIn("installed_known", stored)
+        linked = history.get_inventory(stored["installed_known_id"])
+        self.assertEqual(linked["summary"]["counts"], preview["installed_known"]["counts"])
+        self.assertEqual(history.latest_inventories()[project_id]["status"], "hit")
+        self.assertEqual(history.list_inventories(project_id), [])
+        self.assertEqual(history.count_runs(project_id), 1)
+
+    def test_unavailable_installed_check_keeps_its_own_incomplete_status(self):
+        with mock.patch.object(service, "check_installed", side_effect=GuardError("index unavailable")):
+            result, _, _ = service.preview_files(self.upd, model_dir=self.root, on_installed=mock.Mock())
+        self.assertEqual(result["preview"]["installed_known"], {"status": "incomplete", "counts": {}})
+
     def test_preview_files_returns_the_preview_and_the_new_bytes_for_a_later_apply(self):
         self.verdict([PASS], 0)
         result, new_package, new_lock = service.preview_files(self.upd, ["example"],

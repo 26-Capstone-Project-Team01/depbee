@@ -10,7 +10,7 @@
    finished trace the script may offer a replay of the recorded order, said to be one (app.js);
    without the script, or with motion reduced, the diagram stays as it is. #}
 {# Glyphs from the bundled font's subset (fonts/coverage.txt): = is a cached result reused. #}
-{% set states = {"pending": ("…", "대기"), "active": ("→", "진행 중"), "done": ("✓", "끝남"),
+{% set states = {"pending": ("…", "대기"), "active": ("→", "진행 중"), "done": ("✓", "완료"),
                  "skipped": ("–", "건너뜀"), "cached": ("=", "캐시 사용"), "failed": ("×", "실패")} %}
 {% set marks = {
   "lockfile": "M7 3h7l4 4v14H7z M14 3v4h4 M10 12h5 M10 16h5",
@@ -50,8 +50,7 @@
 {% endfor %}</ol>
 {% if running %}<p class="note">움직이는 연결선은 지금 진행 중인 단계를 가리킬 뿐이며, 단계와 시간은 다시 읽을 때 엔진이 알려 준 값 그대로입니다. 시간은 끝난 단계에만 있습니다.</p>
 {% else %}<div class="flow-replay" hidden>
-<button type="button" class="replay" aria-describedby="flow-replay-note">완료한 흐름 다시 보기</button>
-<p class="note" id="flow-replay-note">기록된 단계를 실행 순서대로 다시 그리는 표시입니다. 속도는 화면용이며 실제 실행이나 소요 시간이 아닙니다. 다시 검사하지 않고, 네트워크를 쓰지 않으며, 아무것도 바꾸지 않습니다. 버튼을 다시 누르면 멈춥니다.</p>
+<button type="button" class="replay">검사 기록 재생</button>
 </div>
 {% endif %}
 </section>

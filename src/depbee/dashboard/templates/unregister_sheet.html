@@ -13,8 +13,8 @@
 <li>현황판, 프로젝트 목록, 프로젝트 관리에 이 프로젝트가 보이지 않고, 이 프로젝트의 화면과 보고서 주소가 열리지 않습니다.</li>
 <li>이 폴더에서 CLI로 실행하는 depbee scan과 depbee update는 전과 같이 동작하지만 결과가 기록되지 않습니다.</li>
 </ul>
-<form method="post" action="/projects/{{ target.id }}/unregister{{ query_suffix }}">
+<form method="post" action="/projects/{{ target.id }}/unregister">
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<p class="unregister-actions"><button type="submit">{{ target.name }} 등록 해제</button> <a class="action" href="{{ manage_url }}">취소</a></p>
+<p class="unregister-actions"><button type="submit">{{ target.name }} 등록 해제</button> <a class="action" href="/?manage=1">취소</a></p>
 </form>
 </section>
