@@ -44,7 +44,8 @@ depbee plan examples/lodash-updated --base-lock examples/lodash-update/package-l
 | 작업 | CLI | 대시보드 | 프로젝트 파일 |
 | --- | --- | --- | --- |
 | 정확한 버전 하나 검사 | `depbee check 이름@버전` | 실행하지 않고 복사할 CLI 명령을 보여 줌 | 읽지 않음 |
-| lockfile 변경 검사(Git HEAD 대비) | `depbee scan . --extract` | **lockfile 변경 검사(scan)** | 바꾸지 않음 |
+| lockfile 변경 검사(Git HEAD 대비) | `depbee scan .` | **lockfile 변경 검사(scan)** | 바꾸지 않음 |
+| 변경된 버전만 기지 악성 색인과 대조(오프라인) | `depbee scan . --known-only` | CLI 전용 | 바꾸지 않음 |
 | 업데이트 후보 조회 | 대시보드 전용 | 현황판에서 새로고침하면 등록된 프로젝트에 대해 npm 레지스트리에서 버전을 조회. 후보 탭에 현재 lockfile 버전과 업데이트 가능 버전을 표시 | 바꾸지 않음 |
 | 업데이트 검사(반영 전 미리보기, 기본) | `depbee update [이름...]` | **전체 업데이트 검사(update)**, **이 패키지 업데이트 검사**, **지정한 패키지 업데이트 검사(update)**. 대상을 확인한 뒤 시작 | 바꾸지 않음 |
 | 업데이트 반영 | `depbee update [이름...] --apply lockfile` 또는 `--apply install` | 업데이트 검사 결과 화면의 **고른 방식으로 프로젝트에 반영** | 바꿈 |
@@ -57,7 +58,7 @@ depbee plan examples/lodash-updated --base-lock examples/lodash-update/package-l
 - 기지 악성 기록과 일치하는 항목이 있으면 반영을 언제나 거부합니다. ML 위험 점수가 기준 이상인 항목, 보류 항목, 기지 악성 목록과 대조하지 못한 항목은 CLI의 `--confirm-warnings`나 대시보드의 확인란으로 확인해야 반영합니다.
 - 반영 직전에 두 파일이 미리보기 때와 같은지 다시 확인하고, 원본을 백업한 뒤에 바꿉니다. depbee가 자동으로 되돌리지는 않습니다.
 
-종료 코드는 `0` 통과, `1` 위험, `2` 보류 또는 오류입니다. 결과를 파일에 남기려면 `depbee scan . --extract --format json --output report.json`을 사용합니다(`report.json`은 새 파일이어야 합니다). [명령별 옵션과 지원 범위](docs/usage.md#실행) · [반영 조건과 백업·복구](docs/usage.md#업데이트-반영-depbee-update---apply)
+종료 코드는 `0` 통과, `1` 위험, `2` 보류 또는 오류입니다. 결과를 파일에 남기려면 `depbee scan . --format json --output report.json`을 사용합니다(`report.json`은 새 파일이어야 합니다). [명령별 옵션과 지원 범위](docs/usage.md#실행) · [반영 조건과 백업·복구](docs/usage.md#업데이트-반영-depbee-update---apply)
 
 ## 로컬 대시보드
 

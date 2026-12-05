@@ -257,8 +257,10 @@ class PipelineTests(Fixture):
 
     def test_cli_json_and_exit_status(self):
         out = io.StringIO()
+        self.adapter()
         with contextlib.redirect_stdout(out):
-            code = main(["scan", str(self.project), "--base-lock", str(self.base), "--format", "json"])
+            code = main(["scan", str(self.project), "--base-lock", str(self.base),
+                         "--analysis", str(self.root / "analysis.json"), "--format", "json"])
         self.assertEqual(code, 2)
         self.assertEqual(json.loads(out.getvalue())["status"], "incomplete")
 
@@ -313,20 +315,29 @@ class ServiceTests(Fixture):
 
     def test_cli_extract_progress_by_format(self):
         # Real cli.main and scan_project; only the extractor is replaced (nothing is extracted).
-        for fmt, progress in (("text", _progress), ("json", None)):
+        for flags, fmt, progress in (([], "text", _progress), ([], "json", None),
+                                     (["--extract"], "json", None)):
             err = io.StringIO()
             with (
-                self.subTest(format=fmt),
+                self.subTest(flags=flags, format=fmt),
                 mock.patch("depbee.analysis.extractor.ExtractorAnalyzer") as extractor,
             ):
                 extractor.return_value.analyze.return_value = self.artifact()
                 extractor.return_value.measurements = {}
                 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
                     code = main(["scan", str(self.project), "--base-lock", str(self.base),
-                                 "--extract", "--format", fmt])
+                                 *flags, "--format", fmt])
                 extractor.assert_called_once_with({}, progress=progress)
                 # model_missing report (exit 2) with an empty stderr, not the error path.
                 self.assertEqual((code, err.getvalue()), (2, ""))
+
+    def test_scan_modes_are_mutually_exclusive(self):
+        for flags in (["--known-only", "--extract"], ["--known-only", "--analysis", "saved.json"],
+                      ["--extract", "--analysis", "saved.json"]):
+            with self.subTest(flags=flags), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as error:
+                main(["scan", str(self.project), *flags])
+            self.assertEqual(error.exception.code, 2)
 
 
 class ModelDirEnvTests(Fixture):

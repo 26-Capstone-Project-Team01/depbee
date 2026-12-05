@@ -285,7 +285,7 @@ class DecisionTests(Fixture):
         self.assert_denied(["$env:DEPBEE_MODEL_DIR = 'C:\\m'; depbee guard ci ."], "PowerShell")
         self.assert_passed([
             "depbee update --apply install", "depbee guard ci .", "depbee guard status x.json",
-            "depbee scan . --extract", "depbee check lodash@4.17.21",
+            "depbee scan .", "depbee check lodash@4.17.21",
             "python -m depbee guard ci C:/project", "depbee update -- --confirm-warnings",
         ])  # fmt: skip
 

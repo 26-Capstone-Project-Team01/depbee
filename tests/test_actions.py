@@ -885,7 +885,7 @@ class ActionFileTest(unittest.TestCase):
             '        else\n          test "$ASSETS" = bundled\n        fi\n',
             chosen,
         )
-        self.assertIn('--base-ref "$BASE_SHA" --extract "${assets[@]}"', scan)
+        self.assertIn('--base-ref "$BASE_SHA" "${assets[@]}"', scan)
         self.assertEqual(self.text.count("--model-dir"), 1)
         self.assertEqual(self.text.count("--known-malicious-dir"), 1)
         # The report of a scan is written by depbee into the run's own folder; only the

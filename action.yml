@@ -181,7 +181,7 @@ runs:
         mkdir -p "$CACHE"
         project=$(dirname -- "$LOCKFILE")
         test -n "$project"
-        if python -I -m depbee scan "$project" --base-ref "$BASE_SHA" --extract "${assets[@]}" \
+        if python -I -m depbee scan "$project" --base-ref "$BASE_SHA" "${assets[@]}" \
           --cache-dir "$CACHE" \
           --format markdown --output "$OUT/report.json" > "$OUT/summary.md"; then
           code=0

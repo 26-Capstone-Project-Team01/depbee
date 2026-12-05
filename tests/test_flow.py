@@ -272,7 +272,7 @@ class CachedFlowTests(CacheFixture):
         self.assertEqual(self.verdict(second), self.verdict(self.scan()))  # without a flow
 
     def test_the_cli_line_is_on_an_interactive_stderr_only(self):
-        args = ["scan", str(self.project), "--base-lock", str(self.base), "--extract",
+        args = ["scan", str(self.project), "--base-lock", str(self.base),
                 "--model-dir", "m", "--no-cache"]  # fmt: skip
 
         class Terminal(io.StringIO):
@@ -311,7 +311,7 @@ class CachedFlowTests(CacheFixture):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err), \
                 mock.patch("shutil.get_terminal_size", return_value=size), \
                 self.assertRaises(KeyboardInterrupt):  # fmt: skip
-            main(["scan", str(self.project), "--base-lock", str(self.base), "--extract",
+            main(["scan", str(self.project), "--base-lock", str(self.base),
                   "--model-dir", "m", "--no-cache"])  # fmt: skip
         self.assertTrue(err.getvalue().endswith("패키지 소스 확보 실패\n"))
 

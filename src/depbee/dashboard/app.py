@@ -1166,7 +1166,7 @@ def build_app(
 
     async def scan(request: Request) -> Response:
         """Scan a registered project's uncommitted lockfile change against Git HEAD, as depbee
-        scan --extract does by default (POST from its page); the same one-at-a-time lock."""
+        scan does by default (POST from its page); the same one-at-a-time lock."""
         form = await read_form(request)
         if isinstance(form, Response):
             return form

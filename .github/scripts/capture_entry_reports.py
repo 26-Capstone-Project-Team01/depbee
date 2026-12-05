@@ -4,7 +4,7 @@ uncommitted package-lock.json change against Git HEAD, each asked as its users a
     python -I .github/scripts/capture_entry_reports.py PROJECT OUT
 
 PROJECT is a folder with package-lock.json inside a Git repository. OUT must not exist. It gets
-cli.json (the report of `depbee scan PROJECT --extract`), mcp.json (the answer of the MCP server's
+cli.json (the report of `depbee scan PROJECT`), mcp.json (the answer of the MCP server's
 scan_lockfile over stdio) and dashboard.json (the run the dashboard's own server recorded for its
 scan form, as history.get_run reads it back), and this run's state: the history file and a home
 folder whose .cache/depbee all three use, so the two tarballs are downloaded once.
@@ -89,7 +89,7 @@ def main(project: str, out: str) -> None:
     env = dict(os.environ)
 
     scanned = subprocess.run(
-        [*DEPBEE, "scan", str(project), "--extract", "--cache-dir", str(cache),
+        [*DEPBEE, "scan", str(project), "--cache-dir", str(cache),
          "--format", "json", "--output", str(out / "cli.json")],
         env=env, stdout=subprocess.DEVNULL)  # fmt: skip
     report = json.loads((out / "cli.json").read_bytes())

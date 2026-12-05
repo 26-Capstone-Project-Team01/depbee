@@ -348,19 +348,24 @@ def _parser() -> argparse.ArgumentParser:
             "--output", type=Path, help="Write a NEW JSON file (never overwrite inputs)"
         )
         if name == "scan":
+            cmd.description = (
+                "Check changed versions against the local known malicious index. By default, "
+                "depbee also fetches package sources as needed to run static rules and score "
+                "analyzable changes with the ML model (requires the extract extra)."
+            )
             source = cmd.add_mutually_exclusive_group()
             source.add_argument("--analysis", type=Path, help="Trusted analyzer output JSON")
             source.add_argument(
-                "--extract",
-                action="store_true",
-                help="Run depbee-analyzer on each changed version (needs .[extract])",
+                "--known-only", action="store_true",
+                help="Match names and versions against the local index without downloading packages.",
             )
+            source.add_argument("--extract", action="store_true", help=argparse.SUPPRESS)
             cmd.add_argument(
                 "--local-source",
                 action="append",
                 default=[],
                 metavar="NAME@VERSION=DIR",
-                help="With --extract: read this version from DIR under --local-root "
+                help="In the default scan, read this version from DIR under --local-root "
                 "instead of the registry (for versions the registry no longer serves)",
             )
             cmd.add_argument(
@@ -821,7 +826,7 @@ def _print_text(report: dict) -> None:
     for line in _setup_lines(report):
         print(line)
     print(f"범위: {_scope(package_input)}")
-    # Only extraction reports (scan --extract, check) carry times.
+    # Only live extraction reports carry times.
     if report.get("elapsed_seconds") is not None:
         print(ELAPSED.format(seconds=report["elapsed_seconds"]))
     for row in _ordered(report["results"]):
@@ -1493,6 +1498,8 @@ def main(argv: list[str] | None = None) -> int:
         print("\n".join([*terminal.head(__version__, sys.stdout), "", *terminal.guide()]))
         return 2
     args = _parser().parse_args(arguments)
+    if args.command == "scan":
+        args.extract = args.analysis is None and not args.known_only
     try:
         if args.command == "mcp":
             from .mcp import serve
@@ -1593,6 +1600,7 @@ def _run(args: argparse.Namespace, progress, live=None) -> int:
         base_ref=args.base_ref,
         analysis=args.analysis,
         extract=args.extract,
+        known_only=args.known_only,
         local_sources=args.local_source,
         local_root=args.local_root,
         model_dir=args.model_dir,

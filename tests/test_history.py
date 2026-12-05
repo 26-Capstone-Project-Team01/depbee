@@ -288,9 +288,10 @@ class StoreTests(HistoryFixture):
         history.register_project(self.project)
         self.new["packages"]["node_modules/\udc80x"] = package()
         self.save_locks()
+        self.adapter()
         code, out, err = run(["scan", str(self.project), "--base-lock", str(self.base),
-                              "--format", "json"])  # fmt: skip
-        self.assertEqual((code, err), (2, ""))  # no analysis: incomplete, no score
+                              "--analysis", str(self.root / "analysis.json"), "--format", "json"])
+        self.assertEqual((code, err), (2, ""))  # no model: incomplete, no score
         (run_row,) = history.list_runs(1)
         stored = history.get_run(run_row["id"])
         self.assertEqual(stored["report"], json.loads(out))
@@ -1108,7 +1109,7 @@ class EntryPointTests(MCPFixture):
         history.register_project(self.project)
         self.mixed()
         code, out, err = run(["scan", str(self.project), "--base-lock", str(self.base),
-                              "--extract", "--model-dir", "m", "--format", "json"])  # fmt: skip
+                              "--model-dir", "m", "--format", "json"])  # fmt: skip
         self.assertEqual(err, "")
         report = json.loads(out)
         (stored,) = history.list_runs(1)

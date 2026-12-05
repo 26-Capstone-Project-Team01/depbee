@@ -178,7 +178,7 @@ class ScanEquivalenceTests(MCPFixture):
     def run_both(self, model=True):
         model_args = ["--model-dir", "m"] if model else []
         code, out, err = self.cli("scan", str(self.project), "--base-lock", str(self.base),
-                                  "--extract", "--format", "json", *model_args)  # fmt: skip
+                                  "--format", "json", *model_args)  # fmt: skip
         response = mcp.scan_lockfile(str(self.project), str(self.base),
                                      model_dir=Path("m") if model else None)  # fmt: skip
         return self.assert_same(code, out, err, response)
@@ -224,7 +224,7 @@ class ScanEquivalenceTests(MCPFixture):
         for project, base, base_ref in ((missing, self.base, None), (self.project, None, "-x"),
                                         (self.project, self.base, "HEAD")):  # fmt: skip
             with self.subTest(project=project.name, base_ref=base_ref):
-                argv = ["scan", str(project), "--extract", "--format", "json"]
+                argv = ["scan", str(project), "--format", "json"]
                 argv += ["--base-lock", str(base)] if base else []
                 argv += [f"--base-ref={base_ref}"] if base_ref else []
                 tool = functools.partial(mcp.scan_lockfile, str(project),
@@ -364,7 +364,7 @@ class ResponseTests(MCPFixture):
                 self.new["packages"] = {f"node_modules/{text}": "not an object"}
                 self.save_locks()
                 code, out, err = self.cli("scan", str(self.project), "--base-lock",
-                                          str(self.base), "--extract", "--format", "json")  # fmt: skip
+                                          str(self.base), "--format", "json")  # fmt: skip
                 response = mcp.scan_lockfile(str(self.project), str(self.base))
                 self.assert_same(code, out, err, response)  # same error object as the CLI
                 message = response["error"]["error"]
@@ -691,14 +691,14 @@ class ResponseTests(MCPFixture):
             os.symlink(self.project, link, target_is_directory=True)
         self.assertEqual(mcp._unlinked(link / "package-lock.json", "project"),
                          Path(os.path.realpath(self.project)) / "package-lock.json")  # fmt: skip
-        code, out, err = self.cli("scan", str(link), "--base-lock", str(self.base), "--extract",
+        code, out, err = self.cli("scan", str(link), "--base-lock", str(self.base),
                                   "--format", "json", "--model-dir", "m")  # fmt: skip
         report = self.assert_same(code, out, err,
                                   mcp.scan_lockfile(str(link), str(self.base), model_dir=Path("m")))  # fmt: skip
         self.assertTrue(report["results"])
         # A missing file past a real link is still a missing input: the CLI's error.
         missing = str(link / "nope.json")
-        self.assert_same(*self.cli("scan", str(self.project), "--base-lock", missing, "--extract",
+        self.assert_same(*self.cli("scan", str(self.project), "--base-lock", missing,
                                    "--format", "json"),
                          mcp.scan_lockfile(str(self.project), missing))  # fmt: skip
 
@@ -747,7 +747,7 @@ class ResponseTests(MCPFixture):
 
         never = mock.Mock(side_effect=AssertionError("readlink on a plain reparse point"))
         code, out, err = self.cli("scan", str(self.project), "--base-lock", str(self.base),
-                                  "--extract", "--format", "json", "--model-dir", "m")  # fmt: skip
+                                  "--format", "json", "--model-dir", "m")  # fmt: skip
         modes = {self.base: cloud, self.project: cloud, self.root: cloud}  # file, folders
         with mock.patch("os.lstat", tagged(modes)), mock.patch("os.readlink", never):
             response = mcp.scan_lockfile(str(self.project), str(self.base), model_dir=Path("m"))
@@ -1051,7 +1051,7 @@ class ProtocolTests(MCPFixture):
         self.mixed()
         with self.detectors(Listed(), MixedRules()):
             code, out, err = self.cli("scan", str(self.project), "--base-lock", str(self.base),
-                                      "--extract", "--model-dir", "m", "--format", "json")  # fmt: skip
+                                      "--model-dir", "m", "--format", "json")  # fmt: skip
             _, (scanned, failed) = self.call(
                 mcp.build_server(Path("m")),
                 ("scan_lockfile", {"project": str(self.project), "base_lock": str(self.base)}),
@@ -1077,7 +1077,7 @@ class ProtocolTests(MCPFixture):
         self.new["packages"] = {"node_modules/\udc80x": "not an object"}
         self.save_locks()
         _, _, cli_err = self.cli("scan", str(self.project), "--base-lock", str(self.base),
-                                 "--extract", "--format", "json")  # fmt: skip
+                                 "--format", "json")  # fmt: skip
         _, (result,) = self.call(mcp.build_server(), ("scan_lockfile", {
             "project": str(self.project), "base_lock": str(self.base)}))  # fmt: skip
         self.assertTrue(result.is_error)

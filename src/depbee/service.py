@@ -92,13 +92,17 @@ def check_installed(project: Path, *, known_malicious_dir: Path | None = None) -
     that does not load, this raises GuardError and checks nothing. GuardError, OSError or
     ValueError for a missing or invalid lockfile, as a scan."""
     entries, lock_sha256 = read_lock_entries(project)
-    key = "known_malicious_dir"
-    source, folder = _sources(None, known_malicious_dir, (key,))[key]
-    if source is None:
-        raise GuardError("No known malicious index is available to check the installed versions")
-    found = inventory(entries, _load(key, source, folder))
+    found = inventory(entries, _known_index(known_malicious_dir))
     checked_at = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
     return {**found, "lock_sha256": lock_sha256, "checked_at": checked_at}
+
+
+def _known_index(directory: Path | None):
+    key = "known_malicious_dir"
+    source, folder = _sources(None, directory, (key,))[key]
+    if source is None:
+        raise GuardError("No known malicious index is available")
+    return _load(key, source, folder)
 
 
 def plan_project(
@@ -117,7 +121,7 @@ def _local_sources(
     if not specs:
         return {}
     if not extract or root is None:
-        raise GuardError("--local-source requires --extract and --local-root")
+        raise GuardError("--local-source requires a live scan and --local-root")
     root = root.resolve()
     sources = {}
     for spec in specs:
@@ -141,6 +145,7 @@ def scan_project(
     base_ref: str | None = None,
     analysis: Path | None = None,
     extract: bool = False,
+    known_only: bool = False,
     local_sources: list[str] | None = None,
     local_root: Path | None = None,
     model_dir: Path | None = None,
@@ -153,7 +158,8 @@ def scan_project(
     """Build the request, pick the analyzer and model, and return the pipeline.scan() report.
 
     base_lock, base_ref: the base lockfile, as in plan_project().
-    analysis: trusted precomputed analysis JSON. extract: run depbee-analyzer instead.
+    extract: run depbee-analyzer (the CLI default). analysis: trusted precomputed features.
+    known_only: load only the local index. Omitting all three keeps the original Python API.
     local_sources: NAME@VERSION=DIR specs under local_root (extract only).
     model_dir: trusted model directory. If None, DEPBEE_MODEL_DIR is read on each call, and if
     that is empty or unset, the folder saved by depbee setup, else the model shipped with depbee
@@ -178,11 +184,15 @@ def scan_project(
     """
     started = time.monotonic()
     # Intended error priority: option conflict before reading lockfiles, local sources after.
+    if known_only and (analysis is not None or extract):
+        raise GuardError("An index-only scan cannot also use extraction or an analysis file")
     if analysis and extract:
         raise GuardError("Use either an analysis file or extraction, not both")
     flow.begin("lockfile")
     request = plan_project(project, base_lock, base_ref=base_ref)
     sources = _local_sources(local_sources or [], extract, local_root)
+    if known_only:
+        return scan(request, None, None, known_malicious=_known_index(known_malicious_dir))
     predictor, detectors, source = _assets(model_dir, known_malicious_dir)
     if not extract:
         analyzer = ArtifactAnalyzer(analysis) if analysis else None
@@ -397,11 +407,11 @@ def check_package(
     """Check one npm registry version without a lockfile and return the pipeline.scan() report.
 
     name, version: an exact registry name (scoped or not) and version, checked before any
-    network access. The version is compared with its stable predecessor, as in scan --extract.
+    network access. The version is compared with its stable predecessor, as in a default scan.
     The registry metadata is fetched once and used for both the request and the analysis; the
     downloaded tarballs are checked against its dist.integrity (analysis.registry).
     model_dir, progress, cache_dir, no_cache, known_malicious_dir: as in scan_project(). The
-    model and then the index are loaded before the registry is read. The report has the elapsed_seconds and cache_hit of scan --extract.
+    model and then the index are loaded before the registry is read. The report has the elapsed_seconds and cache_hit of scan.
 
     Raises GuardError, OSError or ValueError for an invalid name or version, unreadable or
     invalid registry metadata, or a bad model; the caller maps them to its error output.

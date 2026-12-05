@@ -9,8 +9,8 @@
 | 진입점 | extra | Git | Node.js·npm | 모델 | 기지 악성 색인 | 네트워크 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `plan` | 없음 | `--base-lock`이면 불필요 | 불필요 | 불필요 | 불필요 | 불필요 |
-| `--extract` 없는 `scan` | 없음 | 기본 HEAD 기준이면 2.45 이상 | 불필요 | 불필요 | 설치본 | 불필요 |
-| `scan --extract`, `check` | `extract` | `scan`의 기본 HEAD 기준이면 2.45 이상 | 불필요 | 설치본 | 설치본 | registry |
+| `scan --known-only` | 없음 | 기본 HEAD 기준이면 2.45 이상 | 불필요 | 불필요 | 설치본 | 불필요 |
+| `scan`, `check` | `extract` | `scan`의 기본 HEAD 기준이면 2.45 이상 | 불필요 | 설치본 | 설치본 | registry |
 | `update` 미리보기·반영 | `extract` | 불필요 | 필요 | 설치본 | 설치본 | registry |
 | 대시보드 | `web`, `extract` | lockfile 변경 검사에 필요 | 업데이트 미리보기에 필요 | 설치본 | 설치본 | registry |
 | MCP | `mcp`, `extract` | `scan_lockfile`의 기본 HEAD 기준에 필요 | 불필요 | 설치본 | 설치본 | registry, 에이전트 서비스 |
@@ -27,7 +27,7 @@ python -m pip install ".[extract,mcp,web]"
 
 이 절의 명령은 PowerShell 예시입니다. macOS/Linux에서 가상환경을 활성화하는 방법은 [설치와 준비](../README.md#설치와-준비)에 있습니다.
 
-`extract`는 공개 저장소 depbee-analyzer를 고정된 커밋으로 받아 설치합니다. 로그인이나 토큰은 필요 없습니다. 추출이 필요 없는 장면(`plan`, `--extract` 없는 `scan`, Actions 판정 재현)만 한다면 `.[mcp,web]`로 설치해도 됩니다.
+`extract`는 공개 저장소 depbee-analyzer를 고정된 커밋으로 받아 설치합니다. 로그인이나 토큰은 필요 없습니다. 추출이 필요 없는 장면(`plan`, `scan --known-only`, Actions 판정 재현)만 한다면 `.[mcp,web]`로 설치해도 됩니다.
 아래 명령은 가상 환경을 활성화한 뒤 콘솔 스크립트 `depbee`로 실행합니다. 시연 폴더에서 `python -m depbee`를 쓰지 않는 이유는 [MCP 진입점](usage.md#mcp-진입점-검사-전용)에 있습니다.
 
 시연 동안의 이력, 반영 백업, 추출 캐시, 임시 파일은 새로 만든 빈 `<시연 상태 폴더>` 하나에 모읍니다. 그래야 정리할 때 이 폴더만 지우면 되고 기본 위치의 기존 기록을 건드리지 않습니다. 시연할 창에서 아래를 실행합니다.
@@ -76,12 +76,12 @@ CLI와 대시보드는 장면마다 상태를 따로 두도록 서로 다른 시
    ```
 
    설치본 색인과 대조해 미적중이고 ML 기준 미만인 항목은 확인 없이 반영하고, 출력에 백업 위치가 나옵니다. ML 기준 이상, 보류, 대조 실패 항목이 있으면 그 목록을 보이며 반영하지 않고(끝부분 `depbee 업데이트 반영: 반영하지 않음`), 목록을 검토한 뒤 `--confirm-warnings`를 주어야 반영합니다.
-4. `depbee scan . --extract --cache-dir $cache`: 반영으로 생긴 커밋하지 않은 변경을 HEAD와 비교합니다. 첫 줄 `depbee 검사 결과: 통과 (종료 코드 0)`.
+4. `depbee scan . --cache-dir $cache`: 반영으로 생긴 커밋하지 않은 변경을 HEAD와 비교합니다. 첫 줄 `depbee 검사 결과: 통과 (종료 코드 0)`.
 5. `depbee check lodash@4.17.21 --cache-dir $cache`: 같은 첫 줄 형식이고 종료 코드 0입니다. 다음 장면을 위해 `git commit -am "업데이트 반영"`으로 반영 결과를 커밋합니다.
-6. 보류(네트워크 없음): `package-lock.json`의 한 항목에서 `version`과 `resolved`의 버전을 같은 패키지의 pre-release(예: `3.0.0-canary.1`)로 바꾸고 `depbee scan . --extract --cache-dir $cache`. 첫 줄 `depbee 검사 결과: 보류(완료하지 못한 항목 있음) (종료 코드 2)`이고 이유는 학습 범위 밖(`out_of_training_scope`)입니다. pre-release는 registry를 조회하기 전에 보류합니다. 끝나면 `git checkout -- package-lock.json`.
-7. 기지 악성 일치(네트워크 없음): 설치본 색인 `assets\index\index.json`(설치된 depbee 패키지 폴더 안, 폴더 위치는 `python -c "import depbee; print(depbee.__path__[0])"`로 확인)의 `packages`(`[이름, [[기록 ID, [버전...], [범위...]], ...]]` 목록)에서 버전 목록이 있는 이름·버전을 하나 고릅니다. lockfile 항목 하나의 키(`node_modules/<이름>`), `version`, `resolved`를 그 이름·버전으로 바꾸고(`integrity`는 그대로) `depbee scan .`를 `--extract` 없이 실행합니다. 첫 줄 `depbee 검사 결과: 위험 판정 있음 (종료 코드 1)`, 다음 줄들에 `경고: 기지 악성 기록 일치 1개`가 나옵니다. 이 lockfile에 `--extract`, `npm install`, `npm ci`를 쓰지 않습니다. 추출은 그 버전의 tarball을 받으려 하고, 설치는 악성 코드를 실행할 수 있습니다. 끝나면 `git checkout -- package-lock.json`.
+6. 보류(네트워크 없음): `package-lock.json`의 한 항목에서 `version`과 `resolved`의 버전을 같은 패키지의 pre-release(예: `3.0.0-canary.1`)로 바꾸고 `depbee scan . --cache-dir $cache`. 첫 줄 `depbee 검사 결과: 보류(완료하지 못한 항목 있음) (종료 코드 2)`이고 이유는 학습 범위 밖(`out_of_training_scope`)입니다. pre-release는 registry를 조회하기 전에 보류합니다. 끝나면 `git checkout -- package-lock.json`.
+7. 기지 악성 일치(네트워크 없음): 설치본 색인 `assets\index\index.json`(설치된 depbee 패키지 폴더 안, 폴더 위치는 `python -c "import depbee; print(depbee.__path__[0])"`로 확인)의 `packages`(`[이름, [[기록 ID, [버전...], [범위...]], ...]]` 목록)에서 버전 목록이 있는 이름·버전을 하나 고릅니다. lockfile 항목 하나의 키(`node_modules/<이름>`), `version`, `resolved`를 그 이름·버전으로 바꾸고(`integrity`는 그대로) `depbee scan . --known-only`를 실행합니다. 첫 줄 `depbee 검사 결과: 위험 판정 있음 (종료 코드 1)`, 다음 줄들에 `경고: 기지 악성 기록 일치 1개`가 나옵니다. 이 lockfile에 기본 전체 검사(`depbee scan .`), `npm install`, `npm ci`를 쓰지 않습니다. 추출은 그 버전의 tarball을 받으려 하고, 설치는 악성 코드를 실행할 수 있습니다. 끝나면 `git checkout -- package-lock.json`.
 8. registry에서 내려간 악성 버전의 ML 분석은 그 버전의 로컬 사본이 필요하고 이 저장소에는 없습니다. 방법은 [실행](usage.md#실행)의 `--local-root`·`--local-source`에 있습니다.
-9. 저장소의 예시로 재현(npm과 Git 없음): `depbee scan "<depbee 폴더>\examples\lodash-updated" --base-lock "<depbee 폴더>\examples\lodash-update\package-lock.json" --extract --cache-dir $cache`. lodash 4.17.20에서 4.17.21로의 변경을 registry와 분석기로 검사하고, 첫 줄은 `depbee 검사 결과: 통과 (종료 코드 0)`입니다. depbee 저장소의 CI도 이 예시를 씁니다.
+9. 저장소의 예시로 재현(npm과 Git 없음): `depbee scan "<depbee 폴더>\examples\lodash-updated" --base-lock "<depbee 폴더>\examples\lodash-update\package-lock.json" --cache-dir $cache`. lodash 4.17.20에서 4.17.21로의 변경을 registry와 분석기로 검사하고, 첫 줄은 `depbee 검사 결과: 통과 (종료 코드 0)`입니다. depbee 저장소의 CI도 이 예시를 씁니다.
 
 ### 로컬 대시보드
 
@@ -175,7 +175,7 @@ python -I src/depbee/actions.py report docs/examples/result-contract/03-known-ma
 
 실제 보고서로도 같습니다. CLI 장면의 `scan`에 `--format json --output "<새 파일>"`을 붙여 보고서를 저장하고, `<시연 폴더>`에서 `python -I "<depbee 폴더>\src\depbee\actions.py" report "<새 파일>" --lockfile package-lock.json`으로 판정합니다(기지 악성 일치 단계면 `::error`와 1, 보류 단계면 `::warning`과 0). `--output`은 있는 파일을 덮어쓰지 않으므로 실행마다 새 파일 이름을 씁니다.
 Windows에서 `--markdown`으로 CLI Markdown을 summary에 붙이려면 PowerShell 7.4 이상에서 준비의 `PYTHONIOENCODING`이나 `$env:PYTHONUTF8 = '1'`을 둔 채 `depbee scan ... --format markdown --output "<새 파일>" > "<summary 파일>"`로 만듭니다. 둘 다 없으면 summary가 시스템 코드 페이지로 저장되어 판정이 "보고서를 판정하지 못했습니다"로 실패합니다.
-설치와 `--extract` 검사를 포함한 실제 PR 검사는 위 **실제 제품 검사**의 workflow를 따릅니다.
+설치와 기본 전체 검사를 포함한 실제 PR 검사는 위 **실제 제품 검사**의 workflow를 따릅니다.
 
 ### 네 진입점 보고서 대조
 
@@ -196,7 +196,7 @@ Windows에서 `--markdown`으로 CLI Markdown을 summary에 붙이려면 PowerSh
    python -I "<depbee 폴더>\.github\scripts\capture_entry_reports.py" "<대조 폴더>" "<새 결과 폴더>"
    ```
 
-   이 스크립트는 설치된 depbee의 세 진입점을 실제로 실행합니다. `cli.json`은 `depbee scan --extract`의 보고서이고, `mcp.json`은 stdio로 띄운 MCP 서버의 `scan_lockfile` 응답입니다. `dashboard.json`은 프로젝트를 이력 API(`history.register_project`, 대시보드의 폴더 선택 창이 부르는 것과 같은 함수)로 등록하고 대시보드 서버를 띄워 lockfile 변경 검사 폼을 보낸 뒤, 서버가 이력에 저장한 실행을 다시 읽은 것입니다. 브라우저 클릭과 에이전트 대화는 거치지 않습니다. 이력, 홈 폴더, 추출 캐시는 결과 폴더 안에만 생기고, 세 진입점이 캐시 하나를 같이 써서 tarball은 한 번만 받습니다.
+   이 스크립트는 설치된 depbee의 세 진입점을 실제로 실행합니다. `cli.json`은 `depbee scan`의 보고서이고, `mcp.json`은 stdio로 띄운 MCP 서버의 `scan_lockfile` 응답입니다. `dashboard.json`은 프로젝트를 이력 API(`history.register_project`, 대시보드의 폴더 선택 창이 부르는 것과 같은 함수)로 등록하고 대시보드 서버를 띄워 lockfile 변경 검사 폼을 보낸 뒤, 서버가 이력에 저장한 실행을 다시 읽은 것입니다. 브라우저 클릭과 에이전트 대화는 거치지 않습니다. 이력, 홈 폴더, 추출 캐시는 결과 폴더 안에만 생기고, 세 진입점이 캐시 하나를 같이 써서 tarball은 한 번만 받습니다.
 3. Action 보고서는 depbee 저장소의 같은 커밋 PR 실행에서 받습니다. Actions 탭에서 그 실행의 `action` job이 남긴 `depbee-report` artifact를 내려받으면 `report.json`이 들어 있습니다(로그인 필요, `gh run download <실행 번호> --repo 26-Capstone-Project-Team01/depbee --name depbee-report --dir "<내려받을 폴더>"`도 같습니다). push 실행의 artifact는 workflow가 action의 명령으로 직접 실행한 scan을 action이 판정해 올린 것이므로, action이 스스로 scan한 보고서가 필요하면 PR 실행의 것을 씁니다.
 4. 네 보고서를 대조합니다.
 

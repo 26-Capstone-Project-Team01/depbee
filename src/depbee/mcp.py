@@ -1,4 +1,4 @@
-"""Inspect-only MCP entry point (SVC-05): `depbee check` and `depbee scan --extract` as two tools.
+"""Inspect-only MCP entry point (SVC-05): `depbee check` and `depbee scan` as two tools.
 
 The tools call the service functions the CLI calls and return their report unchanged, with fixed
 notices and, in a separate field, the report's strings that come from packages or outside
@@ -130,7 +130,7 @@ CHECK_DESCRIPTION = (
 SCAN_DESCRIPTION = (
     "Analyze the changed dependencies of PROJECT/package-lock.json against base_lock (a previous "
     "package-lock.json) or the lockfile in Git base_ref (default HEAD), as "
-    f"`depbee scan --extract`. At most {MAX_PACKAGES} changed packages to analyze per call. "
+    f"`depbee scan`. At most {MAX_PACKAGES} changed packages to analyze per call. "
     "Returns the depbee report with notices; status incomplete is not a pass and a low ML risk "
     f"score is not safety. {REPORT_SOURCES}"
 )
@@ -158,7 +158,7 @@ def scan_lockfile(
     model_dir: Path | None = None,
     known_malicious_dir: Path | None = None,
 ) -> dict:
-    """`depbee scan PROJECT --extract --format json` (with --base-lock or --base-ref)."""
+    """`depbee scan PROJECT --format json` (with --base-lock or --base-ref)."""
 
     def call(progress):
         directory = _local_path(project, "project")
@@ -259,7 +259,7 @@ def _limit(index: int, total: int, change: dict) -> None:
     if total > MAX_PACKAGES:
         raise GuardError(
             f"{total} changed packages to analyze; the MCP tool analyzes at most {MAX_PACKAGES}. "
-            "Run depbee scan --extract in a terminal instead."
+            "Run depbee scan in a terminal instead."
         )
 
 

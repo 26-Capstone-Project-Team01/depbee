@@ -164,7 +164,7 @@ class MarkdownCliTests(Fixture):
         return code, out.getvalue(), err.getvalue()
 
     def test_same_data_and_exit_code_as_json_without_progress(self):
-        scan_args = ["scan", str(self.project), "--base-lock", str(self.base), "--extract",
+        scan_args = ["scan", str(self.project), "--base-lock", str(self.base),
                      "--model-dir", "m", "--no-cache"]  # fmt: skip
         for args in (scan_args, ["check", "example@1.1.0", "--model-dir", "m", "--no-cache"]):
             with self.subTest(args[0]):

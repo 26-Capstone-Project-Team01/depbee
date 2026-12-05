@@ -392,10 +392,10 @@ class ResolverTests(NativeAssets):
                "depbee-analyzer@" + "a" * 40)  # fmt: skip
 
         def advice(requires):
-            """The error of scan --extract for a depbee whose metadata requires this."""
+            """The error of scan for a depbee whose metadata requires this."""
             with mock.patch("importlib.metadata.requires", **requires):
                 code, out, err = run_cli("scan", str(self.project), "--base-lock",
-                                         str(self.base), "--extract", "--format", "json")  # fmt: skip
+                                         str(self.base), "--format", "json")  # fmt: skip
             self.assertEqual((code, out), (2, ""))
             return json.loads(err)["error"]
 
