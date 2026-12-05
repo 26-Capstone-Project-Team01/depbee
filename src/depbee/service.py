@@ -183,39 +183,16 @@ def scan_project(
     flow.begin("lockfile")
     request = plan_project(project, base_lock, base_ref=base_ref)
     sources = _local_sources(local_sources or [], extract, local_root)
+    predictor, detectors, source = _assets(model_dir, known_malicious_dir)
     if not extract:
-        predictor, detectors, _ = _assets(model_dir, known_malicious_dir)
         analyzer = ArtifactAnalyzer(analysis) if analysis else None
         return scan(request, analyzer, predictor, **detectors)
-    return scan_changes(
-        request, sources=sources, started=started, model_dir=model_dir, progress=progress,
-        cache_dir=cache_dir, no_cache=no_cache, known_malicious_dir=known_malicious_dir,
-        strict_sources=strict_sources,
-    )
-
-
-def scan_changes(
-    request: dict,
-    *,
-    sources: dict[tuple[str, str], Path] | None = None,
-    started: float | None = None,
-    model_dir: Path | None = None,
-    progress: Callable[[int, int, dict], None] | None = None,
-    cache_dir: Path | None = None,
-    no_cache: bool = False,
-    known_malicious_dir: Path | None = None,
-    strict_sources: bool = False,
-) -> dict:
-    """Analyze the exact lockfile changes captured by the caller, even if files change meanwhile."""
     from .analysis.extractor import ExtractorAnalyzer
 
-    if started is None:
-        started = time.monotonic()
-    predictor, detectors, source = _assets(model_dir, known_malicious_dir)
     strict = {"strict_sources": True} if strict_sources else {}
     analyzer = ExtractorAnalyzer(
-        sources or {}, progress=progress, **_cache_options(predictor, cache_dir, no_cache),
-        **detectors, **strict,
+        sources, progress=progress, **_cache_options(predictor, cache_dir, no_cache), **detectors,
+        **strict,
     )  # fmt: skip
     _check_live_schema(analyzer, predictor, source)  # before any download
     report = scan(request, analyzer, predictor, **_with_rules(detectors, analyzer))

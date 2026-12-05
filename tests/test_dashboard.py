@@ -680,7 +680,7 @@ class PageTests(DashboardFixture):
         self.assertEqual(sorted(p.name for p in files), [
             "app.js", "applied.html", "apply_lines.html", "base.html", "check.css",
             "check.html", "confirm.html", "counts.html", "dep_split.html", "error.html", "flow.html", "foot.html", "help.html", "history.html", "inspector.html", "inventory.html", "model.html",
-            "overview.css", "overview.html", "preinstall.html", "preview.html", "project.html",
+            "overview.css", "overview.html", "preview.html", "project.html",
             "project_head.html", "projects.html", "report.html", "run.html", "scanned.html",
             "score_history.html", "shap.html", "start.html", "style.css", "trail.html", "unregister.html",
             "unregister_sheet.html", "updates.html", "workbench.css"])  # fmt: skip
@@ -3112,7 +3112,6 @@ class PreviewOpensTests(ScreenFixture):
     # What each button that starts a request is called, on the pages that have it: the Korean
     # words of what it runs, with the CLI command it stands for where it runs one.
     ACTING = {
-        "설치 전 검사": "검사 준비 중…",
         "lockfile 변경 검사(scan)": "lockfile 변경 검사 중…",
         "lockfile 전체 버전 기지 악성 확인": "lockfile 전체 버전 확인 중…",
         "고른 방식으로 프로젝트에 반영": "반영 중…",
@@ -3443,7 +3442,6 @@ class PreviewOpensTests(ScreenFixture):
             self.assertNotIn("<code>depbee check it", html)
 
     def test_buttons_say_what_they_run_and_no_page_calls_an_update_a_check(self):
-        self.enterContext(mock.patch("depbee.preinstall.current_branch", return_value="main"))
         self.returns("example")
         preview_id = self.preview_id("example")  # a named one: other stays without a preview
         scan = history.record("scan", self.project, self.report)

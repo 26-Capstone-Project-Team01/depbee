@@ -64,7 +64,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 from starlette.routing import Route
 
-from .. import flow, history, mcp, preinstall, service, terminal
+from .. import flow, history, mcp, service, terminal
 from ..actions import plain_number, score_text
 from ..cli import (
     APPLY_REASON_LABELS,
@@ -228,10 +228,7 @@ SECURITY_HEADERS = [
     (b"referrer-policy", b"same-origin"),
     (b"cache-control", b"no-store"),
 ]
-KIND_LABELS = {
-    "scan": "lockfile 변경 검사(scan)", "update_preview": "업데이트 검사(update)",
-    "preinstall": "설치 전 검사",
-}
+KIND_LABELS = {"scan": "lockfile 변경 검사(scan)", "update_preview": "업데이트 검사(update)"}
 THEME_FAILED_TITLE = "화면 테마를 저장하지 못했습니다"
 THEME_FAILED = "설정 폴더에 쓸 수 없어 지금 화면 테마를 그대로 둡니다."
 # The pages of the console a GET opens: where the theme form may go back to.
@@ -811,17 +808,7 @@ def build_app(
         head = _head(found, dependencies, problem, state)
         targets = _preview_targets(found["path"]) if any(row["direct"] for row in rows) else set()
         shown = [row["candidate"] for row in rows if row["candidate"] is not None]
-        branch_plan = None
-        branch_problem = None
-        if not problem and not query and scope == "all" and show == "all":
-            try:
-                branch_plan = preinstall.plan(found)
-            except GuardError as exc:
-                branch_problem = str(exc)
-            except (OSError, ValueError, RecursionError):
-                branch_problem = "Git 브랜치와 lockfile을 읽을 수 없어 설치 전 검사를 준비하지 못했습니다."
         return page(request, "project.html", project=found, section="packages", rows=rows,
-                    branch_plan=branch_plan, branch_problem=branch_problem,
                     check_example=_check_example(rows),
                     direct_count=direct_count, nested_count=len(dependencies) - direct_count,
                     query=query, scope=scope, show=show, counts=counts,
@@ -981,7 +968,7 @@ def build_app(
             back=None, carried="", analyzing=bool(target), done=done, total=total,
             current=target.get("name"), current_version=target.get("after_version"),
             width=round(100 * done / total) if total else 0, refresh=CHECK_REFRESH,
-            job_kind="scan", branch=kept.get("branch"), job_url=f"/scans/{scan_id}", **context,
+            job_kind="scan", job_url=f"/scans/{scan_id}", **context,
         )  # fmt: skip
 
     def flow_of(run_id: int) -> dict:
@@ -1021,17 +1008,13 @@ def build_app(
         finally:
             finish(hold)
 
-    def scan_work(job: dict, path: Path, hold: history.Hold, branch_plan=None) -> None:
+    def scan_work(job: dict, path: Path, hold: history.Hold) -> None:
         """Run one scan sent with live=1 to its end in its own thread (as work() does for an
         update check), leaving its report and run id, or its error, in job."""
         try:
             try:
                 with flow.tracking(job["flow"]):
-                    if branch_plan is None:
-                        outcome = _run_scan(path, scan_options)
-                    else:
-                        flow.begin("lockfile")
-                        outcome = preinstall.inspect(path, branch_plan, scan_options)
+                    outcome = _run_scan(path, scan_options)
             except Exception:  # nothing leaves a scan running for ever
                 outcome = SCAN_FAILED
             if isinstance(outcome, str):
@@ -1109,7 +1092,8 @@ def build_app(
         return RedirectResponse(f"/previews/{preview_id}{carried}", 303)
 
     async def scan(request: Request) -> Response:
-        """Scan against Git HEAD or the branch's last passing snapshot under the project hold."""
+        """Scan a registered project's uncommitted lockfile change against Git HEAD, as depbee
+        scan --extract does by default (POST from its page); the same one-at-a-time lock."""
         form = await read_form(request)
         if isinstance(form, Response):
             return form
@@ -1124,31 +1108,15 @@ def build_app(
             return _text(404, "등록된 프로젝트가 아닙니다.")
         if hold == "busy":
             return stopped(request, 409, BUSY_TITLE, BUSY, BUSY_NOTE, found)
-        branch_plan = None
-        if request.url.path.endswith("/preinstall"):
-            try:
-                problem = _lock_problem(found["path"])
-                if problem:
-                    raise GuardError(problem)
-                branch_plan = await run_in_threadpool(preinstall.plan, found)
-                if form.get("snapshot") != [branch_plan["token"]]:
-                    raise GuardError("브랜치나 검사 대상이 바뀌었습니다. 프로젝트 화면을 새로고침하세요.")
-            except (GuardError, OSError, ValueError, RecursionError) as exc:
-                finish(hold)
-                return stopped(request, 409, "설치 전 검사", str(exc), None, found)
-            except BaseException:
-                finish(hold)
-                raise
-        if branch_plan is not None or form.get("live", []) == ["1"]:
+        if form.get("live", []) == ["1"]:  # the page's own button: follow it at its address
             try:
                 scan_id = secrets.token_urlsafe(16)
                 scans[scan_id] = {"project_id": found["id"], "generation": found["generation"],
-                                  "branch": branch_plan["branch"] if branch_plan else None,
                                   "created_at": _now(), "state": "running",
                                   "flow": flow.Flow()}  # fmt: skip
                 while len(scans) > KEPT_PREVIEWS:
                     scans.popitem(last=False)
-                threading.Thread(target=scan_work, args=(scans[scan_id], Path(found["path"]), hold, branch_plan),
+                threading.Thread(target=scan_work, args=(scans[scan_id], Path(found["path"]), hold),
                                  name="depbee-scan").start()  # fmt: skip
             except BaseException:  # no thread took the lock and the hold over
                 scans.pop(scan_id, None)
@@ -1338,7 +1306,6 @@ def build_app(
             Route("/projects/{project_id:int}/unregister", unregister, methods=["GET", "POST"]),
             Route("/projects/{project_id:int}/previews", check_update, methods=["POST"]),
             Route("/projects/{project_id:int}/scans", scan, methods=["POST"]),
-            Route("/projects/{project_id:int}/preinstall", scan, methods=["POST"]),
             Route("/projects/{project_id:int}/inventories", check_inventory, methods=["POST"]),
             Route("/inventories/{inventory_id:int}", show_inventory),
             Route("/scans/{scan_id}", show_scan),
@@ -2353,7 +2320,6 @@ def _report(report: dict) -> dict:
     )  # fmt: skip
     idle = _nothing_inspected(report)
     return {
-        "branch_comparison": report.get("branch_comparison"),
         "overall_label": NOTHING_INSPECTED if idle
         else _text_label(OVERALL_LABELS, report["status"]),
         "overall_cell": "none" if idle else TAB_STATES.get(report["status"], ("none",))[0],
