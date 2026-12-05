@@ -16,7 +16,7 @@ import stat
 import tempfile
 from pathlib import Path
 
-from ..contracts import GuardError, digest, parse_json
+from ..contracts import digest, parse_json
 from . import bounded
 
 # In every key, next to the depbee version (ExtractorAnalyzer._cache_key). Raise it by hand when
@@ -65,7 +65,7 @@ def load(directory: Path, key: dict) -> tuple[dict, list | None] | None:
         if len(raw) > MAX_ENTRY_BYTES:
             return None
         entry, _ = parse_json(raw, "cache entry")
-    except (OSError, GuardError):
+    except (OSError, ValueError):  # includes JSON integers outside Python's digit limit
         return None
     features, rules = entry.get("features"), entry.get("rules")
     if set(entry) != {"format", "key", "features", "rules"} or entry["format"] != FORMAT:

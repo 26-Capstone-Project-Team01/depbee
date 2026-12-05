@@ -42,7 +42,8 @@ class LightGBMPredictor:
     def __init__(self, directory: Path, sha256: dict | None = None):
         fixed = (None, None) if sha256 is None else (sha256["manifest.json"], sha256["model.txt"])
         manifest, manifest_hash = read_json(directory / "manifest.json", fixed[0])
-        if manifest.get("schema_version") != SCHEMA_VERSION:
+        version = manifest.get("schema_version")
+        if type(version) is not int or version != SCHEMA_VERSION:
             raise GuardError("Unsupported model manifest schema_version")
         if manifest.get("positive_class") != "malicious" or manifest.get("objective") != "binary":
             raise GuardError("Model must use binary objective with positive_class=malicious")

@@ -1083,7 +1083,7 @@ class CliTests(HistoryFixture):
                 for fmt in FORMATS:
                     code, out, err = run(self.scan_argv(fmt))
                     self.assertEqual((code, out), expected[fmt][:2])
-                    self.assertEqual(err, HISTORY_FAILED + "\n")
+                    self.assertEqual(err, expected[fmt][2] + HISTORY_FAILED + "\n")
                 if undo:
                     undo()
                 if label in ("locked", "read-only"):

@@ -116,6 +116,15 @@ class UpdateFixture(Fixture):
 
 
 class PreviewTests(UpdateFixture):
+    def test_live_preview_identifies_original_project_and_lock_calculation(self):
+        code, out, err = self.cli()
+        self.assertEqual(code, 1)
+        self.assertIn(f"--- 프로젝트: {self.upd} ---", out)
+        self.assertIn("[요약] 바뀐 의존성 1개", out)
+        self.assertIn("npm으로 새 lockfile 계산", err)
+        self.assertIn("모델 점수 계산 중", err)
+        self.assertNotIn("depbee_preview_", out + err)
+
     def test_argv_runs_node_with_npm_cli_and_fixed_options_before_double_dash(self):
         self.preview(["example"])
         version, update = (call["argv"] for call in self.calls)
@@ -246,8 +255,8 @@ class RefusalTests(UpdateFixture):
                "x" * 215, "example@1.1.0", "example@^1.0.0", "../example", "example\n"]  # fmt: skip
         for name in bad:
             with self.subTest(name=name):
-                self.assert_refused(name, message="names only")
-        self.assert_refused("left-pad", message="not a dependency in package.json")
+                self.assert_refused(name, message="패키지 이름만")
+        self.assert_refused("left-pad", message="package.json에 선언되지 않은")
 
     def test_declared_names_in_each_dependency_field_are_accepted(self):
         self.write(self.upd / "package.json", {
@@ -274,17 +283,17 @@ class RefusalTests(UpdateFixture):
                 changed = json.loads(json.dumps(lock))
                 changed["packages"]["node_modules/example"] = record
                 self.write(self.upd / "package-lock.json", changed)
-                self.assert_refused(message="lockfile|link or workspace")
+                self.assert_refused(message="lockfile|링크 또는 워크스페이스")
         self.write(self.upd / "package-lock.json", lock)
         workspace = json.loads(json.dumps(lock))
         workspace["packages"]["packages/a"] = {"version": "1.0.0"}
         self.write(self.upd / "package-lock.json", workspace)
-        self.assert_refused(message="link or workspace")
+        self.assert_refused(message="링크 또는 워크스페이스")
         self.write(self.upd / "package-lock.json", lock)
         for spec in ("github:x/example", "x/example", "file:../example", "npm:other@1"):
             with self.subTest(spec=spec):
                 self.write(self.upd / "package.json", {"dependencies": {"example": spec}})
-                self.assert_refused(message="registry ranges")
+                self.assert_refused(message="레지스트리의 버전 범위")
         self.write(self.upd / "package.json", {**self.package, "workspaces": ["packages/*"]})
         self.assert_refused(message="workspaces")
         self.write(self.upd / "package.json", self.package)
@@ -292,7 +301,7 @@ class RefusalTests(UpdateFixture):
         self.assert_refused(message="npm-shrinkwrap.json")
         (self.upd / "npm-shrinkwrap.json").unlink()
         (self.upd / "package.json").unlink()
-        self.assert_refused(message="regular file")
+        self.assert_refused(message="일반 파일")
 
     def test_file_specs_without_a_slash_are_refused(self):
         # npm-package-arg isFileType is /[.](?:tgz|tar.gz|tar)$/i: its middle "." is any character.
@@ -302,18 +311,18 @@ class RefusalTests(UpdateFixture):
         for spec in files + controls:
             with self.subTest(spec=spec):
                 self.write(self.upd / "package.json", {"dependencies": {"example": spec}})
-                self.assert_refused(message="registry ranges")
+                self.assert_refused(message="레지스트리의 버전 범위")
         for spec in ("tgz", "1.0.0-tar", "x.tgzx", "x.targz", ">=1 <2", "latest", "*"):
             with self.subTest(spec=spec):
                 self.assertTrue(npm_cli._registry_spec(spec))
         # One check covers the dependency fields, overrides and lock entries.
         self.write(self.upd / "package.json", {**self.package, "overrides": {"x": "x.tarXgz"}})
-        self.assert_refused(message="registry overrides")
+        self.assert_refused(message="레지스트리 버전을 지정한 overrides")
         self.write(self.upd / "package.json", self.package)
         lock = json.loads(self.base.read_text(encoding="utf-8"))
         lock["packages"]["node_modules/example"]["dependencies"] = {"inner": "a\x01"}
         self.write(self.upd / "package-lock.json", lock)
-        self.assert_refused(message="registry ranges in the lockfile")
+        self.assert_refused(message="lockfile에는 레지스트리의 버전 범위")
 
     def test_overrides_must_be_registry_specs_or_root_references(self):
         bad = {
@@ -341,9 +350,9 @@ class RefusalTests(UpdateFixture):
         for case, overrides in bad.items():
             with self.subTest(case=case):
                 self.write(self.upd / "package.json", {**self.package, "overrides": overrides})
-                self.assert_refused(message="registry overrides|must be an object")
+                self.assert_refused(message="레지스트리 버전을 지정한 overrides|객체여야")
         self.write(self.upd / "package.json", {**self.package, "overrides": ["x"]})
-        self.assert_refused(message="overrides must be an object")
+        self.assert_refused(message="overrides 값은 객체여야")
         good = {
             "inner": "1.2.3",
             "other": "^2.0.0 || ~3.1",
@@ -369,11 +378,11 @@ class RefusalTests(UpdateFixture):
                     changed = json.loads(json.dumps(lock))
                     changed["packages"].setdefault(location, {})[field] = specs
                     self.write(self.upd / "package-lock.json", changed)
-                    self.assert_refused(message="registry ranges in the lockfile")
+                    self.assert_refused(message="lockfile에는 레지스트리의 버전 범위")
         changed = json.loads(json.dumps(lock))
         changed["packages"]["node_modules/example"]["dependencies"] = ["inner"]
         self.write(self.upd / "package-lock.json", changed)
-        self.assert_refused(message="registry ranges in the lockfile")
+        self.assert_refused(message="lockfile에는 레지스트리의 버전 범위")
         changed["packages"]["node_modules/example"]["dependencies"] = {"inner": "^1.0.0"}
         self.write(self.upd / "package-lock.json", changed)
         npm_cli.read_project(self.upd)
@@ -410,7 +419,7 @@ class NpmFailureTests(UpdateFixture):
 
     def test_npm_exit_code_is_an_error_without_npm_output(self):
         self.npm_update = lambda work: (1, ERROR_SECRET, ERROR_SECRET)
-        self.assert_error("npm update failed with exit code 1")
+        self.assert_error("npm update가 종료 코드 1로 실패했습니다")
 
     def test_timeout_and_os_errors(self):
         def timeout(work):
@@ -423,7 +432,7 @@ class NpmFailureTests(UpdateFixture):
             raise FileNotFoundError(2, "No such file or directory", str(ERROR_SECRET))
 
         self.npm_update = missing
-        self.assert_error("Unable to run npm: No such file or directory")
+        self.assert_error("npm을 시작할 수 없습니다: No such file or directory")
 
     def test_node_modules_created_is_an_error(self):
         def update(work):
@@ -439,13 +448,14 @@ class NpmFailureTests(UpdateFixture):
             return 0, b"", b""
 
         self.npm_update = update
-        self.assert_error("preview folder could not be written, read or checked \\(GuardError\\)")
+        self.assert_error("미리보기 임시 폴더의 파일을 읽거나 쓰거나 검사하지 못했습니다")
         for fmt in ("json", "text", "markdown"):
             with self.subTest(format=fmt):
                 code, out, err = self.cli("--format", fmt)
                 self.assertEqual((code, out), (2, ""))
                 self.assertNotIn("depbee_preview_", err)
-                self.assertNotIn(str(self.root), err.replace("\\\\", "\\"))
+                diagnostic = json.loads(err.splitlines()[-1])
+                self.assertNotIn(str(self.root), diagnostic["error"])
 
     def test_unreadable_new_lockfile_hides_the_temporary_path(self):
         def update(work):
@@ -453,14 +463,14 @@ class NpmFailureTests(UpdateFixture):
             return 0, b"", b""
 
         self.npm_update = update
-        self.assert_error("could not be written, read or checked \\(FileNotFoundError\\)")
+        self.assert_error("미리보기 임시 폴더의 파일을 읽거나 쓰거나 검사하지 못했습니다")
 
     def test_copy_errors_hide_the_temporary_path(self):
         def refuse(path, data):
             raise PermissionError(13, "Permission denied", str(path))
 
         with mock.patch.object(Path, "write_bytes", autospec=True, side_effect=refuse):
-            self.assert_error("could not be written, read or checked \\(PermissionError\\)")
+            self.assert_error("미리보기 임시 폴더의 파일을 읽거나 쓰거나 검사하지 못했습니다")
         self.assert_npm_not_run()
 
     def test_errors_about_other_paths_are_kept(self):
@@ -472,12 +482,12 @@ class NpmFailureTests(UpdateFixture):
         planned = self.root / "depbee_preview_planned"
         error = OSError(28, "No space left on device", str(planned))
         with mock.patch("depbee.service.tempfile.TemporaryDirectory", side_effect=error):
-            self.assert_error("^The temporary preview folder could not be created \\(OSError\\)$")
+            self.assert_error("미리보기 임시 폴더를 만들 수 없습니다")
             for fmt in ("json", "text", "markdown"):
                 with self.subTest(format=fmt):
                     code, out, err = self.cli("--format", fmt)
                     self.assertEqual((code, out), (2, ""))
-                    self.assertIn("could not be created", err)
+                    self.assertIn("임시 폴더를 만들 수 없습니다", json.loads(err.splitlines()[-1])["error"])
                     self.assertNotIn("depbee_preview_", err)
                     self.assertNotIn(str(self.root), err.replace("\\\\", "\\"))
         self.assert_npm_not_run()
@@ -486,7 +496,7 @@ class NpmFailureTests(UpdateFixture):
         with (
             mock.patch("tempfile.TemporaryDirectory.cleanup", side_effect=PermissionError),
             self.assertRaisesRegex(
-                GuardError, "^The temporary preview folder could not be removed$"
+                GuardError, "미리보기 임시 폴더를 지우지 못했습니다"
             ),
         ):
             self.preview()
@@ -495,7 +505,7 @@ class NpmFailureTests(UpdateFixture):
 
     def test_bad_npm_version_output_is_an_error(self):
         self.run.side_effect = lambda argv, *a, **k: (0, ERROR_SECRET, b"")
-        self.assert_error("Cannot read the npm version")
+        self.assert_error("npm 버전을 확인하지 못했습니다")
 
     def test_node_lookup_refuses_non_exe_relative_and_missing_cli(self):
         cases = [str(self.root / "nodejs" / "node.cmd"), "node.exe"] if os.name == "nt" else []
@@ -503,10 +513,10 @@ class NpmFailureTests(UpdateFixture):
         for found in cases:
             with self.subTest(found=found):
                 self.which.return_value = found
-                self.assert_error("not found on PATH")
+                self.assert_error("PATH에서")
         self.which.return_value = str(self.node)
         self.npm_js.unlink()
-        self.assert_error("npm-cli.js not found")
+        self.assert_error("npm-cli.js를 찾을 수 없습니다")
         self.assert_npm_not_run()
 
 

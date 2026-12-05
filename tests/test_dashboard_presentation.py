@@ -195,7 +195,7 @@ class PreviewFirstScreenTests(ScreenFixture):
         # The time is under the heading, and the answer to the page's question comes next.
         self.assertLess(html.index("</h1>"), html.index('class="subject-when"'))
         self.assertLess(html.index('class="subject-when"'), html.index('class="answer '))
-        self.assertIn("질문: 이 업데이트를 반영해도 되나요?", html)
+        self.assertIn("변경 항목 반영 판정", html)
         facts = html.split('<dl class="answer-facts">', 1)[1].split("</dl>", 1)[0]
         self.assertEqual(re.findall(r"<dt>([^<]+)</dt>", facts),
                          ["기지 악성 색인", "정적 규칙", "ML 위험 점수"])  # fmt: skip

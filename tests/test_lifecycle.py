@@ -47,6 +47,8 @@ SRC = str(Path(__file__).resolve().parents[1] / "src")
 URL = re.compile(r"http://127\.0\.0\.1:(\d+)/")  # the whole address: the root of a port
 SESSION = "/s/" + "s" * 43 + "/"  # after the port, in an address of the version before
 TOKEN = "synthetic-control-token-for-tests-only"
+STARTED_LINES = ["", *cli.BACKGROUND_STARTED.splitlines()]
+RUNNING_LINES = ["", *cli.BACKGROUND_RUNNING.splitlines()]
 
 
 def free_port():
@@ -104,7 +106,7 @@ class LockAndStateTests(Folder):
                 lifecycle._alive(self.folder)
             code, out, err = run_cli("dashboard", "--status")
         self.assertEqual((code, out), (2, ""))
-        self.assertIn("No locks available", json.loads(err)["error"])
+        self.assertIn("파일 잠금을 사용할 수 없습니다", json.loads(err)["error"])
 
     def test_another_process_sees_the_lock_and_its_end_frees_it(self):
         code = ("import sys, time; from depbee.dashboard import lifecycle; from pathlib import Path\n"
@@ -247,10 +249,10 @@ class LockAndStateTests(Folder):
             with self.subTest(argv):
                 code, out, err = run_cli("dashboard", *argv)
                 self.assertEqual((code, out), (2, ""))
-                self.assertIn("take no other option", json.loads(err)["error"])
+                self.assertIn("다른 옵션과 함께 사용할 수 없습니다", json.loads(err)["error"])
         with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
             main(["dashboard", "--background", "--stop"])
-        self.assertIn("not allowed with argument", err.getvalue())
+        self.assertIn("함께 사용할 수 없습니다", err.getvalue())
 
     def test_without_a_home_folder_the_commands_say_what_to_set(self):
         os.environ.pop("DEPBEE_CONFIG_DIR")
@@ -274,7 +276,7 @@ class PortTests(Folder):
             with self.subTest(argv), mock.patch.object(dashboard, "serve") as serve, \
                     mock.patch.object(lifecycle, "start", return_value=(state, True)) as start:  # fmt: skip
                 self.assertEqual(run_cli("dashboard", "--no-cache", *argv), (0, "", ""))
-                started = (0, f"{state['url']}\n{cli.BACKGROUND_STARTED}\n", "")
+                started = (0, f"{state['url']}\n\n{cli.BACKGROUND_STARTED}\n", "")
                 self.assertEqual(run_cli("dashboard", "--background", *argv), started)
                 self.assertEqual(serve.call_args.args, (port,))
                 self.assertEqual(start.call_args.args, (port,))
@@ -341,7 +343,7 @@ class PreviousVersionTests(Folder):
             for argv in ([], ["--port", "0"], ["--port", "8765", "--no-cache"]):
                 with self.subTest(argv):
                     self.assertEqual(run_cli("dashboard", "--background", *argv),
-                                     (0, f"{url}\n{cli.BACKGROUND_RUNNING}\n", ""))  # fmt: skip
+                                     (0, f"{url}\n\n{cli.BACKGROUND_RUNNING}\n", ""))  # fmt: skip
         created.assert_not_called()
         self.assertEqual(run_cli("dashboard", "--stop"), (0, cli.BACKGROUND_STOPPED + "\n", ""))
         self.assertEqual(self.actions, ["status"] * 5 + ["stop"])
@@ -355,7 +357,7 @@ class PreviousVersionTests(Folder):
         file = self.folder / lifecycle.STATE
         file.write_text(json.dumps({**self.state, "token": "another-token"}), "utf-8")
         self.assertEqual(lifecycle.status(), ("unresponsive", None))  # the lock is still held
-        with self.assertRaisesRegex(GuardError, "did not take the stop request"):
+        with self.assertRaisesRegex(GuardError, "종료 요청에 응답하지 않았습니다"):
             lifecycle.stop()
         self.assertEqual(self.actions, [])
         self.assertTrue(file.exists())
@@ -421,7 +423,7 @@ class OtherFolderTests(Folder):
                 for argv in (["--status"], ["--stop"], ["--background"]):
                     code, out, err = run_cli("dashboard", *argv)
                     self.assertEqual((code, out), (2, ""))
-                    self.assertIn("DEPBEE_CONFIG_DIR must be the absolute path",
+                    self.assertIn("DEPBEE_CONFIG_DIR에는 본인 소유 폴더의 절대 경로",
                                   json.loads(err)["error"])  # fmt: skip
         self.assertEqual(self.requests, [])
         self.assertEqual((self.project / lifecycle.STATE).read_bytes(), self.planted[self.project])
@@ -440,8 +442,8 @@ class OtherFolderTests(Folder):
             return done.returncode, done.stdout.splitlines(), done.stderr
 
         self.addCleanup(depbee, "--stop")
-        code, (url, line), err = depbee("--background", "--port", "0")  # a free port, when asked
-        self.assertEqual((code, line, err), (0, cli.BACKGROUND_STARTED, ""))
+        code, (url, *notes), err = depbee("--background", "--port", "0")
+        self.assertEqual((code, notes, err), (0, STARTED_LINES, ""))
         state = json.loads((self.folder / lifecycle.STATE).read_text("utf-8"))
         self.assertEqual(state["url"], url)
         self.assertEqual(url, f"http://127.0.0.1:{state['port']}/")
@@ -600,13 +602,13 @@ class ProcessTests(Folder):
         from depbee.dashboard import theme
 
         theme.save("light")
-        code, (url, _), _ = self.start()
+        code, (url, *_), _ = self.start()
         self.assertIn('<html lang="ko" data-theme="light">', self.page(url))
         self.assertEqual(self.choose_theme(url, "dark"), 303)
         code, lines, _ = self.depbee("--status")
         self.assertEqual((code, lines[0]), (0, url))
         self.assertEqual(self.depbee("--stop"), (0, [cli.BACKGROUND_STOPPED], ""))
-        code, (url, _), _ = self.start()
+        code, (url, *_), _ = self.start()
         self.assertIn('<html lang="ko" data-theme="dark">', self.page(url))
         self.assertEqual(self.depbee("--stop"), (0, [cli.BACKGROUND_STOPPED], ""))
 
@@ -615,8 +617,8 @@ class ProcessTests(Folder):
         self.assertEqual(self.depbee("--stop"), (0, [cli.BACKGROUND_NONE], ""))
         self.assertFalse(self.folder.exists())  # asking created nothing, not even the folder
 
-        code, (url, line), err = self.start()
-        self.assertEqual((code, url, line, err), (0, self.url, cli.BACKGROUND_STARTED, ""))
+        code, (url, *notes), err = self.start()
+        self.assertEqual((code, url, notes, err), (0, self.url, STARTED_LINES, ""))
         self.assertEqual(self.get(url), 200)  # ready when the command returned
         state = json.loads((self.folder / lifecycle.STATE).read_text("utf-8"))
         self.assertEqual((state["url"], state["port"]), (url, self.port))
@@ -630,7 +632,7 @@ class ProcessTests(Folder):
         for argv in (["--port", "0", "--no-cache"], []):
             with self.subTest(argv):
                 self.assertEqual(self.depbee("--background", *argv),
-                                 (0, [url, cli.BACKGROUND_RUNNING], ""))  # fmt: skip
+                                 (0, [url, *RUNNING_LINES], ""))  # fmt: skip
         self.assertEqual(json.loads((self.folder / lifecycle.STATE).read_text("utf-8")), state)
 
         self.assertEqual(self.depbee("--stop"), (0, [cli.BACKGROUND_STOPPED], ""))
@@ -642,8 +644,8 @@ class ProcessTests(Folder):
         self.assertEqual(self.depbee("--status"), (0, [cli.BACKGROUND_NONE], ""))
 
         # A restart is another process at the same address: a bookmark of it opens again.
-        code, (again, line), _ = self.start()
-        self.assertEqual((code, again, line), (0, url, cli.BACKGROUND_STARTED))
+        code, (again, *notes), _ = self.start()
+        self.assertEqual((code, again, notes), (0, url, STARTED_LINES))
         self.assertEqual(self.get(url), 200)
         restarted = json.loads((self.folder / lifecycle.STATE).read_text("utf-8"))
         self.assertNotEqual((restarted["pid"], restarted["token"]), (state["pid"], state["token"]))
@@ -657,8 +659,8 @@ class ProcessTests(Folder):
             results.append((process.returncode, out.splitlines(), err))
         self.assertEqual([(code, err) for code, _, err in results], [(0, "")] * 3)
         self.assertEqual(len({lines[0] for _, lines, _ in results}), 1)  # one address
-        said = sorted(lines[1] for _, lines, _ in results)
-        self.assertEqual(said, sorted([cli.BACKGROUND_STARTED] + [cli.BACKGROUND_RUNNING] * 2))
+        said = sorted(lines[1:] for _, lines, _ in results)
+        self.assertEqual(said, sorted([STARTED_LINES, RUNNING_LINES, RUNNING_LINES]))
         self.assertEqual(self.depbee("--stop"), (0, [cli.BACKGROUND_STOPPED], ""))
         # The starts that lost left no child waiting for the lock: none takes it now that it is
         # free and becomes an instance nobody asked for.
@@ -667,7 +669,7 @@ class ProcessTests(Folder):
         self.assertFalse((self.folder / lifecycle.STATE).exists())
 
     def test_an_instance_that_died_is_seen_as_gone_and_a_new_start_replaces_it(self):
-        _, (url, _), _ = self.start()
+        _, (url, *_), _ = self.start()
         state = json.loads((self.folder / lifecycle.STATE).read_text("utf-8"))
         # A crash, as from the task manager. Only this test ends a process by its ID.
         os.kill(state["pid"], signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
@@ -676,8 +678,8 @@ class ProcessTests(Folder):
         self.assertEqual(self.depbee("--status"), (0, [cli.BACKGROUND_NONE], ""))
         self.assertFalse((self.folder / lifecycle.STATE).exists())  # recognized and removed
         (self.folder / lifecycle.STATE).write_text(json.dumps(state), "utf-8")  # put back
-        code, (again, line), _ = self.start()  # on the port the crash gave back
-        self.assertEqual((code, again, line), (0, url, cli.BACKGROUND_STARTED))
+        code, (again, *notes), _ = self.start()  # on the port the crash gave back
+        self.assertEqual((code, again, notes), (0, url, STARTED_LINES))
         self.assertNotEqual(lifecycle._read(self.folder)["token"], state["token"])
         self.assertEqual(self.get(again), 200)
         self.assertEqual(self.depbee("--stop"), (0, [cli.BACKGROUND_STOPPED], ""))
@@ -741,8 +743,8 @@ class ProcessTests(Folder):
         out, err = start.communicate(timeout=90)
         self.assertEqual(published, [], "an instance wrote its state file during the removal")
         self.assertEqual((start.returncode, err), (0, ""))
-        url, line = out.splitlines()
-        self.assertEqual(line, cli.BACKGROUND_STARTED)
+        url, *notes = out.splitlines()
+        self.assertEqual(notes, STARTED_LINES)
         state = lifecycle._read(self.folder)
         self.assertIsNotNone(state, "the new instance's state file went with the old one")
         self.assertEqual(state["url"], url)
@@ -755,7 +757,7 @@ class ProcessTests(Folder):
         """The stopped instance ends and a new one starts before the stop looks again. The lock
         is held again, by the new instance: waiting for the lock waited for the wrong server
         and failed after the time limit, although the old one had ended."""
-        _, (old, _), _ = self.start()
+        _, (old, *_), _ = self.start()
         stopped = lifecycle._read(self.folder)["token"]
         control, restarts = lifecycle._control, []
 
@@ -770,8 +772,8 @@ class ProcessTests(Folder):
                 mock.patch.object(lifecycle, "STOP_SECONDS", 2):  # fmt: skip
             self.assertEqual(run_cli("dashboard", "--stop"),
                              (0, cli.BACKGROUND_STOPPED + "\n", ""))  # fmt: skip
-        ((code, (new, line), err),) = restarts
-        self.assertEqual((code, new, line, err), (0, old, cli.BACKGROUND_STARTED, ""))
+        ((code, (new, *notes), err),) = restarts
+        self.assertEqual((code, new, notes, err), (0, old, STARTED_LINES, ""))
         self.assertNotEqual(lifecycle._read(self.folder)["token"], stopped)
         # The new instance was neither waited for nor touched: its file and server are there.
         code, lines, _ = self.depbee("--status")
@@ -790,7 +792,7 @@ class ProcessTests(Folder):
                 taken.accept()
         self.assertEqual((code, out), (2, []))  # no address before it was ready
         error = json.loads(err)["error"]
-        self.assertTrue(error.startswith("The background dashboard did not start: "), error)
+        self.assertTrue(error.startswith("백그라운드 대시보드를 시작하지 못했습니다: "), error)
         self.assertNotIn("exit code", error)  # the child's own error, here the bind failure
         self.assertEqual((here[0], here[1]), (2, []))
         self.assertNotIn("Traceback", here[2])
@@ -799,21 +801,21 @@ class ProcessTests(Folder):
         self.assertFalse(lifecycle._alive(self.folder))
         code, out, err = self.depbee("--background", "--port", "70000")
         self.assertEqual((code, out), (2, []))
-        self.assertIn("--port must be between 0 and 65535", json.loads(err)["error"])
+        self.assertIn("--port는 0부터 65535 사이의 정수여야 합니다", json.loads(err)["error"])
         self.assertEqual(self.depbee("--status"), (0, [cli.BACKGROUND_NONE], ""))
 
     def test_the_port_of_a_running_dashboard_is_not_taken_and_that_one_is_left_alone(self):
         """Two settings folders (two accounts, or DEPBEE_CONFIG_DIR) and one port. The second
         start fails with the reason instead of serving somewhere else, and its folder has no
         token of the first dashboard: it cannot stop it, and says that none of its own runs."""
-        _, (url, _), _ = self.start()
+        _, (url, *_), _ = self.start()
         other, own = self.root / "another-user", self.environment
         self.environment = {**own, "DEPBEE_CONFIG_DIR": str(other)}
         try:
             code, out, err = self.start()
             self.assertEqual((code, out), (2, []))
             error = json.loads(err)["error"]
-            self.assertTrue(error.startswith("The background dashboard did not start: "), error)
+            self.assertTrue(error.startswith("백그라운드 대시보드를 시작하지 못했습니다: "), error)
             self.assertNotIn("exit code", error)
             self.assertEqual(self.depbee("--status"), (0, [cli.BACKGROUND_NONE], ""))
             self.assertEqual(self.depbee("--stop"), (0, [cli.BACKGROUND_NONE], ""))
@@ -838,7 +840,7 @@ class ProcessTests(Folder):
         with mock.patch.object(lifecycle, "_BOOTSTRAP", slow), \
                 mock.patch.object(lifecycle, "START_SECONDS", 1), \
                 mock.patch.object(lifecycle.subprocess, "Popen", side_effect=popen):  # fmt: skip
-            with self.assertRaisesRegex(GuardError, "was not ready within 1 s"):
+            with self.assertRaisesRegex(GuardError, "1초 동안 준비되지 않아"):
                 lifecycle.start(self.port)
         (child,) = created
         self.assertIsNotNone(child.returncode)  # ended through the handle start() held
@@ -851,9 +853,9 @@ class ProcessTests(Folder):
         self.assertEqual(self.depbee("--status"), (2, [cli.BACKGROUND_UNRESPONSIVE], ""))
         code, out, err = self.depbee("--stop")
         self.assertEqual((code, out), (2, []))
-        self.assertIn("never ends it by process ID", json.loads(err)["error"])
+        self.assertIn("프로세스 ID로 강제 종료하지 않았습니다", json.loads(err)["error"])
         with mock.patch.object(lifecycle, "START_SECONDS", 4):
-            with self.assertRaisesRegex(GuardError, "Another background dashboard keeps the lock"):
+            with self.assertRaisesRegex(GuardError, "다른 백그라운드 대시보드가 시작 또는 종료 중"):
                 lifecycle.start(self.port)
         self.assertTrue(lifecycle._alive(self.folder))  # still ours
 

@@ -3,8 +3,8 @@
 A Flow is set for the current thread with tracking(); the service, the analyzer, the bounded
 child process (analysis.bounded.note) and the pipeline call begin(), mark(), package() and
 fail() here as they reach each step, and these do nothing while no Flow is set. Nothing here
-changes a report, an exit code or an output stream: the CLI draws it on an interactive stderr
-only, and the dashboard shows it on the page of a running check.
+changes a report or exit code. The text CLI writes stage events to stderr and the dashboard
+shows a snapshot on the page of a running check.
 
 The stages, in the order the work runs them: the lockfile change (npm and the plan), the
 package source (registry metadata, both tarballs, unpacking), feature extraction and the static
@@ -47,6 +47,7 @@ class Flow:
     def __init__(self, listener: Callable[["Flow"], None] | None = None) -> None:
         self._lock = threading.Lock()
         self._listener = listener
+        self.event: tuple[str, str, str | None] | None = None
         self._state = dict.fromkeys(KEYS, "pending")
         self._seconds: dict[str, float | None] = dict.fromkeys(KEYS)
         self._detail: dict[str, str | None] = dict.fromkeys(KEYS)
@@ -61,8 +62,9 @@ class Flow:
             self._seconds[key] = round((self._seconds[key] or 0.0) + spent, 3)
         self._state[key] = state
 
-    def _changed(self) -> None:
+    def _changed(self, key: str | None = None, detail: str | None = None) -> None:
         if self._listener:
+            self.event = (key, self._state[key], detail) if key else None
             self._listener(self)
 
     def _outcome(self) -> str | None:
@@ -92,7 +94,7 @@ class Flow:
             }  # fmt: skip
         self._changed()
 
-    def begin(self, key: str, detail: str | None = None) -> None:
+    def begin(self, key: str, detail: str | None = None, *, subject: str | None = None) -> None:
         """key starts now: an active stage ends done, and an earlier stage still pending was
         passed over (skipped). Beginning the active stage again changes nothing but detail."""
         with self._lock:
@@ -107,7 +109,7 @@ class Flow:
                 self._started[key] = time.monotonic()
             if detail is not None:
                 self._detail[key] = detail
-        self._changed()
+        self._changed(key, subject or detail)
 
     def mark(self, key: str, state: str, detail: str | None = None) -> None:
         """key ends (or is passed over) with state; its time counts if it was active."""
@@ -117,26 +119,28 @@ class Flow:
             self._close(key, state)
             if detail is not None:
                 self._detail[key] = detail
-        self._changed()
+        self._changed(key, detail)
 
     def fail(self, detail: str | None = None) -> None:
         """The run stopped (an error, a time limit, an interruption): the active stage failed.
         Stages it never reached stay pending."""
         with self._lock:
+            active = next(iter(self._started), None)
             for key in KEYS:
                 if self._state[key] == "active":
                     self._close(key, "failed")
                     if detail is not None:
                         self._detail[key] = detail
-        self._changed()
+        self._changed(active, detail)
 
     def finish(self) -> None:
         """The run's caller is done with it (the result is shown or recorded)."""
         with self._lock:
+            active = next(iter(self._started), None)
             for key in KEYS:
                 if self._state[key] == "active":
                     self._close(key, "done")
-        self._changed()
+        self._changed(active)
 
     def view(self) -> list[dict]:
         """The stages in order: [{key, label, state, seconds, detail}]."""
@@ -180,9 +184,9 @@ def current() -> Flow | None:
     return _current.get()
 
 
-def begin(key: str, detail: str | None = None) -> None:
+def begin(key: str, detail: str | None = None, *, subject: str | None = None) -> None:
     if (flow := _current.get()) is not None:
-        flow.begin(key, detail)
+        flow.begin(key, detail, subject=subject)
 
 
 def mark(key: str, state: str, detail: str | None = None) -> None:

@@ -34,10 +34,10 @@ from depbee.pipeline import scan
 FORMATS = ("text", "markdown", "json")
 ALT = "대안(안전 보증 아님)"
 EXAMPLES = Path(__file__).resolve().parents[1] / "docs" / "examples" / "result-contract"
-# Example 05 rendered by d9bd4a7 (before ALT-01): a report without a risky item must not change.
+# Plain text and Markdown have independent presentation contracts.
 EXAMPLE_05_TEXT = (
-    "depbee 검사 결과: 통과 (종료 코드 0)\n"
-    "바뀐 의존성 2개: 위험 0, 통과 1, 보류 0, 삭제 1\n"
+    "depbee 검사 결과: 통과\n"
+    "[요약] 바뀐 의존성 2개: 위험 0, 통과 1, 보류 0, 삭제 1\n"
     "모델: example-model-001, 판정 기준 점수 0.5\n"
     "기지 악성 목록: 연결 안 됨(미실행)\n"
     "규칙: 연결 안 됨(미실행)\n"
@@ -59,7 +59,7 @@ EXAMPLE_05_TEXT = (
     "[삭제] example-old-dep@1.0.0  (node_modules/example-old-dep)\n"
     "  이유: 현재 lockfile에서 삭제됨\n"
     "\n"
-    "'통과'는 모델의 판정일 뿐 패키지가 안전하다는 보증이 아닙니다.\n"
+    "'통과'는 이번 검사 범위에서의 판정입니다. 패키지가 안전하다는 보증이 아닙니다.\n"
 )
 EXAMPLE_05_MARKDOWN = (
     "## depbee 검사 결과: 통과 (종료 코드 0)\n"
@@ -89,7 +89,7 @@ EXAMPLE_05_MARKDOWN = (
     "  - 추가·수정된 JS 파일 수 = ` 1 ` (+0.15)\n"
     "  - 나머지 특징 26개 합 +0.11, 모델 기준값 -1.00 (합계 -2.44 → 점수 0.080)\n"
     "\n"
-    "> '통과'는 모델의 판정일 뿐 패키지가 안전하다는 보증이 아닙니다.\n"
+    "> '통과'는 이번 검사 범위에서의 판정입니다. 패키지가 안전하다는 보증이 아닙니다.\n"
 )
 
 
@@ -182,7 +182,7 @@ class EquivalenceTests(FormatFixture):
                 self.assertEqual(report, kept)  # rendering reads only
                 self.assertEqual(json.loads(as_json(report)), report)
                 overall = f"{OVERALL_LABELS[report['status']]} (종료 코드 {report['exit_code']})"
-                self.assertTrue(text.startswith(f"depbee 검사 결과: {overall}\n"))
+                self.assertTrue(text.startswith(f"depbee 검사 결과: {OVERALL_LABELS[report['status']]}\n"))
                 self.assertTrue(markdown.startswith(f"## depbee 검사 결과: {overall}\n"))
                 blocks = text.split("\n\n")
                 table = [line for line in markdown.split("\n") if line.startswith("| ")]
@@ -214,8 +214,10 @@ class EquivalenceTests(FormatFixture):
         else:
             self.assertTrue(any(line.startswith(f"  규칙: {slot_text(rules, RULE_STATUS_LABELS)}")
                                 for line in lines), lines)  # fmt: skip
-            self.assertEqual(sum(line.startswith("    - ") and "0.0.0-example" in line for line in lines),
-                             len(rules["checks"]))  # fmt: skip
+            for status in ("hit", "failed"):
+                prefix = f"    - {RULE_STATUS_LABELS[status]} "
+                self.assertEqual(sum(line.startswith(prefix) for line in lines),
+                                 sum(check["status"] == status for check in rules["checks"]))  # fmt: skip
         ml = item["ml"]["status"]
         if item["score"] is not None:
             self.assertIn(f"  ML 위험 점수: {item['score']:.3f} "
@@ -287,7 +289,7 @@ class EquivalenceTests(FormatFixture):
         self.assertIn("  규칙: 실패 (탐지기 입력을 얻지 못함)\n", text)
         self.assertIn("  ML 위험 점수: 없음(실패)\n", text)
         text = capture(_print_text, cases["rule hit and failed"])
-        self.assertIn("    - 실패 R2 0.0.0-example, 상세: timeout\n", text)
+        self.assertIn("  판정하지 못한 규칙:\n    - 실패 R2 0.0.0-example, 상세: timeout\n", text)
         self.assertIn("규칙/ML: 규칙만 적중(불일치). 판정에 쓰지 않는 표시입니다.", text)
         text = capture(_print_text, cases["not configured"])
         self.assertIn("기지 악성 목록: 연결 안 됨(미실행)\n규칙: 연결 안 됨(미실행)\n", text)
@@ -331,7 +333,7 @@ class OrderTests(FormatFixture):
         expected = ["high", "zeta", "example", "broken", "x", "low", "lower", "gone"]
         text, markdown = capture(_print_text, report), capture(_print_markdown, report)
         text_order = [line.split("(node_modules/")[1].rstrip(")") for line in text.split("\n")
-                      if line.startswith("[")]  # fmt: skip
+                      if line.startswith("[") and "(node_modules/" in line]  # fmt: skip
         table_order = [line.split("` node_modules/")[1].split(" `")[0]
                        for line in markdown.split("\n") if line.startswith("| ") and "node_modules/" in line]  # fmt: skip
         self.assertEqual(text_order, expected)
@@ -428,7 +430,7 @@ class AlternativeVersionTests(FormatFixture):
         report["results"][0]["evidence"] = []
         self.assertTrue(capture(_print_markdown, report).endswith(
             f"\n### 위험: ` example@1.1.0 `\n\n- {ALT}: ` 1.0.0 ` (lockfile의 이전 버전, 위치 "
-            "` node_modules/example `)\n\n> '통과'는 모델의 판정일 뿐 패키지가 안전하다는 보증이 아닙니다.\n"))  # fmt: skip
+            "` node_modules/example `)\n\n> '통과'는 이번 검사 범위에서의 판정입니다. 패키지가 안전하다는 보증이 아닙니다.\n"))  # fmt: skip
         report["results"][0]["before_version"] = "1.1.0"  # no alternative: no section
         self.assertNotIn("### ", capture(_print_markdown, report))
 
@@ -586,7 +588,7 @@ class RuleFailureCountTests(FormatFixture):
         # incomplete with detection_failed; the rule slot must not read as a plain hit.
         for signal in (0.1, 0.9):
             with self.subTest(signal=signal):
-                rules = Rules((rule("hit"), rule("failed", "R2", detail="timeout"),
+                rules = Rules((rule("hit"), rule("not_hit", "NO-MATCH"), rule("failed", "R2", detail="timeout"),
                                rule("failed", "R3", detail="timeout")))  # fmt: skip
                 report = self.scan_with(signal, known_malicious=KnownList(), rules=rules)
                 item = report["results"][0]
@@ -595,6 +597,12 @@ class RuleFailureCountTests(FormatFixture):
                 text, markdown = capture(_print_text, report), capture(_print_markdown, report)
                 self.assertIn("  이유: 연결된 탐지기 실패\n", text)
                 self.assertIn("  규칙: 적중, 실패 2개\n", text)
+                matched, failures = text.split("  판정하지 못한 규칙:\n")
+                self.assertIn("적중 EXAMPLE-RULE-0001", matched)
+                self.assertNotIn("R2", matched)
+                self.assertNotIn("NO-MATCH", text)
+                self.assertIn("실패 R3 0.0.0-example, 상세: timeout", failures)
+                self.assertIn("NO-MATCH", markdown)
                 self.assertIn("\n- 규칙: 적중, 실패 2개\n", markdown)
                 table = markdown.split("\n")
                 (row,) = [line for line in table if "` node_modules/example `" in line]

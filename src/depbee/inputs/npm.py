@@ -36,16 +36,16 @@ DEPENDENCY_FIELDS = ("dependencies", "devDependencies", "optionalDependencies", 
 def _snapshot(loaded: tuple[dict, str]) -> tuple[dict, str]:
     lock, sha256 = loaded
     if type(lock.get("lockfileVersion")) is not int or lock["lockfileVersion"] not in (2, 3):
-        raise GuardError("Only package-lock.json lockfileVersion 2 and 3 are supported")
+        raise GuardError("package-lock.json의 lockfileVersion은 2와 3만 지원합니다.")
     packages = lock.get("packages")
     if not isinstance(packages, dict):
-        raise GuardError("package-lock.json must contain a packages object")
+        raise GuardError("package-lock.json에 packages 객체가 필요합니다.")
     entries = {}
     for location, record in packages.items():
         if location == "":
             continue
         if not isinstance(record, dict):
-            raise GuardError(f"Invalid lock entry: {location}")
+            raise GuardError(f"lockfile 항목의 형식이 올바르지 않습니다: {location}")
         # Workspace source entries are represented by their node_modules links.
         if "node_modules/" not in location:
             continue
@@ -59,7 +59,7 @@ def _snapshot(loaded: tuple[dict, str]) -> tuple[dict, str]:
         }
         for field, value in fields.items():
             if value is not None and (not isinstance(value, str) or not value):
-                raise GuardError(f"Invalid {field} in lock entry: {location}")
+                raise GuardError(f"lockfile 항목의 {field} 값이 올바르지 않습니다: {location}")
         entries[location] = {
             "name": name,
             "version": record.get("version"),
@@ -75,6 +75,11 @@ def read_lock_entries(project: Path) -> tuple[dict, str]:
     entry of project/package-lock.json, nested ones included, with a scan's checks; npm is not
     run."""
     return _snapshot(read_json(project / "package-lock.json"))
+
+
+def parse_lock_entries(raw: bytes) -> tuple[dict, str]:
+    """The same entries and hash from the exact lockfile bytes held for installation."""
+    return _snapshot(parse_json(raw, "package-lock.json"))
 
 
 def read_dependencies(project: Path, *, declared: bool = False) -> list[dict]:
@@ -120,7 +125,7 @@ def registry_version_problem(after: dict) -> str | None:
     try:
         source = urlparse(after["resolved"] or "")
     except ValueError:  # e.g. the NFKC host check, whose message quotes the whole netloc
-        raise GuardError(f"The tarball URL of {after['name']}@{version} cannot be parsed") from None
+        raise GuardError(f"{after['name']}@{version}의 tarball URL 형식이 올바르지 않습니다.") from None
     if source.scheme != "https" or source.netloc != "registry.npmjs.org":
         return "unsupported_registry_source"
     return None
@@ -191,10 +196,10 @@ def build_request(
     base_ref defaults to HEAD. Either way the base bytes get the same checks and SHA-256.
     """
     if base_lock is not None and base_ref is not None:
-        raise GuardError("Use either a base lockfile or a Git base ref, not both")
+        raise GuardError("비교 기준은 이전 lockfile과 Git 리비전 중 하나만 지정하세요.")
     head_lock = project / "package-lock.json"
     if not project.is_dir():
-        raise GuardError(f"Project directory not found: {project}")
+        raise GuardError(f"프로젝트 폴더를 찾을 수 없습니다: {project}")
     if base_lock is not None:
         base = read_json(base_lock)
     else:
@@ -230,11 +235,11 @@ def build_request(
 def check_package_spec(name: str, version: str) -> None:
     """Accept only an exact npm registry name and version. Runs before any network access."""
     if not isinstance(name, str) or len(name) > MAX_NAME_LENGTH or not PACKAGE_NAME.fullmatch(name):
-        raise GuardError(f"Invalid npm package name: {name!r}")
+        raise GuardError(f"npm 패키지 이름이 올바르지 않습니다: {name!r}")
     if not isinstance(version, str) or not EXACT_VERSION.fullmatch(version):
         raise GuardError(
-            "Version must be an exact version such as 1.2.3 or 1.2.3-beta.1 (no range, tag, URL "
-            f"or +build metadata): {version!r}"
+            "1.2.3 또는 1.2.3-beta.1처럼 정확한 버전을 입력하세요. 버전 범위, 태그, URL과 "
+            f"+build 메타데이터는 지원하지 않습니다. 입력값: {version!r}"
         )
 
 
@@ -247,26 +252,26 @@ def build_package_request(name: str, version: str, packument: dict) -> dict:
     input_kind "package"; request_id is the digest of the checked content.
     """
     check_package_spec(name, version)
-    where = f"npm registry metadata for {name}@{version}"
+    where = f"npm 레지스트리의 {name}@{version} 메타데이터"
     if not isinstance(packument, dict):
-        raise GuardError(f"{where} is not a JSON object")
+        raise GuardError(f"{where}가 JSON 객체 형식이어야 합니다.")
     versions = packument.get("versions")
     # The analyzer reads both objects (baseline selection), so check their type here.
     if not isinstance(versions, dict) or not isinstance(packument.get("time"), dict):
-        raise GuardError(f"{where} lacks versions or time objects")
+        raise GuardError(f"{where}에 versions와 time 객체가 필요합니다.")
     manifest = versions.get(version)
     if manifest is None:
-        raise GuardError(f"npm registry does not serve {name}@{version}")
+        raise GuardError(f"npm 레지스트리에서 해당 버전을 찾을 수 없습니다: {name}@{version}")
     if (
         not isinstance(manifest, dict)
         or manifest.get("name") != name
         or manifest.get("version") != version
     ):
-        raise GuardError(f"{where} describes another package or version")
+        raise GuardError(f"{where}가 다른 패키지나 버전을 가리킵니다.")
     dist = manifest.get("dist") if isinstance(manifest.get("dist"), dict) else {}
     for field in ("tarball", "integrity"):
         if not isinstance(dist.get(field), str) or not dist[field].strip():
-            raise GuardError(f"{where} has no dist.{field}")
+            raise GuardError(f"{where}에 dist.{field} 값이 없습니다.")
     after = {
         "name": name,
         "version": version,
@@ -276,7 +281,7 @@ def build_package_request(name: str, version: str, packument: dict) -> dict:
     }
     # Same rule as lockfile entries; with the checks above only the tarball source can fail it.
     if _unsupported(None, after):
-        raise GuardError(f"{where} has a tarball outside https://{REGISTRY_LOCATION}")
+        raise GuardError(f"{where}의 tarball 주소가 https://{REGISTRY_LOCATION} 밖을 가리킵니다.")
     change = {"location": REGISTRY_LOCATION, "before": None, "after": after}
     request = {
         "schema_version": SCHEMA_VERSION,

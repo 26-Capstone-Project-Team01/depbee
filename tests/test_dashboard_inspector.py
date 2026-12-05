@@ -251,7 +251,7 @@ class InspectorTests(test_dashboard.DashboardFixture):
                             r'aria-hidden="true"></span>)?([^<]+) <span class="group-count">(\d+)개'
                             r"</span></h3>", html)  # fmt: skip
         self.assertEqual(groups, [("refused", "risk", "반영 거부", "1"), ("confirm", "hold", "확인 필요", "1"),
-                                  ("free", "pass", "반영 가능", "1"), ("removed", "", "삭제", "1")])  # fmt: skip
+                                  ("free", "pass", "추가 확인 없음", "1"), ("removed", "", "삭제", "1")])  # fmt: skip
         listed = re.findall(r'<tr><th scope="row">([^<]*)<span class="row-tags">', html)
         self.assertEqual(listed, ["other", "example", "inner", "new"])
         self.assertIsNone(self.selected(self.updates))
@@ -303,7 +303,7 @@ class InspectorTests(test_dashboard.DashboardFixture):
         self.assertEqual(
             [(g["key"], g["cell"], g["label"], [r["n"] for r in g["rows"]]) for g in self.app._grouped(rows)],
             [("refused", "risk", "반영 거부", [4, 5]), ("confirm", "hold", "확인 필요", [2]),
-             ("free", "pass", "반영 가능", [1, 6]), ("removed", None, "삭제", [3])],
+             ("free", "pass", "추가 확인 없음", [1, 6]), ("removed", None, "삭제", [3])],
         )  # fmt: skip
         self.assertEqual(self.app._grouped([]), [])
 
@@ -363,7 +363,7 @@ class InspectorTests(test_dashboard.DashboardFixture):
         listed, clean = KnownList((ADVISORY,)), KnownList()
         confirm = self.app.CONFIRM_WHY
         self.assertEqual(self.decided(self.scanned(0.1, known_malicious=clean)),
-                         ("pass", "반영 가능", self.app.FREE_WHY))  # fmt: skip
+                         ("pass", "추가 확인 없음", self.app.FREE_WHY))  # fmt: skip
         # A known malicious match is refused whatever the score, and the score stays as it is.
         low = self.scanned(0.1, known_malicious=listed)
         self.assertEqual(self.decided(low), ("risk", "반영 거부", self.app.REFUSED_WHY))
@@ -389,7 +389,7 @@ class InspectorTests(test_dashboard.DashboardFixture):
         gone = self.scanned(0.1, known_malicious=clean)
         gone["results"][0].update(status="removed", after_version=None, score=None,
                                   ml={"status": "not_run"})  # fmt: skip
-        self.assertEqual(self.decided(gone), ("pass", "반영 가능", self.app.REMOVED_WHY))
+        self.assertEqual(self.decided(gone), ("pass", "추가 확인 없음", self.app.REMOVED_WHY))
         gone["results"][0]["known_malicious"]["status"] = "hit"
         self.assertEqual(self.decided(gone)[1], "반영 거부")
 

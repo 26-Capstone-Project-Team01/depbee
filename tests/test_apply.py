@@ -4,7 +4,6 @@ Synthetic projects only, inside each test run's folder; backups go next to the t
 DEPBEE_HISTORY_DB there.
 """
 
-import errno
 import hashlib
 import json
 import os
@@ -14,12 +13,14 @@ from pathlib import Path
 from unittest import mock
 
 from test_history import sql
+from test_known_malicious import AS_OF, record, snapshot
 from test_update import ERROR_SECRET, UpdateFixture, sri
 from test_workflow import LINKS, reported
 
 from depbee import history, service
 from depbee.cli import CONFIRM_OPTION, HISTORY_FAILED, OUTPUT_FAILED
 from depbee.contracts import GuardError
+from depbee.known_malicious import build_index
 from depbee.service import (
     LOCKFILE_NOTICE,
     NPMRC_INSTALL_NOTICE,
@@ -44,8 +45,33 @@ class ApplyFixture(UpdateFixture):
         self.npm_ci = lambda project: (0, b"added 1 package\n", b"")
         self.ci_calls = []
         self.backups = self.root / "backups"  # next to DEPBEE_HISTORY_DB (UpdateFixture)
+        self.index_dir = self.root / "install-index"
+        self.index_dir.mkdir()
+        self.index_versions()
+        os.environ["DEPBEE_KNOWN_MALICIOUS_DIR"] = str(self.index_dir)
         self.original = {name: (self.upd / name).read_bytes()
                          for name in ("package.json", "package-lock.json")}  # fmt: skip
+
+    def index_versions(self, *versions, name="example"):
+        records = [record("MAL-EXAMPLE-0001", name, list(versions))] if versions else []
+        index, manifest, _ = build_index(snapshot(records), AS_OF)
+        (self.index_dir / "index.json").write_bytes(index)
+        (self.index_dir / "manifest.json").write_bytes(manifest)
+
+    def retain_two_locations(self, *, nested_source_version="2.0.0"):
+        locations = ["node_modules/example/node_modules/kept", "node_modules/kept"]
+        for lock in (self.old, self.new):
+            for location in locations:
+                source_version = nested_source_version if location == locations[0] else "2.0.0"
+                lock["packages"][location] = {
+                    "version": "2.0.0", "integrity": sri("2.0.0"),
+                    "resolved": f"https://registry.npmjs.org/kept/-/kept-{source_version}.tgz",
+                }
+        self.save_locks()
+        self.original["package-lock.json"] = self.base.read_bytes()
+        (self.upd / "package-lock.json").write_bytes(self.original["package-lock.json"])
+        self.index_versions("2.0.0", name="kept")
+        return locations
 
     def fake_run(self, argv, cwd, limit, env=None, **kwargs):
         if argv[2] == "ci":
@@ -94,6 +120,129 @@ class ApplyFixture(UpdateFixture):
 
 
 class GateTests(ApplyFixture):
+    def test_unverifiable_retained_identity_refuses_install_only(self):
+        nested, _ = self.retain_two_locations(nested_source_version="1.9.0")
+        self.index_versions()
+        for confirm in ([], ["--confirm-warnings"]):
+            code, out, _ = self.cli("--apply", "install", "--format", "json", *confirm)
+            result = json.loads(out)
+            self.assertEqual((code, result["report"]["exit_code"]), (2, 1))
+            apply = result["apply"]
+            self.assertEqual((apply["outcome"], apply["reason"], apply["blocked"]),
+                             ("refused", "package_identity_unverified", []))
+            failure, = apply["install_known"]["failed"]
+            self.assertEqual((failure["location"], failure["reason"]), (nested, "source_identity_mismatch"))
+            self.assertIn(nested, apply["error"])
+            self.assert_unchanged()
+        code, out, _ = self.cli("--apply", "install", "--confirm-warnings")
+        self.assertEqual(code, 2)
+        self.assertIn("이름·버전과 tarball 출처를 확인할 수 없어", out)
+        self.assertIn(nested, out)
+        self.assert_unchanged()
+        self.assertTrue(all(call["cwd"] != self.upd for call in self.calls))
+        self.assertEqual(self.ci_calls, [])
+        self.assert_applied(self.apply("lockfile", confirm=True)["apply"])
+
+    def test_a_confirmed_hit_precedes_a_failed_identity_in_the_same_inventory(self):
+        nested, direct = self.retain_two_locations(nested_source_version="1.9.0")
+        code, out, _ = self.cli("--apply", "install", "--confirm-warnings", "--format", "json")
+        apply = json.loads(out)["apply"]
+        self.assertEqual((code, apply["reason"]), (1, "known_malicious_hit"))
+        self.assertEqual([row["location"] for row in apply["blocked"]], [direct])
+        self.assertEqual(apply["install_known"]["failed"][0]["location"], nested)
+        self.assert_unchanged()
+        self.assertEqual(self.ci_calls, [])
+
+    def test_cli_retained_hits_stop_only_install_and_are_recorded(self):
+        locations = self.retain_two_locations()
+        project_id = history.register_project(self.upd)
+        # Only the explicit option points to the index containing the retained version.
+        os.environ["DEPBEE_KNOWN_MALICIOUS_DIR"] = str(self.root / "absent")
+        options = ["--known-malicious-dir", str(self.index_dir), "--format", "json"]
+        for confirm in ([], ["--confirm-warnings"]):
+            code, out, _ = self.cli("--apply", "install", *options, *confirm)
+            self.assertEqual(code, 1)
+            result = json.loads(out)
+            self.assertEqual([r["package"] for r in result["report"]["results"]], ["example"])
+            apply = result["apply"]
+            self.assertEqual((apply["outcome"], apply["reason"]), ("refused", "known_malicious_hit"))
+            self.assertEqual([hit["location"] for hit in apply["blocked"]], locations)
+            finding = apply["install_known"]
+            self.assertEqual((finding["counts"]["hit"], finding["counts"]["hit_versions"]), (2, 1))
+            self.assertEqual(finding["lock_sha256"], sha(self.head.read_bytes()))
+            self.assertEqual([h["matches"][0]["advisory_id"] for h in finding["hits"]],
+                             ["MAL-EXAMPLE-0001"] * len(locations))
+            self.assertEqual(history.list_applies(project_id)[0]["apply"], apply)
+            self.assertEqual(self.ci_calls, [])
+            self.assertTrue(all(call["cwd"] != self.upd for call in self.calls))
+            self.assert_unchanged()
+        _, out, _ = self.cli("--apply", "lockfile", "--confirm-warnings", *options)
+        apply = json.loads(out)["apply"]
+        self.assert_applied(apply)
+        self.assertNotIn("install_known", apply)
+        self.assertEqual(self.ci_calls, [])
+
+    def test_replacing_an_indexed_version_allows_a_confirmed_install(self):
+        self.index_versions("1.0.0")
+        held = self.apply("install")["apply"]
+        self.assertEqual(held["reason"], "confirmation_required")  # ordinary ML warning
+        self.assert_unchanged()
+        applied = self.apply("install", confirm=True)["apply"]
+        self.assert_applied(applied)
+        self.assertEqual(applied["install_known"]["counts"]["not_hit"], 1)
+        self.assertEqual(len(self.ci_calls), 1)
+
+    def test_removing_both_indexed_locations_allows_the_update_to_install(self):
+        for location in self.retain_two_locations():
+            del self.new["packages"][location]
+        self.save_locks()
+        apply = self.apply("install", confirm=True)["apply"]
+        self.assert_applied(apply)
+        self.assertEqual(apply["install_known"]["counts"]["not_hit"], 1)
+        self.assertEqual(len(self.ci_calls), 1)
+
+    def test_incomplete_retained_identity_is_counted_separately(self):
+        for lock in (self.old, self.new):
+            lock["packages"]["node_modules/kept"] = {
+                "resolved": "https://registry.npmjs.org/kept/-/kept-2.0.0.tgz",
+                "integrity": sri("2.0.0"),
+            }
+        self.save_locks()
+        (self.upd / "package-lock.json").write_bytes(self.base.read_bytes())
+        self.index_versions("2.0.0", name="kept")
+        held = self.apply("install")["apply"]
+        self.assertEqual(held["reason"], "confirmation_required")
+        apply = self.apply("install", confirm=True)["apply"]
+        self.assertEqual(apply["outcome"], "applied")
+        known = apply["install_known"]
+        self.assertEqual((known["counts"]["checked"], known["counts"]["unchecked"], known["hits"]),
+                         (1, 1, []))
+        self.assertEqual(known["unchecked"][0]["location"], "node_modules/kept")
+
+    def test_missing_index_and_unreadable_held_index_have_no_hit_evidence(self):
+        result, package, lock = service.preview_files(self.upd, model_dir=self.root)
+        del os.environ["DEPBEE_KNOWN_MALICIOUS_DIR"]
+        for directory in (None, self.root / "absent"):
+            apply = apply_preview(self.upd, result, package, lock, mode="install", confirm=True,
+                                  known_malicious_dir=directory)
+            self.assertEqual((apply["outcome"], apply["reason"], apply["blocked"]),
+                             ("refused", "known_index_unavailable", []))
+            self.assertIn("기지 악성 색인", apply["error"])
+            if directory is not None:
+                self.assertIn(str(directory / "manifest.json"), apply["error"])
+            self.assertNotIn("install_known", apply)
+            self.assert_unchanged()
+            self.assertEqual(self.ci_calls, [])
+
+    def test_unreadable_install_index_is_exit_two_with_an_ml_warning(self):
+        with mock.patch.object(service, "_known_index", side_effect=OSError("synthetic index read error")):
+            code, out, err = self.cli("--apply", "install", "--format", "json")
+        result = json.loads(out)
+        self.assertEqual((code, err, result["report"]["exit_code"]), (2, "", 1))
+        self.assertEqual(result["apply"]["reason"], "known_index_unavailable")
+        self.assertEqual(self.ci_calls, [])
+        self.assert_unchanged()
+
     def test_known_malicious_hit_is_refused_even_with_confirmation(self):
         self.verdict([{"status": "flagged", "reason": None, "ml": "not_hit", "known": "hit"}], 1)
         for confirm in (False, True):
@@ -175,6 +324,7 @@ class GateTests(ApplyFixture):
 
     def test_today_every_item_needs_confirmation(self):
         # No known malicious detector is connected: every installed item is not_run.
+        del os.environ["DEPBEE_KNOWN_MALICIOUS_DIR"]
         apply = self.apply()["apply"]
         (item,) = apply["confirmation_required"]
         self.assertEqual(item["causes"], ["ml_hit", "known_malicious_unchecked"])
@@ -234,6 +384,22 @@ class RecheckTests(ApplyFixture):
     def setUp(self):
         super().setUp()
         self.verdict([PASS], 0)
+
+    def test_project_edit_during_the_final_index_check_is_preserved(self):
+        original_check = service._check_inventory
+        edited = self.original["package-lock.json"] + b"\n"
+
+        def user_edits(*args):
+            checked = original_check(*args)
+            (self.upd / "package-lock.json").write_bytes(edited)
+            return checked
+
+        with mock.patch.object(service, "_check_inventory", side_effect=user_edits):
+            apply = self.apply("install")["apply"]
+        self.assertEqual((apply["outcome"], apply["reason"]), ("refused", "project_changed"))
+        self.assertEqual((self.upd / "package-lock.json").read_bytes(), edited)
+        self.assertFalse(self.backups.exists())
+        self.assertEqual(self.ci_calls, [])
 
     def test_project_files_changed_after_the_preview_are_refused(self):
         for name in ("package.json", "package-lock.json"):
@@ -364,7 +530,7 @@ class BackupAndWriteTests(ApplyFixture):
 
         self.npm_update = update
         real = os.replace
-        for fail_at, replaced in ((1, "none"), (2, "package-lock.json")):
+        for fail_at, replaced in ((1, "없음"), (2, "package-lock.json")):
             with self.subTest(fail_at=fail_at):
 
                 def replace(src, dst, calls=[], fail_at=fail_at):  # noqa: B006 - one list per case
@@ -376,7 +542,7 @@ class BackupAndWriteTests(ApplyFixture):
                 with mock.patch("depbee.service.os.replace", replace):
                     apply = self.apply()["apply"]
                 self.assertEqual((apply["outcome"], apply["reason"]), ("failed", "write_failed"))
-                self.assertTrue(apply["error"].endswith(f"replaced before the error: {replaced}"))
+                self.assertTrue(apply["error"].endswith(f"오류 전에 교체한 파일: {replaced}"))
                 self.assertNotIn(".depbee", apply["error"])
                 self.assertEqual((self.upd / "package.json").read_bytes(),
                                  self.original["package.json"])  # fmt: skip
@@ -396,6 +562,25 @@ class InstallTests(ApplyFixture):
     def setUp(self):
         super().setUp()
         self.verdict([PASS], 0)
+
+    def test_edit_between_apply_and_npm_ci_keeps_backup_and_does_not_install(self):
+        for name in ("package.json", "package-lock.json"):
+            def edit_at_version(argv, cwd, limit, env=None, name_to_edit=name, **kwargs):
+                if argv[2] == "--version" and Path(cwd) == self.upd:
+                    path = self.upd / name_to_edit
+                    path.write_bytes(path.read_bytes() + b"\n")
+                return self.fake_run(argv, cwd, limit, env, **kwargs)
+
+            with self.subTest(name=name):
+                self.run.side_effect = edit_at_version
+                apply = self.apply("install")["apply"]
+                self.assertEqual((apply["outcome"], apply["reason"]), ("failed", "install_failed"))
+                self.assertIn("npm ci를 시작하지 않았습니다", apply["error"])
+                self.assertEqual(self.ci_calls, [])
+                self.assertTrue((self.upd / name).read_bytes().endswith(b"\n"))
+                self.assertEqual((Path(apply["backup"]) / name).read_bytes(), self.original[name])
+                for filename, original in self.original.items():
+                    (self.upd / filename).write_bytes(original)
 
     def test_npm_ci_argv_environment_and_limits(self):
         os.environ.update({"npm_config_ignore_scripts": "false", "NODE_OPTIONS": "--require x"})
@@ -441,11 +626,11 @@ class InstallTests(ApplyFixture):
 
         cases = {
             "exit code": (lambda project: (1, ERROR_SECRET, ERROR_SECRET),
-                          "npm ci failed with exit code 1"),
+                          "npm ci가 종료 코드 1로 실패했습니다."),
             "timeout": (timeout, "npm did not finish within 600 seconds"),
-            "lockfile changed": (rewrite, "npm ci changed package.json or package-lock.json"),
+            "lockfile changed": (rewrite, "npm ci 실행 후 package.json 또는 package-lock.json이 검사한 파일과 일치하는지 확인할 수 없습니다."),
             "package.json changed": (rewrite_package,
-                                     "npm ci changed package.json or package-lock.json"),
+                                     "npm ci 실행 후 package.json 또는 package-lock.json이 검사한 파일과 일치하는지 확인할 수 없습니다."),
         }  # fmt: skip
         for case, (ci, message) in cases.items():
             with self.subTest(case):
@@ -505,7 +690,7 @@ class InstallTests(ApplyFixture):
                 entry["integrity"] = char + entry["integrity"]
                 self.assert_install_refused_lockfile_applied(
                     lock,
-                    "1 lockfile entries have no valid integrity to check: node_modules/example",
+                    "lockfile 항목 1개에 유효한 integrity가 없습니다: node_modules/example",
                 )
 
     def npm_writes(self, lock):
@@ -540,7 +725,7 @@ class InstallTests(ApplyFixture):
         lock = json.loads(self.head.read_text(encoding="utf-8"))
         lock["packages"]["node_modules/example"]["integrity"] = ""
         self.npm_writes(lock)
-        with self.assertRaisesRegex(GuardError, "Invalid integrity"):  # the scan's input check
+        with self.assertRaisesRegex(GuardError, "integrity"):  # the scan's input check
             self.apply("install", confirm=True)
         self.assert_unchanged()
         self.assertEqual(self.ci_calls, [])
@@ -554,12 +739,12 @@ class InstallTests(ApplyFixture):
                     entry["integrity"] = value
                 self.assert_install_refused_lockfile_applied(
                     lock,
-                    "1 lockfile entries have no valid integrity to check: node_modules/example",
+                    "lockfile 항목 1개에 유효한 integrity가 없습니다: node_modules/example",
                 )
 
     def test_install_refuses_bundled_entries_root_and_nested(self):
-        bundled = ("; 1 of them bundled (bundleDependencies), which depbee does not install: "
-                   "apply the lockfile only and install yourself")  # fmt: skip
+        bundled = (". 이 중 1개는 번들 의존성(bundleDependencies)입니다. "
+                   "lockfile만 반영하고 검토한 뒤 직접 설치하세요.")  # fmt: skip
         # Root bundleDependencies: npm installs it on its own (arborist node.js 565-570).
         package = {**self.package, "bundleDependencies": ["example"]}
         self.write(self.upd / "package.json", package)
@@ -568,7 +753,7 @@ class InstallTests(ApplyFixture):
         lock["packages"]["node_modules/example"] = {"version": "1.1.0", "inBundle": True}
         self.assert_install_refused_lockfile_applied(
             lock,
-            "1 lockfile entries have no valid integrity to check: node_modules/example" + bundled,
+            "lockfile 항목 1개에 유효한 integrity가 없습니다: node_modules/example" + bundled,
         )
         # Inside a dependency, even with the parent's valid integrity.
         lock = json.loads(self.head.read_text(encoding="utf-8"))
@@ -577,7 +762,7 @@ class InstallTests(ApplyFixture):
         }  # fmt: skip
         self.assert_install_refused_lockfile_applied(
             lock,
-            "1 lockfile entries have no valid integrity to check: "
+            "lockfile 항목 1개에 유효한 integrity가 없습니다: "
             "node_modules/example/node_modules/inner" + bundled,
         )
 
@@ -613,7 +798,7 @@ class InstallTests(ApplyFixture):
         self.assertEqual(len(names), 3 if os.name == "nt" else 2, "the link case did not run")
 
     def test_clean_install_needs_absolute_folders(self):
-        with self.assertRaisesRegex(GuardError, "absolute"):
+        with self.assertRaisesRegex(GuardError, "절대 경로"):
             service.npm_cli.clean_install(Path("relative"), self.root)
 
     def npm_in_project(self):
@@ -728,6 +913,7 @@ class CliTests(ApplyFixture):
 
     def test_confirmation_list_is_shown_and_the_exit_code_rules(self):
         # The fixture's FakePredictor flags the change: report exit code 1.
+        del os.environ["DEPBEE_KNOWN_MALICIOUS_DIR"]
         code, out, _ = self.cli("--apply", "lockfile")
         self.assertEqual(code, 1)
         self.assertIn("depbee 업데이트 반영: 반영하지 않음", out)
@@ -748,17 +934,18 @@ class CliTests(ApplyFixture):
         for name, data in self.original.items():
             (self.upd / name).write_bytes(data)
         self.npm_ci = lambda project: (1, b"", b"")
+        os.environ["DEPBEE_KNOWN_MALICIOUS_DIR"] = str(self.index_dir)
         self.assertEqual(self.cli("--apply", "install")[0], 2)  # failed
 
     def test_confirmation_without_apply_is_an_error_before_npm(self):
         code, out, err = self.cli(CONFIRM_OPTION)
         self.assertEqual((code, out), (2, ""))
-        self.assertIn("needs --apply", json.loads(err)["error"])
+        self.assertIn("--apply를 지정", json.loads(err)["error"])
         self.assert_npm_not_run()
 
     def test_output_below_a_file_is_refused_before_npm_and_any_change(self):
         taken = self.upd / "package.json"  # a file: no folder can be made below it
-        expected = str(NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), str(taken)))
+        expected = f"경로의 상위 항목이 폴더가 아닙니다: {str(taken)!r}"
         for apply in ((), ("--apply", "lockfile"), ("--apply", "install", CONFIRM_OPTION)):
             for tail in ("report.json", "missing/deep/report.json"):
                 with self.subTest(apply=apply, tail=tail):
@@ -792,6 +979,7 @@ class HistoryTests(ApplyFixture):
         self.assertEqual(db.read_bytes(), before)
 
     def test_a_registered_apply_is_recorded_with_its_preview_run(self):
+        del os.environ["DEPBEE_KNOWN_MALICIOUS_DIR"]
         db = Path(os.environ["DEPBEE_HISTORY_DB"])
         project_id = history.register_project(self.upd)
         code, out, err = self.cli("--apply", "lockfile", CONFIRM_OPTION, "--format", "json")

@@ -60,7 +60,7 @@
 {# Quick read before the evidence: the question this result answers, the update gate's answer for it
    alone (app._decision) with its mark and words, and why in one line. #}
 {% if not (answered is defined and answered and results|length == 1) %}<div class="quick {{ row.decision.cell }}">
-<p class="quick-q">질문: 이 변경을 반영해도 되나요?</p>
+<p class="quick-q">이 변경 항목의 반영 판정</p>
 <p class="quick-a"><span class="cell {{ row.decision.cell }}" aria-hidden="true"></span><strong>{{ row.decision.label }}</strong></p>
 <p class="quick-why">이유: {{ row.decision.why }}</p>
 </div>{% endif %}

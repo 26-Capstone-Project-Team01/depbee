@@ -97,7 +97,7 @@ class SettingsFolderTests(Fixture):
                 for call in (config.user_dir, config.load, config.clear,
                              lambda: config.save(self.root, self.root, None),
                              lambda: scan_project(self.project, self.base)):  # fmt: skip
-                    with self.assertRaisesRegex(GuardError, "DEPBEE_CONFIG_DIR must be the abs"):
+                    with self.assertRaisesRegex(GuardError, "DEPBEE_CONFIG_DIR에는 본인 소유 폴더의 절대 경로"):
                         call()
                 code, out, err = run_cli("setup")
                 self.assertEqual((code, out), (2, ""))
@@ -157,13 +157,13 @@ class SettingsFileTests(Fixture):
         for label, raw in broken.items():
             with self.subTest(label):
                 (self.user / "config.json").write_bytes(raw)
-                with self.assertRaisesRegex(GuardError, "run depbee setup again"):
+                with self.assertRaisesRegex(GuardError, "depbee setup을 다시 실행"):
                     config.load()
                 with self.assertRaises(GuardError):  # so a scan stops instead of dropping it
                     scan_project(self.project, self.base)
         (self.user / "config.json").unlink()
         (self.user / "config.json").mkdir()  # cannot be opened as a file
-        with self.assertRaisesRegex(GuardError, "cannot be read"):
+        with self.assertRaisesRegex(GuardError, "설정 파일을 읽을 수 없습니다"):
             config.load()
 
     def test_a_failed_write_keeps_the_old_file_and_leaves_no_temporary_file(self):
@@ -254,12 +254,12 @@ class OrderTests(IndexMixin, MCPFixture):
         saved, _ = self.index(LISTED)
         config.save(self.root, None, saved)
         shutil.rmtree(saved)
-        with self.assertRaisesRegex(GuardError, "cannot be read"):
+        with self.assertRaisesRegex(GuardError, "manifest.json을 읽을 수 없습니다"):
             self.scan()
         code, out, err = self.cli("scan", str(self.project), "--base-lock", str(self.base),
                                   "--format", "json")  # fmt: skip
         self.assertEqual((code, out), (2, ""))
-        self.assertIn("Known malicious index manifest cannot be read", json.loads(err)["error"])
+        self.assertIn("기지 악성 색인의 manifest.json을 읽을 수 없습니다", json.loads(err)["error"])
 
     def test_settings_and_assets_in_a_project_or_beside_the_history_file_are_never_used(self):
         """A repository that brings its own config.json, model/ and index/ (a valid index, so
@@ -448,7 +448,7 @@ class SetupTests(NativeAssets):
                     code, out, err = run_cli("setup", str(broken))
                     self.assertEqual((code, out), (2, ""))
                     error = json.loads(err)["error"]
-                    self.assertIn(f"{broken / name} is not a folder", error)
+                    self.assertIn(f"{broken / name} 경로가 폴더가 아닙니다", error)
                     self.assertEqual(self.settings.read_bytes(), saved)
         code, report = self.scan_without_options()  # still the index of the first setup
         self.assertEqual((code, report["detectors"]["known_malicious"]),
@@ -495,10 +495,10 @@ class SetupTests(NativeAssets):
             with self.subTest(folder.name):
                 code, out, err = run_cli("setup", str(folder))
                 self.assertEqual((code, out), (2, ""))
-                self.assertIn("No model or index folder", json.loads(err)["error"])
+                self.assertIn("model 또는 index 폴더가 없습니다", json.loads(err)["error"])
         code, _, err = run_cli("setup", str(self.assets), "--clear")
         self.assertEqual((code, json.loads(err)["error"]),
-                         (2, "setup takes DIR or --clear, not both"))  # fmt: skip
+                         (2, "setup에는 자산 폴더(DIR)와 --clear 중 하나만 지정하세요."))  # fmt: skip
         self.assertFalse(self.settings.exists())
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stop:
             main(["setup", " "])
@@ -637,7 +637,7 @@ class SharedFolderTests(Fixture):
         self.assertEqual(run_cli("setup"), (0, shown, ""))  # captured output is as it was
         state = {"url": "http://127.0.0.1:18765/"}
         with mock.patch("depbee.dashboard.lifecycle.start", return_value=(state, True)):
-            started = (0, f"{state['url']}\n{cli.BACKGROUND_STARTED}\n")
+            started = (0, f"{state['url']}\n\n{cli.BACKGROUND_STARTED}\n")
             self.assertEqual(self.on_terminal("dashboard", "--background"), (*started, notice))
             self.assertEqual(run_cli("dashboard", "--background"), (*started, ""))
 
