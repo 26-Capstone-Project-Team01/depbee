@@ -247,6 +247,7 @@ class GateTest(unittest.TestCase):
         self.assertEqual((code, lines), (0, []))
         self.assertIn("자기 검사(`report` 입력)입니다.", summary)
         self.assertIn("실제 검사 결과가 아닙니다.", summary)
+        self.assertNotIn("PR의 lockfile 변경 항목", summary)
         self.assertIn(f"{MODEL_LINE}보고서에 없음\n", summary)
         self.assertIn(f"{LIST_LINE}보고서에 없음\n", summary)
         # The verdict rules are the same there: a known malicious match fails.

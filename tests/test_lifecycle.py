@@ -106,7 +106,7 @@ class LockAndStateTests(Folder):
                 lifecycle._alive(self.folder)
             code, out, err = run_cli("dashboard", "--status")
         self.assertEqual((code, out), (2, ""))
-        self.assertIn("No locks available", json.loads(err)["error"])
+        self.assertIn("파일 잠금을 사용할 수 없습니다", json.loads(err)["error"])
 
     def test_another_process_sees_the_lock_and_its_end_frees_it(self):
         code = ("import sys, time; from depbee.dashboard import lifecycle; from pathlib import Path\n"
@@ -792,7 +792,7 @@ class ProcessTests(Folder):
                 taken.accept()
         self.assertEqual((code, out), (2, []))  # no address before it was ready
         error = json.loads(err)["error"]
-        self.assertTrue(error.startswith("The background dashboard did not start: "), error)
+        self.assertTrue(error.startswith("백그라운드 대시보드를 시작하지 못했습니다: "), error)
         self.assertNotIn("exit code", error)  # the child's own error, here the bind failure
         self.assertEqual((here[0], here[1]), (2, []))
         self.assertNotIn("Traceback", here[2])
@@ -801,7 +801,7 @@ class ProcessTests(Folder):
         self.assertFalse(lifecycle._alive(self.folder))
         code, out, err = self.depbee("--background", "--port", "70000")
         self.assertEqual((code, out), (2, []))
-        self.assertIn("--port must be between 0 and 65535", json.loads(err)["error"])
+        self.assertIn("--port는 0부터 65535 사이의 정수여야 합니다", json.loads(err)["error"])
         self.assertEqual(self.depbee("--status"), (0, [cli.BACKGROUND_NONE], ""))
 
     def test_the_port_of_a_running_dashboard_is_not_taken_and_that_one_is_left_alone(self):
@@ -815,7 +815,7 @@ class ProcessTests(Folder):
             code, out, err = self.start()
             self.assertEqual((code, out), (2, []))
             error = json.loads(err)["error"]
-            self.assertTrue(error.startswith("The background dashboard did not start: "), error)
+            self.assertTrue(error.startswith("백그라운드 대시보드를 시작하지 못했습니다: "), error)
             self.assertNotIn("exit code", error)
             self.assertEqual(self.depbee("--status"), (0, [cli.BACKGROUND_NONE], ""))
             self.assertEqual(self.depbee("--stop"), (0, [cli.BACKGROUND_NONE], ""))
@@ -840,7 +840,7 @@ class ProcessTests(Folder):
         with mock.patch.object(lifecycle, "_BOOTSTRAP", slow), \
                 mock.patch.object(lifecycle, "START_SECONDS", 1), \
                 mock.patch.object(lifecycle.subprocess, "Popen", side_effect=popen):  # fmt: skip
-            with self.assertRaisesRegex(GuardError, "was not ready within 1 s"):
+            with self.assertRaisesRegex(GuardError, "1초 동안 준비되지 않아"):
                 lifecycle.start(self.port)
         (child,) = created
         self.assertIsNotNone(child.returncode)  # ended through the handle start() held
@@ -853,9 +853,9 @@ class ProcessTests(Folder):
         self.assertEqual(self.depbee("--status"), (2, [cli.BACKGROUND_UNRESPONSIVE], ""))
         code, out, err = self.depbee("--stop")
         self.assertEqual((code, out), (2, []))
-        self.assertIn("never ends it by process ID", json.loads(err)["error"])
+        self.assertIn("프로세스 ID로 강제 종료하지 않았습니다", json.loads(err)["error"])
         with mock.patch.object(lifecycle, "START_SECONDS", 4):
-            with self.assertRaisesRegex(GuardError, "Another background dashboard keeps the lock"):
+            with self.assertRaisesRegex(GuardError, "다른 백그라운드 대시보드가 시작 또는 종료 중"):
                 lifecycle.start(self.port)
         self.assertTrue(lifecycle._alive(self.folder))  # still ours
 

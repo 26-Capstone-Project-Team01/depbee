@@ -465,7 +465,8 @@ def decide(
             for name, label in ASSETS.items()
         ),
         f"- ML 위험 점수 기준(`threshold`): {plain_number(threshold)}",
-        "- 이 판정은 보고서의 lockfile 변경 항목에만 적용됩니다. 색인 대조 범위는 색인의 기준 시점까지입니다.",
+        "- " + ("" if self_test else "이 판정은 PR의 lockfile 변경 항목에만 적용됩니다. ")
+        + "색인 대조 범위는 색인의 기준 시점까지입니다.",
         f"- 기지 악성 기록 일치 {counts['known']}개: 항상 실패",
         f"- ML 위험 점수 기준 이상 {counts['ml']}개: "
         + ("실패(fail-on ml-hit)" if "ml-hit" in fail_on else "경고"),

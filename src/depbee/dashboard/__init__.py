@@ -60,18 +60,18 @@ def _without_web(exc: ImportError) -> str:
         from ..analysis.extractor import _with_this_python
 
         return (
-            f"depbee dashboard could not import its web libraries: {exc}. Not installed: "
-            f"{', '.join(absent)}. Install into the Python that runs depbee"
+            f"대시보드에 필요한 라이브러리가 설치되지 않았습니다: {', '.join(absent)}. "
+            "현재 depbee의 Python 환경에 설치하세요"
             + _with_this_python(*(WEB[name] for name in absent))
         )
     why = (
-        f"{exc.name} is recorded as installed there"
+        f"{exc.name} 설치 기록이 있습니다. 설치 상태를 확인하세요."
         if exc.name in WEB and _recorded(exc.name)
-        else "what failed is not a web library missing from that Python"
+        else "라이브러리의 버전과 Python 모듈 검색 경로를 확인하세요."
     )
     return (
-        "depbee dashboard could not import its web libraries with the Python that runs depbee "
-        f"({sys.executable}): {exc}. No install command is suggested: {why}."
+        f"현재 depbee의 Python 환경({sys.executable}): 대시보드 라이브러리를 불러올 수 없습니다. "
+        f"확인할 모듈: {exc.name or 'depbee.dashboard.app'}. {why}"
     )
 
 

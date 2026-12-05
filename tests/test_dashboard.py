@@ -1302,7 +1302,7 @@ class CandidateTests(DashboardFixture):
         run = self.check({**self.report, "results": [added, removed]}, targets=None)
         cells = self.cells()
         self.assertIn('<span class="verdict pass"><span class="cell pass" aria-hidden="true"></span>'
-                      '반영 가능</span><span class="visually-hidden">: other, node_modules/other, '
+                      '추가 확인 없음</span><span class="visually-hidden">: other, node_modules/other, '
                       "후보 버전 삭제, 검사 근거 열기</span>", cells["node_modules/other"])  # fmt: skip
         panel = self.page(f"{self.packages}?item={run}.1").split('<aside class="inspector"', 1)[1]
         self.assertIn("<dt>후보 버전</dt><dd>삭제</dd>", panel)
@@ -1875,17 +1875,17 @@ class SecurityTests(DashboardFixture):
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
             code = main(["dashboard", "--port", "70000"])
         self.assertEqual(code, 2)
-        self.assertIn("--port must be between 0 and 65535", err.getvalue())
+        self.assertIn("--port는 0부터 65535 사이의 정수여야 합니다", err.getvalue())
 
     def test_a_port_that_cannot_be_bound_says_what_to_do_and_nothing_else_is_tried(self):
         from depbee.dashboard import app
 
         def advised(error, port):
-            self.assertIn(f"127.0.0.1:{port} could not be opened for the dashboard (", error)
-            self.assertIn("no other port was tried", error)
+            self.assertIn(f"대시보드 주소 127.0.0.1:{port}를 열 수 없습니다(", error)
+            self.assertIn("다른 포트로 자동 전환하지 않았습니다", error)
             self.assertIn("depbee dashboard --status", error)
             self.assertTrue(error.endswith("depbee dashboard --port PORT"), error)
-            self.assertTrue(error.isascii() and "\n" not in error, error)
+            self.assertNotIn("\n", error)
 
         Server = self.fake_server(AssertionError("served although the port was not bound"))
         with socket.create_server(("127.0.0.1", 0)) as taken:  # another program's port
@@ -2591,6 +2591,7 @@ class UpdateCheckTests(ScreenFixture):
             preview_id = self.preview_id()
         html = self.page(f"/previews/{preview_id}")
         self.assertIn(self.app.PREVIEW_NOT_RECORDED, html)
+        self.assertIn("설치 여부는 반영 직전에 새 lockfile 전체를 검사해 결정합니다.", html)
         self.assertNotIn("/runs/", html)
         response = self.apply(preview_id)
         self.assertEqual(response.status_code, 200)
@@ -3207,15 +3208,13 @@ class PreviewOpensTests(ScreenFixture):
                       '<h2 id="gate-title">업데이트 반영(update --apply)</h2>', html)  # fmt: skip
         self.assertLess(html.index('<div class="summary">'), html.index('id="apply"'))
         # The two ways are the CLI's own.
-        self.assertIn('<label for="mode-lockfile">lockfile 반영 <code>--apply lockfile</code></label>',
+        self.assertIn('<label for="mode-lockfile">lockfile만 반영 (설치 안 함) <code>--apply lockfile</code></label>',
                       html)  # fmt: skip
         self.assertIn('<label for="mode-install">설치까지(npm ci --ignore-scripts) <code>--apply '
                       "install</code></label>", html)  # fmt: skip
         # The button says that it changes the project, and the line above it what it changes.
         gate = html.split('id="apply"', 1)[1]
-        self.assertLess(gate.index("아래 버튼을 누르면 프로젝트의 package-lock.json을(npm이 바꿨으면 "
-                                   "package.json도) 실제로 바꿉니다. 누르기 전에는 아무것도 바꾸지 "
-                                   "않습니다."),
+        self.assertLess(gate.index("검사에서 거부되면 파일은 그대로입니다."),
                         gate.index(">고른 방식으로 프로젝트에 반영</button>"))  # fmt: skip
         self.assert_form(html, True)
         # Leaving is a link: nothing is applied, and the preview waits where the views list it.
@@ -3644,8 +3643,8 @@ class GateDisplayTests(ScreenFixture):
         self.assertLess(gate.index("<dt>원본 백업</dt>"), gate.index("<legend>반영 방식</legend>"))
         self.assertIn("<li>[위험] example@1.1.0 (node_modules/example): ML 위험 점수 기준 이상; "
                       "기지 악성 목록 미확인; ML 위험 점수 0.900</li>", html)  # fmt: skip
-        self.assertIn('name="confirm" value="yes" required> <label for="confirm">위 1개 항목을 '
-                      "검토했고 진행합니다.</label>", html)  # fmt: skip
+        self.assertIn('name="confirm" value="yes" required> <label for="confirm">확인이 필요한 변경 항목 '
+                      "1개를 검토했습니다.</label> 설치 거부 조건은 확인 후에도 적용됩니다.", html)
         self.assertIn('value="lockfile" checked>', html)
         self.assertIn('value="install">', html)
         self.assertNotIn(self.app.NPMRC_NO_INSTALL, html)
@@ -3656,6 +3655,13 @@ class GateDisplayTests(ScreenFixture):
         self.assert_form(html, True)
         self.assertNotIn('name="confirm"', html)
         self.assertNotIn("확인이 필요한 항목", html)
+        answer = html.split('aria-labelledby="answer-title">', 1)[1].split("</section>", 1)[0]
+        self.assertIn("변경 항목 반영 판정", answer)
+        self.assertIn("<strong>추가 확인 없음</strong>", answer)
+        self.assertIn("lockfile만 반영하면 패키지를 설치하지 않습니다.", answer)
+        self.assertIn("설치 여부는 반영 직전에 새 lockfile 전체를 검사해 결정합니다.", answer)
+        self.assertIn("패키지 이름·버전과 배포 파일 출처를 확인할 수 없는 경우에도 거부", html)
+        self.assertNotIn("반영 가능", html)
 
     def test_no_change_has_no_apply_form(self):
         self.report = {**self.scan_with(0.1), "results": []}
@@ -3972,6 +3978,21 @@ class EndToEndTests(ApplyFixture):
         action, hidden = self.form(html, 'method="post" action="[^"]+/apply')
         return self.client.post(action, data={**hidden, **fields}, headers={"origin": BASE})
 
+    def test_held_preview_refuses_install_with_unverifiable_retained_identity(self):
+        nested, _ = self.retain_two_locations(nested_source_version="1.9.0")
+        self.index_versions()
+        preview = self.preview()
+        self.assertIn("업데이트 전 lockfile의 기지 악성 대조를 마치지 못했습니다.", preview)
+        self.assertIn("설치 거부 조건은 확인 후에도 적용됩니다.", preview)
+        response = self.send_apply(preview, mode="install", confirm="yes")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("이름·버전과 tarball 출처를 확인할 수 없어", response.text)
+        self.assertIn(nested, response.text)
+        (stored,) = history.list_applies(self.project_id)
+        self.assertEqual((stored["outcome"], stored["reason"]), ("refused", "package_identity_unverified"))
+        self.assert_unchanged()
+        self.assertEqual(self.ci_calls, [])
+
     def test_explicit_index_checks_retained_versions_in_held_preview_before_install(self):
         from starlette.testclient import TestClient
 
@@ -4263,9 +4284,9 @@ class WithoutWebTests(Fixture):
     def assert_no_command(self, error, cause, why):
         self.assertIn(f"({sys.executable}): ", error)
         self.assertIn(cause, error)
-        self.assertTrue(error.endswith(f"No install command is suggested: {why}."), error)
+        self.assertTrue(error.endswith(why), error)
         self.assertNotIn("pip install", error)
-        self.assertNotIn("Not installed", error)
+        self.assertNotIn("라이브러리가 설치되지 않았습니다", error)
 
     def test_the_requirements_named_are_the_web_extra(self):
         pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
@@ -4286,8 +4307,7 @@ class WithoutWebTests(Fixture):
                         shown = _with_this_python(*(dashboard.WEB[name] for name in absent))
                     lead = error.removesuffix(shown)
                     self.assertNotEqual(lead, error)  # nothing follows the command
-                    self.assertRegex(lead, r": No module named '\w+'\. ")  # the cause, before it
-                    self.assertIn(f"Not installed: {', '.join(absent)}. ", lead)
+                    self.assertIn(f"라이브러리가 설치되지 않았습니다: {', '.join(absent)}. ", lead)
                     self.assertNotIn("pip install", lead)
                     self.assertNotIn(".[web]", error)  # no project is here to take an extra from
         plan = io.StringIO()
@@ -4318,7 +4338,7 @@ class WithoutWebTests(Fixture):
             (site / "pip" / "__main__.py").write_text(FAKE_PIP, "utf-8")
             with mock.patch.object(sys, "executable", str(python)):
                 error = self.refusal(tuple(dashboard.WEB))
-            lead = " (PowerShell): " if os.name == "nt" else " the Python that runs depbee: "
+            lead = " (PowerShell): " if os.name == "nt" else "현재 depbee의 Python 환경에 설치하세요: "
             typed = error.partition(lead)[2]
             self.assertTrue(typed, error)
             for shell in shells:
@@ -4348,16 +4368,16 @@ class WithoutWebTests(Fixture):
             (site / f"{name}-0.dist-info").mkdir(parents=True)
             (site / f"{name}-0.dist-info" / "METADATA").write_text(
                 f"Metadata-Version: 2.1\nName: {name}\nVersion: 0\n", "utf-8")  # fmt: skip
-        why = "jinja2 is recorded as installed there"
+        why = "jinja2 설치 기록이 있습니다. 설치 상태를 확인하세요."
         # Alone, and with others that are absent: their command would not bring jinja2 back.
         for absent in ((), ("starlette", "uvicorn")):
             with self.subTest(absent=absent):
                 gone = [name for name in dashboard.WEB if name not in absent]
                 error = self.refusal(absent, gone, path=site)
-                self.assert_no_command(error, "No module named 'jinja2'", why)
+                self.assert_no_command(error, "확인할 모듈: jinja2", why)
         # An absent library that is what failed keeps its command, for the absent ones alone.
         error = self.refusal(("jinja2", "uvicorn"), ("starlette",), path=site)
-        self.assertIn("Not installed: jinja2, uvicorn. ", error)
+        self.assertIn("라이브러리가 설치되지 않았습니다: jinja2, uvicorn. ", error)
         self.assertTrue(error.endswith(_with_this_python(dashboard.WEB["jinja2"],
                                                          dashboard.WEB["uvicorn"])), error)  # fmt: skip
 
@@ -4368,21 +4388,21 @@ class WithoutWebTests(Fixture):
         (shadow / "starlette.py").write_text("", "utf-8")
         cases = {
             # Not the Starlette the dashboard was written for: the name it imports is not there.
-            "broken": ("cannot import name 'Starlette'", {
+            "broken": ("확인할 모듈: starlette.applications", {
                 "modules": {"starlette.applications": types.ModuleType("starlette.applications")},
             }),
             # Jinja2 is there and what it imports itself is not.
-            "transitive": ("No module named 'markupsafe'", {
+            "transitive": ("확인할 모듈: markupsafe", {
                 "gone": ("markupsafe",), "anew": ("jinja2",),
             }),
             # An absent library is not what failed: installing it would leave this cause.
-            "transitive, another absent": ("No module named 'markupsafe'", {
+            "transitive, another absent": ("확인할 모듈: markupsafe", {
                 "absent": ("uvicorn",), "gone": ("markupsafe",), "anew": ("jinja2",),
             }),
             # A file of that name comes before the library on sys.path.
-            "shadowed": ("'starlette' is not a package", {"anew": ("starlette",), "path": shadow}),
+            "shadowed": ("확인할 모듈: starlette", {"anew": ("starlette",), "path": shadow}),
         }  # fmt: skip
         for label, (cause, state) in cases.items():
             with self.subTest(label):
                 self.assert_no_command(self.refusal(**state), cause,
-                                       "what failed is not a web library missing from that Python")
+                                       "라이브러리의 버전과 Python 모듈 검색 경로를 확인하세요.")

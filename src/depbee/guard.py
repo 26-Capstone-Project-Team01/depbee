@@ -590,10 +590,10 @@ def settings_file(path: Path) -> Path:
     named = Path(os.path.abspath(path))
     real = Path(os.path.realpath(named))
     if os.path.islink(named) and not os.path.lexists(real):
-        raise GuardError(f"{named} is a link whose target does not exist; nothing was written")
+        raise GuardError(f"{named} 링크의 대상이 없습니다. 설정을 저장하지 않았습니다.")
     if os.path.lexists(real) and os.stat(real).st_nlink > 1:
         raise GuardError(
-            f"{real} has more than one hard link, which replacing it would split; edit it yourself"
+            f"{real} 파일에는 하드 링크가 여러 개 있습니다. 연결을 유지하려면 직접 수정하세요."
         )
     return real
 
@@ -605,15 +605,15 @@ def read_settings(path: Path) -> tuple[dict, bytes | None]:
     if not os.path.lexists(path):
         return {}, None
     if not path.is_file():
-        raise GuardError(f"{path} is not a regular file")
+        raise GuardError(f"일반 설정 파일이 아닙니다: {path}")
     with path.open("rb") as stream:
         raw = stream.read(MAX_SETTINGS_BYTES + 1)
     if len(raw) > MAX_SETTINGS_BYTES:
-        raise GuardError(f"{path} exceeds {MAX_SETTINGS_BYTES} bytes")
+        raise GuardError(f"설정 파일이 {MAX_SETTINGS_BYTES}바이트 제한을 초과했습니다: {path}")
     settings, _ = parse_json(raw, path)
     hooks = settings.get("hooks", {})
     if not isinstance(hooks, dict) or not isinstance(hooks.get("PreToolUse", []), list):
-        raise GuardError(f"{path}: hooks must be an object and hooks.PreToolUse a list")
+        raise GuardError(f"{path}에서 hooks는 객체, hooks.PreToolUse는 배열이어야 합니다.")
     return settings, raw
 
 
@@ -701,8 +701,7 @@ def write_settings(path: Path, settings: dict, original: bytes | None) -> Path |
     text = json.dumps(settings, ensure_ascii=False, indent=2) + "\n"
     if original is not None and own_access_rules(path):
         raise GuardError(
-            f"{path} has Windows access rules of its own, which replacing it would drop; "
-            "nothing was written. Edit the file yourself"
+            f"{path} 파일에 개별 Windows 접근 권한이 있습니다. 이 권한을 유지하려면 직접 수정하세요."
         )
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".depbee")
@@ -715,7 +714,7 @@ def write_settings(path: Path, settings: dict, original: bytes | None) -> Path |
         for attempt in range(REPLACE_TRIES):
             if read_settings(path)[1] != original:
                 raise GuardError(
-                    f"{path} changed while depbee edited it; it was not replaced. Run again"
+                    f"편집 중에 원본이 변경되어 설정 파일을 교체하지 않았습니다. 다시 실행하세요: {path}"
                 )
             if saved is None and original is not None:
                 saved = backup(path, original)
@@ -747,8 +746,8 @@ def backup(path: Path, original: bytes) -> Path:
         folder = root / "guard-backups" / f"{stamp}-{secrets.token_hex(4)}"
         folder.mkdir(mode=0o700)
         (folder / "original").mkdir(mode=0o700)
-    except RuntimeError as exc:  # no home folder
-        raise GuardError(f"No folder for the backup ({exc}); nothing was replaced") from None
+    except RuntimeError:  # no home folder
+        raise GuardError("백업 폴더를 찾을 수 없어 설정 파일을 교체하지 않았습니다.") from None
     about = {"settings": str(path), "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
              "sha256": hashlib.sha256(original).hexdigest()}  # fmt: skip
     copy = folder / "original" / path.name
@@ -804,8 +803,8 @@ def self_test(python: str) -> str | None:
     try:
         with tempfile.TemporaryDirectory(prefix="depbee_guard_test_") as folder:
             return _answers([entry["command"], *entry["args"]], entry["timeout"], Path(folder))
-    except OSError as exc:
-        return f"the self-test folder could not be used ({type(exc).__name__})"
+    except OSError:
+        return "자가 시험용 임시 폴더를 사용할 수 없습니다."
 
 
 def _answers(argv: list[str], timeout: float, cwd: Path) -> str | None:
@@ -818,16 +817,15 @@ def _answers(argv: list[str], timeout: float, cwd: Path) -> str | None:
                 argv, input=json.dumps(event).encode(), capture_output=True, timeout=timeout,
                 cwd=cwd,
             )  # fmt: skip
-        except (OSError, subprocess.SubprocessError) as exc:
-            return f"{argv[0]} could not be run ({type(exc).__name__})"
+        except (OSError, subprocess.SubprocessError):
+            return f"자가 시험을 실행하지 못했습니다: {argv[0]}"
         try:
             output = json.loads(done.stdout) if done.stdout.strip() else None
             decision = output and output["hookSpecificOutput"]["permissionDecision"]
         except (ValueError, KeyError, TypeError):
-            decision = "unreadable output"
+            decision = "응답 형식 오류"
         if done.returncode != 0 or decision != ("deny" if denied else None):
-            stderr = done.stderr.decode("utf-8", "replace").strip()[:300]
-            return f"{tool} {command!r}: exit {done.returncode}, decision {decision!r} {stderr}"
+            return f"{tool} {command!r}: 종료 코드 {done.returncode}, 응답 {decision!r}"
     return None
 
 

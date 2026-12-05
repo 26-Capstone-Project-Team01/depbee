@@ -214,6 +214,15 @@ class AnalyzerFlowTests(Fixture):
         self.scan(NotingBackend(self.doc, {"error": "규칙 스캔 오류(X)"}), followed)
         self.assertEqual(states(followed)["rules"], "failed")
 
+    def test_partial_feature_extraction_finishes_with_a_warning(self):
+        backend = NotingBackend(self.doc, self.full)
+        backend.features["_x1_error"] = "synthetic missing context"
+        followed = flow.Flow()
+        self.scan(backend, followed)
+        stage = followed.view()[2]
+        self.assertEqual(stage["state"], "done")
+        self.assertIn("코드 문맥(X1) 특징 추출 실패", stage["detail"])
+
     def test_partial_rules_report_the_undetermined_count(self):
         checks = [convert(rule_id, "unknown" if i == 0 else "no_hit") for i, rule_id in enumerate(RULE_IDS)]
         followed = flow.Flow()

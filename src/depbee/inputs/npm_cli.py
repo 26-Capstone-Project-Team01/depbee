@@ -276,9 +276,9 @@ def _npm() -> list[str]:
     node = shutil.which("node.exe" if windows else "node")
     if node is None or not os.path.isabs(node) or (windows and not node.lower().endswith(".exe")):
         raise GuardError(
-            "node.exe not found on PATH (the current directory is not used)"
+            "PATH에서 node.exe를 찾을 수 없습니다. 현재 폴더의 실행 파일은 사용할 수 없습니다."
             if windows
-            else "Node.js executable not found on PATH"
+            else "PATH에서 Node.js 실행 파일을 찾을 수 없습니다."
         )
     if windows:
         candidates = [Path(node).parent / "node_modules" / "npm" / "bin" / "npm-cli.js"]
@@ -290,7 +290,7 @@ def _npm() -> list[str]:
     for cli in candidates:
         if cli.is_file():
             return [node, str(cli)]
-    raise GuardError(f"npm-cli.js not found next to {node}")
+    raise GuardError(f"Node.js 설치 폴더에서 npm-cli.js를 찾을 수 없습니다: {node}")
 
 
 def _environment() -> dict[str, str]:
@@ -340,7 +340,7 @@ def update_lock(work: Path, names: list[str]) -> str:
     npm, env = _npm(), _environment()
     no_git = work / ".depbee-no-git" / "git"
     if not work.is_absolute() or os.path.lexists(no_git.parent):
-        raise GuardError("npm needs a new, absolute work folder")
+        raise GuardError("npm 작업에는 절대 경로의 새 폴더가 필요합니다.")
     # @npmcli/config: a CLI prefix is used as the project folder as is, and workspaces=false
     # stops the search for a workspace root above it (lib/index.js loadLocalPrefix). @npmcli/git
     # runs the git setting as the Git program (lib/which.js), so a missing file makes every Git
@@ -351,7 +351,7 @@ def update_lock(work: Path, names: list[str]) -> str:
     if code:
         raise GuardError(f"npm update가 종료 코드 {code}로 실패했습니다.")
     if os.path.lexists(work / "node_modules"):
-        raise GuardError("npm created node_modules during the lockfile-only update")
+        raise GuardError("lockfile만 계산하는 도중에 npm이 node_modules를 생성하여 중단했습니다.")
     return version
 
 

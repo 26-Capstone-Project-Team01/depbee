@@ -342,7 +342,8 @@ def inventory(entries: dict, detector: KnownMaliciousDetector) -> dict:
 
     status: hit (a match, whatever else), incomplete (a lookup failed), no_targets (nothing could
     be looked up) or not_hit. Hits are kept whole; unchecked and failed locations only up to
-    INVENTORY_KEPT each, beside their counts. GuardError for a malformed list identity."""
+    INVENTORY_KEPT each, beside their counts. identity_failure, when present, is the first
+    failed package identity across all locations. GuardError for a malformed list identity."""
     info = _detector_info(detector, KNOWN_MALICIOUS_INFO, "list identity")
     if info is None:
         raise GuardError("A known malicious index is required")
@@ -379,6 +380,10 @@ def inventory(entries: dict, detector: KnownMaliciousDetector) -> dict:
     status = (
         "hit" if hits else "incomplete" if failed else "no_targets" if not checked else "not_hit"
     )
+    # Keep one actionable identity error even when earlier detector errors fill the sample.
+    identity_failure = next((row for row in failed if row["reason"] in (
+        "input_failed", "invalid_package_identity", "source_identity_mismatch",
+    )), None)
     return {
         "scope": INVENTORY_SCOPE,
         "status": status,
@@ -392,6 +397,7 @@ def inventory(entries: dict, detector: KnownMaliciousDetector) -> dict:
         "hits": hits,
         "unchecked": unchecked[:INVENTORY_KEPT],
         "failed": failed[:INVENTORY_KEPT],
+        **({"identity_failure": identity_failure} if identity_failure else {}),
     }  # fmt: skip
 
 

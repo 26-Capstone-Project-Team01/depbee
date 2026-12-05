@@ -32,9 +32,8 @@ from .cli import (
     STATUS_LABELS,
     _notices,
     _split_package,
-    error_message,
 )
-from .contracts import GuardError
+from .contracts import GuardError, error_message
 from .inputs.git import is_link as _is_link
 
 # The SDK that `depbee mcp` imports, as pip is asked for it: the mcp extra of pyproject.toml
@@ -365,14 +364,13 @@ def _without_sdk(exc: ImportError) -> str:
     project can have an mcp.py of its own. A version depbee cannot place in the range gets
     both, the command as a condition. A command is always the end of the message, with the
     import error before it: text after it would be pasted into the shell with it."""
-    needs = f"depbee mcp needs the MCP Python SDK ({SDK_REQUIREMENT})"
+    needs = f"depbee mcp에는 MCP Python SDK({SDK_REQUIREMENT})가 필요합니다."
     install = _with_this_python(SDK_REQUIREMENT)
     try:
         sdk = importlib.metadata.distribution("mcp")
     except importlib.metadata.PackageNotFoundError:
         return (
-            f"{needs}, which is not installed ({exc}). Install it into the Python that runs "
-            f"depbee{install}"
+            f"{needs} SDK가 설치되지 않았습니다. 현재 depbee의 Python 환경에 설치하세요{install}"
         )
     version = sdk.metadata.get("Version")  # None: metadata that names no version
     # shortcut: only a final release (digits and dots) is compared; a pre-release of the lower
@@ -384,14 +382,13 @@ def _without_sdk(exc: ImportError) -> str:
     )
     if placed and not low <= [int(n) for n in version.split(".")] < high:
         return (
-            f"{needs}, but mcp {version} is installed ({exc}). Install a compatible version into "
-            f"the Python that runs depbee{install}"
+            f"{needs} 설치된 mcp {version}은 지원 범위 밖입니다. 현재 Python 환경에 "
+            f"호환 버전을 설치하세요{install}"
         )
-    fits = "so installing it is no remedy:" if placed else "and may be outside that range;"
+    installed = f"mcp {version}" if version else "버전을 확인할 수 없는 mcp"
     said = (
-        f"{needs}. {f'mcp {version}' if version else 'An mcp distribution of no known version'} "
-        f"is installed in the Python that runs depbee, {sys.executable}, {fits} its import "
-        f"failed ({exc})"
+        f"{needs} {sys.executable} 환경에 설치된 {installed}에서 SDK 구성 요소를 "
+        f"불러올 수 없습니다. 확인할 모듈: {exc.name or 'mcp'}."
     )
     try:
         origin = getattr(importlib.util.find_spec("mcp"), "origin", None)
@@ -402,14 +399,12 @@ def _without_sdk(exc: ImportError) -> str:
     if origin and os.path.isfile(origin) and os.path.isfile(own):
         if not os.path.samefile(origin, own):
             said += (
-                f". Python imported {origin} as mcp, which hides the SDK. Start depbee from a "
-                "folder without such a file, or with the folder left off the import path: the "
-                "depbee console script, or python -P -m depbee mcp"
+                f" Python이 SDK 대신 {origin} 파일을 mcp로 읽었습니다. 다른 폴더에서 시작하거나 "
+                "depbee mcp 또는 python -P -m depbee mcp로 실행하세요."
             )
     if not placed:
         said += (
-            ". If the installed version is outside the range, install a compatible one into "
-            f"that Python{install}"
+            f" 설치된 버전이 지원 범위 밖이면 이 Python 환경에 호환 버전을 설치하세요{install}"
         )
     return said
 

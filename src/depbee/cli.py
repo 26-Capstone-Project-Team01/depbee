@@ -13,7 +13,7 @@ from pathlib import Path
 from . import __version__, config, flow, terminal
 from .actions import SAFETY_NOTE, plain_number, score_raw, score_text
 from .analysis.extractor import X1_FEATURES
-from .contracts import GuardError
+from .contracts import GuardError, error_message
 from .service import (
     APPLY_MODES,
     ASSET_VARIABLES,
@@ -126,6 +126,10 @@ APPLY_REASON_LABELS = {
     "known_index_unavailable": (
         "최종 lockfile을 기지 악성 색인과 대조할 수 없어 설치하지 않았습니다. "
         "색인 경로와 읽기 권한을 확인한 뒤 다시 실행하세요."
+    ),
+    "package_identity_unverified": (
+        "최종 lockfile에서 패키지의 이름·버전과 tarball 출처를 확인할 수 없어 설치하지 않았습니다. "
+        "해당 위치의 이름·버전과 resolved 주소를 확인한 뒤 다시 검사하세요."
     ),
     "confirmation_required": f"확인이 필요한 항목이 있는데 {CONFIRM_OPTION}가 없음",
     "project_npmrc": "프로젝트 .npmrc가 있어 설치 거부",
@@ -1307,7 +1311,7 @@ def _apply_exit(report: dict, apply: dict) -> int:
     if apply["outcome"] == "failed":
         return 2
     if apply["outcome"] == "refused":
-        if apply["reason"] == "known_index_unavailable":
+        if apply["reason"] in ("known_index_unavailable", "package_identity_unverified"):
             return 2
         if apply["reason"] == "known_malicious_hit" and (apply.get("install_known") or {}).get("hits"):
             return 1
@@ -1632,7 +1636,7 @@ def _guard_settings(args: argparse.Namespace) -> int:
         problem = guard.self_test(python)
         if problem:
             raise GuardError(
-                f"The hook did not answer its self-test, nothing was written: {problem}"
+                f"가드 훅의 자가 시험에 실패해 설정을 저장하지 않았습니다: {problem}"
             )
         updated = guard.with_guard(settings, python)
     else:
@@ -1658,22 +1662,6 @@ def _guard_settings(args: argparse.Namespace) -> int:
     for problem in problems:
         print(f"  주의: {_clean(problem)}")
     return 0
-
-
-def error_message(exc: Exception) -> str:
-    """User-facing reason shared by the CLI and MCP error objects."""
-    if isinstance(exc, GuardError):
-        return str(exc)
-    if isinstance(exc, OSError):
-        message = {
-            errno.EEXIST: "같은 이름의 파일이나 폴더가 이미 있습니다",
-            errno.ENOTDIR: "경로의 상위 항목이 폴더가 아닙니다",
-            errno.ENOENT: "파일이나 폴더를 찾을 수 없습니다",
-            errno.EACCES: "파일이나 폴더에 접근할 권한이 없습니다",
-            errno.ENOSPC: "저장 공간이 부족합니다",
-        }.get(exc.errno, "파일 또는 폴더를 읽거나 쓰지 못했습니다")
-        return message + (f": {exc.filename!r}" if exc.filename is not None else ".")
-    return "입력 데이터를 처리하지 못했습니다. 파일의 형식과 내용을 확인하세요."
 
 
 def main(argv: list[str] | None = None) -> int:

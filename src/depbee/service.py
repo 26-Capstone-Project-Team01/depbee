@@ -18,7 +18,7 @@ from pathlib import Path
 from . import __version__, bundled, config, flow
 from .analysis import bounded, cache
 from .analysis.artifact import ArtifactAnalyzer
-from .contracts import GuardError, elapsed_since, parse_json
+from .contracts import GuardError, elapsed_since, error_message, parse_json
 from .inference.lightgbm import LightGBMPredictor
 from .inputs import npm_cli
 from .inputs.npm import (
@@ -329,7 +329,7 @@ def active_assets(
                 asset = _load(key, source, folder)
                 version = asset.model_id if key == "model_dir" else asset.list_as_of
             except (OSError, ValueError, RecursionError) as exc:  # as cli.main() reports them
-                error = str(exc) or type(exc).__name__
+                error = error_message(exc)
         active[key] = {
             "source": source, "folder": folder and str(folder), "version": version,
             "error": error,
@@ -515,10 +515,8 @@ def _preview(
     npmrc = os.path.lexists(project / ".npmrc")
     try:
         folder = tempfile.TemporaryDirectory(prefix="depbee_preview_")
-    except OSError as exc:  # its message would name the folder
-        raise GuardError(
-            f"The temporary preview folder could not be created ({type(exc).__name__})"
-        ) from None
+    except OSError:  # its message would name the folder
+        raise GuardError("미리보기 임시 폴더를 만들 수 없습니다. 폴더 권한과 여유 공간을 확인하세요.") from None
     try:
         with folder as tmp:
             work, base = Path(tmp) / "project", Path(tmp) / "base-package-lock.json"
@@ -547,13 +545,12 @@ def _preview(
                 if Path(tmp).name not in str(exc):
                     raise  # npm errors, or about the model or cache folders the caller gave
                 raise GuardError(
-                    "A file in the temporary preview folder could not be written, read or "
-                    f"checked ({type(exc).__name__})"
+                    "미리보기 임시 폴더의 파일을 읽거나 쓰거나 검사하지 못했습니다."
                 ) from None
     except OSError:
         if not os.path.lexists(folder.name):
             raise
-        raise GuardError("The temporary preview folder could not be removed") from None
+        raise GuardError("미리보기 임시 폴더를 지우지 못했습니다. 폴더 권한을 확인하세요.") from None
     preview = {
         "targets": names or None,
         "npm_version": npm_version,
@@ -681,10 +678,12 @@ def apply_preview(
     backup, npm_version, npm_ci_exit_code, notices}. outcome: applied, unchanged (no change),
     refused (nothing changed; reason known_malicious_hit, confirmation_required, project_npmrc,
     project_unsupported, project_changed, new_lock_mismatch, new_files_unsupported,
-    integrity_missing, known_index_unavailable, scratch_in_project) or failed (reason backup_failed,
-    write_failed, install_failed, lockfile_changed; files lists what was already replaced).
+    integrity_missing, known_index_unavailable, package_identity_unverified, scratch_in_project)
+    or failed (reason backup_failed, write_failed, install_failed, lockfile_changed; files
+    lists what was already replaced).
     When install checks the proposed lockfile against the effective local index, install_known
-    records its inventory. A match at any location refuses installation before backup or writes.
+    records its inventory. A match or a failed package identity at any location refuses
+    installation before backup or writes. Confirmed matches take precedence.
     error is a message without npm output or temporary paths.
     """
     if mode not in APPLY_MODES:
@@ -748,6 +747,9 @@ def apply_preview(
                     "known_malicious": {"status": "hit"},
                 }, ["known_malicious_hit"]))
             return done("refused", "known_malicious_hit")
+        if failure := install_known.get("identity_failure"):
+            return done("refused", "package_identity_unverified",
+                        f"확인할 설치 위치: {failure['location']}")
         if required and not confirm:
             return done("refused", "confirmation_required")
         missing = npm_cli.missing_integrity(new_lock)

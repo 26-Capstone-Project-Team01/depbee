@@ -58,13 +58,14 @@ class ApplyFixture(UpdateFixture):
         (self.index_dir / "index.json").write_bytes(index)
         (self.index_dir / "manifest.json").write_bytes(manifest)
 
-    def retain_two_locations(self):
+    def retain_two_locations(self, *, nested_source_version="2.0.0"):
         locations = ["node_modules/example/node_modules/kept", "node_modules/kept"]
         for lock in (self.old, self.new):
             for location in locations:
+                source_version = nested_source_version if location == locations[0] else "2.0.0"
                 lock["packages"][location] = {
                     "version": "2.0.0", "integrity": sri("2.0.0"),
-                    "resolved": "https://registry.npmjs.org/kept/-/kept-2.0.0.tgz",
+                    "resolved": f"https://registry.npmjs.org/kept/-/kept-{source_version}.tgz",
                 }
         self.save_locks()
         self.original["package-lock.json"] = self.base.read_bytes()
@@ -119,6 +120,39 @@ class ApplyFixture(UpdateFixture):
 
 
 class GateTests(ApplyFixture):
+    def test_unverifiable_retained_identity_refuses_install_only(self):
+        nested, _ = self.retain_two_locations(nested_source_version="1.9.0")
+        self.index_versions()
+        for confirm in ([], ["--confirm-warnings"]):
+            code, out, _ = self.cli("--apply", "install", "--format", "json", *confirm)
+            result = json.loads(out)
+            self.assertEqual((code, result["report"]["exit_code"]), (2, 1))
+            apply = result["apply"]
+            self.assertEqual((apply["outcome"], apply["reason"], apply["blocked"]),
+                             ("refused", "package_identity_unverified", []))
+            failure, = apply["install_known"]["failed"]
+            self.assertEqual((failure["location"], failure["reason"]), (nested, "source_identity_mismatch"))
+            self.assertIn(nested, apply["error"])
+            self.assert_unchanged()
+        code, out, _ = self.cli("--apply", "install", "--confirm-warnings")
+        self.assertEqual(code, 2)
+        self.assertIn("이름·버전과 tarball 출처를 확인할 수 없어", out)
+        self.assertIn(nested, out)
+        self.assert_unchanged()
+        self.assertTrue(all(call["cwd"] != self.upd for call in self.calls))
+        self.assertEqual(self.ci_calls, [])
+        self.assert_applied(self.apply("lockfile", confirm=True)["apply"])
+
+    def test_a_confirmed_hit_precedes_a_failed_identity_in_the_same_inventory(self):
+        nested, direct = self.retain_two_locations(nested_source_version="1.9.0")
+        code, out, _ = self.cli("--apply", "install", "--confirm-warnings", "--format", "json")
+        apply = json.loads(out)["apply"]
+        self.assertEqual((code, apply["reason"]), (1, "known_malicious_hit"))
+        self.assertEqual([row["location"] for row in apply["blocked"]], [direct])
+        self.assertEqual(apply["install_known"]["failed"][0]["location"], nested)
+        self.assert_unchanged()
+        self.assertEqual(self.ci_calls, [])
+
     def test_cli_retained_hits_stop_only_install_and_are_recorded(self):
         locations = self.retain_two_locations()
         project_id = history.register_project(self.upd)

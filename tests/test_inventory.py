@@ -129,6 +129,7 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
         self.assertEqual(self.app._inventory_view(self.check())["cell"], "none")
         entries, _ = read_lock_entries(self.project)
         broken = inventory(entries, KnownList(error=RuntimeError("synthetic lookup failure")))
+        self.assertNotIn("identity_failure", broken)
         self.assertEqual((broken["status"], broken["counts"]["failed"], broken["counts"]["not_hit"]),
                          ("incomplete", 1, 0))  # fmt: skip
         # An undated list cannot say not_hit; a hit still stands beside a failure.
@@ -168,6 +169,19 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
             self.head.unlink()
             with self.assertRaises(OSError):
                 self.check()
+
+    def test_identity_error_evidence_survives_the_failed_location_sample_limit(self):
+        self.write(self.head, {"lockfileVersion": 3, "packages": {
+            "node_modules/first": reg("first"),
+            "node_modules/second": {**reg("second"), "version": "2.0.0"},
+        }})
+        entries, _ = read_lock_entries(self.project)
+        with mock.patch("depbee.pipeline.INVENTORY_KEPT", 1):
+            found = inventory(entries, KnownList(error=RuntimeError("synthetic lookup failure")))
+        self.assertEqual([row["reason"] for row in found["failed"]], ["detector_failed"])
+        self.assertEqual(found["counts"]["failed"], 2)
+        self.assertEqual(found["identity_failure"]["location"], "node_modules/second")
+        self.assertEqual(found["identity_failure"]["reason"], "source_identity_mismatch")
 
     def test_the_summary_keeps_counts_not_one_row_per_version(self):
         lock = {"lockfileVersion": 3, "packages": {
@@ -571,7 +585,7 @@ class RuleOnlyTests(test_dashboard.DashboardFixture):
                 run = history.record("update_preview", self.project, report, self.made_now())
                 for url in (f"/projects/{self.project_id}", f"/projects/{self.project_id}/updates"):
                     html = self.page(f"{url}?item={run}.0")
-                    self.assertIn("반영 가능", html)
+                    self.assertIn("추가 확인 없음", html)
                     self.assertEqual("정적 규칙 적중 · 근거 확인" in html, hit, url)
                     self.assertEqual(self.app.RULE_FREE_WHY in html, hit, url)
 

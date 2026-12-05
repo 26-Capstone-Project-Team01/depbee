@@ -898,7 +898,7 @@ class WithoutSDKTests(unittest.TestCase):
 
     def test_a_missing_sdk_gets_a_command_for_any_folder_and_the_python_that_runs_depbee(self):
         error = self.run_mcp()
-        self.assertIn("is not installed", error)
+        self.assertIn("SDK가 설치되지 않았습니다", error)
         # The old advice, pip install -e ".[mcp]", installed the folder the user stood in (an
         # npm project has no pyproject.toml) into whatever Python the shell's pip belonged to.
         self.assertNotIn(".[mcp]", error)
@@ -964,8 +964,8 @@ class WithoutSDKTests(unittest.TestCase):
         for version in ("1.27.0", "2.2.9", "3.0.0"):
             with self.subTest(version):
                 error = self.run_mcp(self.site(version))
-                self.assertIn(f"mcp {version} is installed", error)
-                self.assertIn("MCPServer", error)  # the import error itself
+                self.assertIn(f"설치된 mcp {version}", error)
+                self.assertIn(mcp.SDK_REQUIREMENT, error)
                 self.assertTrue(error.endswith(f" -m pip install '{mcp.SDK_REQUIREMENT}'"), error)
 
     def test_an_sdk_inside_the_range_that_fails_to_import_gets_no_install_command(self):
@@ -974,8 +974,8 @@ class WithoutSDKTests(unittest.TestCase):
         for version in ("2.3.0", "2.10.1"):
             with self.subTest(version):
                 error = self.run_mcp(self.site(version, "import depbee_test_no_such_module\n"))
-                self.assertIn(f"mcp {version} is installed", error)
-                self.assertIn("No module named 'depbee_test_no_such_module'", error)
+                self.assertIn(f"설치된 mcp {version}", error)
+                self.assertIn("확인할 모듈: depbee_test_no_such_module", error)
                 self.assertIn(self.PYTHON, error)
                 self.assertNotIn("pip install", error)
 
@@ -989,10 +989,10 @@ class WithoutSDKTests(unittest.TestCase):
                 error = self.run_mcp(self.site(version))
                 self.assertNotIn("None", error)
                 if version:
-                    self.assertIn(f"mcp {version} is installed", error)
-                self.assertIn("MCPServer", error)  # the import error itself
+                    self.assertIn(f"설치된 mcp {version}", error)
+                self.assertIn(mcp.SDK_REQUIREMENT, error)
                 self.assertNotIn("no remedy", error)
-                before, _, after = error.partition("If the installed version is outside the range")
+                before, _, after = error.partition("설치된 버전이 지원 범위 밖이면")
                 self.assertNotIn("pip install", before)
                 self.assertTrue(after.endswith(f" -m pip install '{mcp.SDK_REQUIREMENT}'"), after)
 
@@ -1011,7 +1011,7 @@ class WithoutSDKTests(unittest.TestCase):
             capture_output=True, text=True, timeout=120,
         )  # fmt: skip
         error = self.error(done.returncode, done.stdout, done.stderr)
-        self.assertIn("mcp 2.3.0 is installed", error)
+        self.assertIn("설치된 mcp 2.3.0", error)
         self.assertIn(str(project / "mcp.py"), error)  # what to move out of the way
         self.assertIn("-P -m depbee mcp", error)  # or how to start depbee past it
         self.assertIn(sys.executable, error)

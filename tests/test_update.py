@@ -448,7 +448,7 @@ class NpmFailureTests(UpdateFixture):
             return 0, b"", b""
 
         self.npm_update = update
-        self.assert_error("preview folder could not be written, read or checked \\(GuardError\\)")
+        self.assert_error("미리보기 임시 폴더의 파일을 읽거나 쓰거나 검사하지 못했습니다")
         for fmt in ("json", "text", "markdown"):
             with self.subTest(format=fmt):
                 code, out, err = self.cli("--format", fmt)
@@ -463,14 +463,14 @@ class NpmFailureTests(UpdateFixture):
             return 0, b"", b""
 
         self.npm_update = update
-        self.assert_error("could not be written, read or checked \\(FileNotFoundError\\)")
+        self.assert_error("미리보기 임시 폴더의 파일을 읽거나 쓰거나 검사하지 못했습니다")
 
     def test_copy_errors_hide_the_temporary_path(self):
         def refuse(path, data):
             raise PermissionError(13, "Permission denied", str(path))
 
         with mock.patch.object(Path, "write_bytes", autospec=True, side_effect=refuse):
-            self.assert_error("could not be written, read or checked \\(PermissionError\\)")
+            self.assert_error("미리보기 임시 폴더의 파일을 읽거나 쓰거나 검사하지 못했습니다")
         self.assert_npm_not_run()
 
     def test_errors_about_other_paths_are_kept(self):
@@ -482,12 +482,12 @@ class NpmFailureTests(UpdateFixture):
         planned = self.root / "depbee_preview_planned"
         error = OSError(28, "No space left on device", str(planned))
         with mock.patch("depbee.service.tempfile.TemporaryDirectory", side_effect=error):
-            self.assert_error("^The temporary preview folder could not be created \\(OSError\\)$")
+            self.assert_error("미리보기 임시 폴더를 만들 수 없습니다")
             for fmt in ("json", "text", "markdown"):
                 with self.subTest(format=fmt):
                     code, out, err = self.cli("--format", fmt)
                     self.assertEqual((code, out), (2, ""))
-                    self.assertIn("could not be created", err)
+                    self.assertIn("임시 폴더를 만들 수 없습니다", json.loads(err.splitlines()[-1])["error"])
                     self.assertNotIn("depbee_preview_", err)
                     self.assertNotIn(str(self.root), err.replace("\\\\", "\\"))
         self.assert_npm_not_run()
@@ -496,7 +496,7 @@ class NpmFailureTests(UpdateFixture):
         with (
             mock.patch("tempfile.TemporaryDirectory.cleanup", side_effect=PermissionError),
             self.assertRaisesRegex(
-                GuardError, "^The temporary preview folder could not be removed$"
+                GuardError, "미리보기 임시 폴더를 지우지 못했습니다"
             ),
         ):
             self.preview()
@@ -513,10 +513,10 @@ class NpmFailureTests(UpdateFixture):
         for found in cases:
             with self.subTest(found=found):
                 self.which.return_value = found
-                self.assert_error("not found on PATH")
+                self.assert_error("PATH에서")
         self.which.return_value = str(self.node)
         self.npm_js.unlink()
-        self.assert_error("npm-cli.js not found")
+        self.assert_error("npm-cli.js를 찾을 수 없습니다")
         self.assert_npm_not_run()
 
 

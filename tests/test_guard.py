@@ -431,11 +431,11 @@ class ProcessTests(Fixture):
     def test_answers_of_a_real_hook_process(self):
         self.assertIsNone(guard._answers(HOOK, 60, self.root))
         broken = [sys.executable, "-c", "import sys; sys.exit(1)"]
-        self.assertIn("exit 1", guard._answers(broken, 60, self.root))
+        self.assertIn("종료 코드 1", guard._answers(broken, 60, self.root))
         silent = [sys.executable, "-c", "pass"]  # never denies
-        self.assertIn("decision None", guard._answers(silent, 60, self.root))
+        self.assertIn("응답 None", guard._answers(silent, 60, self.root))
         missing = [str(self.root / "missing" / "python.exe"), "-I"]
-        self.assertIn("could not be run", guard._answers(missing, 60, self.root))
+        self.assertIn("자가 시험을 실행하지 못했습니다", guard._answers(missing, 60, self.root))
 
     def test_the_self_test_runs_only_its_own_handler_in_an_empty_folder(self):
         seen = []
@@ -658,7 +658,7 @@ class SettingsTests(Fixture):
         with mock.patch("depbee.guard.own_access_rules", return_value=True):
             code, _, err = self.cli("enable", str(self.settings))
         self.assertEqual((code, self.settings.read_bytes(), self.backups()), (2, original, []))
-        self.assertIn("access rules of its own", err)
+        self.assertIn("개별 Windows 접근 권한", err)
         self.assertEqual(self.leftovers(), [])
         inherited = "D:AI(A;ID;FA;;;SY)(A;OICIID;FA;;;BA)(A;ID;0x1301bf;;;S-1-5-21-1-2-3-1001)"
         self.assertFalse(guard.custom_access_list(inherited))
@@ -711,7 +711,7 @@ class SettingsTests(Fixture):
         with mock.patch("depbee.guard.shutil.copymode", side_effect=other_writer):
             code, _, err = self.cli("enable", str(self.settings))
         self.assertEqual(code, 2)
-        self.assertIn("changed while depbee edited it", err)
+        self.assertIn("편집 중에 원본이 변경", err)
         self.assertEqual(self.settings.read_bytes(), theirs)
         self.assertEqual((self.backups(), self.leftovers()), ([], []))
 
@@ -730,7 +730,7 @@ class SettingsTests(Fixture):
             code, out, err = self.cli("enable", str(self.settings))
         self.assertNotIn("저장 완료", out)
         self.assertEqual((code, self.settings.read_bytes(), self.backups()), (2, original, []))
-        self.assertIn("nothing was written", err)
+        self.assertIn("설정을 저장하지 않았습니다", err)
 
     def test_status_self_tests_its_own_handler_only(self):
         self.assertEqual(self.cli("status", str(self.settings))[0], 2)  # no file, no hook
@@ -837,7 +837,7 @@ class SettingsTests(Fixture):
         self.settings.symlink_to(self.root / "missing.json")
         code, _, err = self.cli("enable", str(self.settings))
         self.assertEqual(code, 2)
-        self.assertIn("target does not exist", err)
+        self.assertIn("링크의 대상이 없습니다", err)
         self.assertFalse((self.root / "missing.json").exists())
 
     def test_a_hard_linked_file_is_refused(self):
@@ -846,7 +846,7 @@ class SettingsTests(Fixture):
         os.link(self.settings, self.root / "other-name.json")
         code, _, err = self.cli("enable", str(self.settings))
         self.assertEqual((code, self.settings.read_bytes()), (2, original))
-        self.assertIn("hard link", err)
+        self.assertIn("하드 링크", err)
 
     def test_each_windows_retry_compares_the_file_again(self):
         self.write(self.settings, SETTINGS)
@@ -859,7 +859,7 @@ class SettingsTests(Fixture):
         with mock.patch("depbee.guard.os.replace", side_effect=busy_then_changed):
             code, _, err = self.cli("enable", str(self.settings))
         self.assertEqual((code, self.settings.read_bytes(), self.leftovers()), (2, theirs, []))
-        self.assertIn("changed while depbee edited it", err)
+        self.assertIn("편집 중에 원본이 변경", err)
         self.write(self.settings, SETTINGS)
         replace = os.replace
         calls = iter([PermissionError("in use")])
@@ -960,6 +960,24 @@ class InstallCheckedTests(ApplyFixture):
         self.assertEqual((apply["outcome"], apply["reason"]), ("refused", "known_malicious_hit"))
         self.assertEqual([hit["location"] for hit in apply["install_known"]["hits"]], locations)
         self.assertFalse(apply["npm_ci_started"])
+        self.assertEqual(self.calls, [])
+        self.assert_not_installed()
+        self.assertFalse(self.backups.exists())
+
+    def test_guard_ci_refuses_unverifiable_retained_identity_before_npm(self):
+        nested, _ = self.retain_two_locations(nested_source_version="1.9.0")
+        self.index_versions()
+        self.original["package-lock.json"] = self.head.read_bytes()
+        (self.upd / "package-lock.json").write_bytes(self.original["package-lock.json"])
+        self.verdict([PASS], 0)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main(["guard", "ci", str(self.upd), "--format", "json"]), 2)
+        result = json.loads(out.getvalue())
+        apply = result["apply"]
+        self.assertEqual(result["report"]["exit_code"], 0)
+        self.assertEqual((apply["reason"], apply["npm_ci_started"]), ("package_identity_unverified", False))
+        self.assertEqual(apply["install_known"]["failed"][0]["location"], nested)
         self.assertEqual(self.calls, [])
         self.assert_not_installed()
         self.assertFalse(self.backups.exists())
