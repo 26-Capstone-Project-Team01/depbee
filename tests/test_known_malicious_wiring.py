@@ -289,7 +289,8 @@ class ServiceTests(IndexMixin, MCPFixture):
                     self.assertEqual((code, out), (2, ""))
                     error = json.loads(err)
                     self.assertEqual(error["exit_code"], 2)
-                    self.assertIn("Known malicious index", error["error"])
+                    self.assertIn("manifest.json" if label == "missing" else "index_sha256",
+                                  error["error"])
                     self.assertEqual(self.backend.fetched, [])
         os.environ["DEPBEE_KNOWN_MALICIOUS_DIR"] = str(folder)  # a broken one from the variable
         code, out, err = self.run_cli("scan", str(self.project), "--base-lock", str(self.base),

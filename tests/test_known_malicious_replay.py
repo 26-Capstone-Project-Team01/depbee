@@ -57,12 +57,12 @@ class ReplayTests(unittest.TestCase):
     def run_script(self, text, sha256=None, index=None):
         path = self.tmp / "table.csv"
         path.write_bytes(text if isinstance(text, bytes) else text.encode())
-        env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
+        env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "PYTHONIOENCODING": "utf-8"}
         script = ROOT / "scripts" / "replay_known_malicious_table.py"
         return subprocess.run(
             [sys.executable, str(script), str(path), str(index or self.index),
              "--snapshot-sha256", sha256 or self.snapshot_sha256],
-            capture_output=True, text=True, env=env, timeout=120,
+            capture_output=True, encoding="utf-8", env=env, timeout=120,
         )  # fmt: skip
 
     def test_equal_table_passes_and_fewer_cases_are_partial(self):
