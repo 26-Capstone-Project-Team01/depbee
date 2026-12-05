@@ -327,6 +327,34 @@ class ResponseTests(MCPFixture):
                 self.assertIn(said, guidance)
         self.assertIn("null detectors.known_malicious means no index was connected", mcp.INSTRUCTIONS)
 
+    def test_guidance_leads_with_this_checks_outcome_version_and_reason(self):
+        # An agent once opened with the model and index provenance and the fixed notices before
+        # saying what passed or stopped and for which version. The wire stays one JSON block;
+        # only the guidance orders the answer.
+        lead, version, reason, provenance = (
+            mcp.INSTRUCTIONS.index(said)
+            for said in ("Answer the user in Korean", "exact NAME@VERSION", "the reason for that",
+                         "report.model_id")
+        )  # fmt: skip
+        self.assertLess(lead, version)
+        self.assertLess(version, reason)
+        self.assertLess(reason, provenance)
+        for said in ("report.exit_code", "after_version", "never a range or latest",
+                     "검사한 버전 없음, not a pass", "never as checked"):  # fmt: skip
+            self.assertIn(said, mcp.INSTRUCTIONS)
+        # 검사한 버전 없음 only for no or removed-only results; an incomplete result without
+        # after_version (a workspace link) keeps its unknown target, not its old version.
+        self.assertIn("Only a report with no results, or with removed results only, checked no "
+                      "version", mcp.INSTRUCTIONS)  # fmt: skip
+        self.assertIn("never name its before_version as the version checked", mcp.INSTRUCTIONS)
+        for description in (mcp.CHECK_DESCRIPTION, mcp.SCAN_DESCRIPTION):
+            self.assertLess(description.index("Lead the answer, in Korean, with the outcome"),
+                            description.index("report.model_id"))  # fmt: skip
+        # The response itself is unchanged: notices, package_data and the report, in that order.
+        self.mixed()
+        response = mcp.scan_lockfile(str(self.project), str(self.base), model_dir=Path("m"))
+        self.assertEqual(list(response), ["notices", "package_data", "report"])
+
     def test_errors_quoting_a_lockfile_get_a_cut_copy_and_the_cli_error_stays(self):
         # REV Sol round 1 major: a bad lock entry's location (a package path) is quoted in the
         # error; the CLI's error object stays whole, and package_data holds a cut copy.

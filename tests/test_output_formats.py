@@ -50,7 +50,7 @@ EXAMPLE_05_TEXT = (
     "  추출된 사실:\n"
     "    - 비교: 5.0.2 → 5.0.3 (같은 release line의 직전 stable)\n"
     "    - 추가·수정된 JS 파일 1개\n"
-    "  판단에 크게 작용한 특징 (+ 위험 쪽, - 정상 쪽):\n"
+    "  판단에 크게 작용한 특징 (로그 오즈 기여도, + 점수 상승, - 점수 하락):\n"
     "    - 설치 스크립트 추가 = 아니오 (-1.20)\n"
     "    - 이전 버전과의 배포 간격 = 2.0일 (-0.50)\n"
     "    + 추가·수정된 JS 파일 수 = 1 (+0.15)\n"
@@ -484,6 +484,43 @@ class AlternativeVersionTests(FormatFixture):
         for name in ("01-rule-only", "04-analysis-failed", "06-analyzer-not-configured"):
             report = json.loads((EXAMPLES / f"{name}.json").read_text("utf-8"))
             self.assertEqual(self.lines(report), ([], []))
+
+
+class SubjectLineTests(unittest.TestCase):
+    """A report of one change names it, package and old -> new, on the line under the verdict;
+    more changes add no such line (cli._subject). Markdown and JSON stay as they were."""
+
+    def example(self, name):
+        return json.loads((EXAMPLES / f"{name}.json").read_text("utf-8"))
+
+    def test_one_change_is_named_right_under_the_verdict(self):
+        report = self.example("05-detectors-not-configured")
+        report["results"] = report["results"][:1]  # demo-date-format 5.0.2 -> 5.0.3
+        lines = capture(_print_text, report).split("\n")
+        self.assertTrue(lines[0].startswith("depbee 검사 결과: "))
+        self.assertEqual(lines[1], "대상: demo-date-format 5.0.2 → 5.0.3")
+        self.assertNotIn("대상:", capture(_print_markdown, report))
+
+    def test_a_package_check_a_removal_and_hostile_names(self):
+        report = self.example("03-known-malicious-low-ml")  # a package check, compared 2.0.0
+        self.assertEqual(capture(_print_text, report).split("\n")[1],
+                         "대상: demo-config-loader 2.0.0 → 2.0.1")  # fmt: skip
+        report["results"][0]["compared_version"] = None
+        self.assertEqual(capture(_print_text, report).split("\n")[1],
+                         "대상: demo-config-loader 2.0.1")  # fmt: skip
+        removed = self.example("05-detectors-not-configured")
+        removed["results"] = removed["results"][1:]  # example-old-dep removed
+        self.assertEqual(capture(_print_text, removed).split("\n")[1],
+                         "대상: example-old-dep 1.0.0 → 삭제")  # fmt: skip
+        hostile = copy.deepcopy(removed)
+        hostile["results"][0]["package"] = "evil\x1b[2J‮name"
+        line = capture(_print_text, hostile).split("\n")[1]
+        self.assertTrue(line.isprintable(), line)
+        self.assertIn("\\u001b", line)
+
+    def test_more_changes_add_no_line(self):
+        text = capture(_print_text, self.example("05-detectors-not-configured"))
+        self.assertNotIn("대상:", text)
 
 
 def older(report):

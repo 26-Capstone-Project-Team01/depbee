@@ -166,7 +166,7 @@ class DashboardFixture(FormatFixture):
         # the form's value in it. A link to a place of the page it is on (the skip link, the
         # apply form) stays there.
         for target in re.findall(r'(?:href|action|src)="([^"]*)"', response.text):
-            if not re.fullmatch(r"#[a-z]+", target) and not target.startswith(
+            if not re.fullmatch(r"#[a-z][a-z0-9-]*", target) and not target.startswith(
                 "https://www.npmjs.com/package/"
             ):
                 self.assertRegex(target, r"\A/(?![/\\])")
@@ -513,8 +513,12 @@ class PageTests(DashboardFixture):
         # cli._alternative; the version in the identifiers' face, the words around it not.
         self.assertIn('<dd><span class="ident">2.0.0</span> (비교 기준 버전)</dd>', text)
         self.assertIn("<h4>추출된 사실</h4>", text)
-        self.assertIn("<h4>모델 설명:", text)
-        self.assertIn('<rect class="normal" width="100" height="8"/>', text)
+        # The explanation: its top features signed from the centre line, the largest one filling
+        # its half (app._shap), and the base value and the rest apart from the score.
+        self.assertIn("<h4>점수에 크게 작용한 특징 상위", text)
+        self.assertIn('<rect class="shap-fill" x="0.0" width="50.0" height="10"/>', text)
+        self.assertIn("<dt>모델 기준값(로그 오즈, 판정 기준 점수와 다름)</dt>", text)
+        self.assertIn("저장된 점수 0.040</dd>", text)  # the total stands for the stored score
 
     def test_order_null_scores_and_unfinished_items(self):
         report = self.cases()["mixed"]
@@ -662,10 +666,10 @@ class PageTests(DashboardFixture):
                  *(p for p in static.glob("*") if p.is_file())]  # fmt: skip
         self.assertEqual(sorted(p.name for p in files), [
             "app.js", "applied.html", "apply_lines.html", "base.html", "check.css",
-            "check.html", "confirm.html", "counts.html", "dep_split.html", "error.html", "foot.html", "help.html", "history.html", "inspector.html", "inventory.html", "model.html",
+            "check.html", "confirm.html", "counts.html", "dep_split.html", "error.html", "flow.html", "foot.html", "help.html", "history.html", "inspector.html", "inventory.html", "model.html",
             "overview.css", "overview.html", "preview.html", "project.html",
             "project_head.html", "projects.html", "report.html", "run.html", "scanned.html",
-            "score_history.html", "start.html", "style.css", "trail.html", "unregister.html",
+            "score_history.html", "shap.html", "start.html", "style.css", "trail.html", "unregister.html",
             "unregister_sheet.html", "updates.html", "workbench.css"])  # fmt: skip
         for path in files:
             self.assertIsNone(re.search(r"https?:|//", path.read_text("utf-8")), path.name)
@@ -3439,8 +3443,9 @@ class PreviewOpensTests(ScreenFixture):
                     r'<button [^>]*data-busy-label="([^"]+)"[^>]*>([^<]*)</button>', html):  # fmt: skip
                 self.assertEqual(self.ACTING.get(label), busy, (name, label))
                 found.setdefault(label, set()).add(name)
-            # Every other button is at once: the search, the theme, the question marks, and
-            # the buttons that ask for an update check, which open its confirmation.
+            # Every other button is at once: the search, the theme, the question marks, the
+            # replay of a finished trace (sends nothing), and the buttons that ask for an
+            # update check, which open its confirmation.
             for button in re.findall(r"<button (?![^>]*data-busy-label)[^>]*>.*?</button>", html):
                 label = re.sub(r"<[^>]+>", "", button)
                 if label in self.CHECKING:
@@ -3449,7 +3454,7 @@ class PreviewOpensTests(ScreenFixture):
                 if name == "manage" and label == "project 등록 해제":
                     self.assertIn(button, html.split('<dialog class="remove-modal"', 1)[1].split("</dialog>", 1)[0])
                     continue
-                self.assertRegex(button, r'>검색</button>|name="theme"|class="help"', name)
+                self.assertRegex(button, r'>검색</button>|name="theme"|class="help"|class="replay"', name)
             visible = unescape(re.sub(r"<[^>]+>", " ", html))
             for word in ("검사만", "후보 확인", "업데이트 확인", "패키지 확인", "후보 다시 확인",
                          "확인했습니다", "확인한 실행", "직접 입력", "미리보기 열기"):  # fmt: skip

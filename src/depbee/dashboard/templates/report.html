@@ -38,6 +38,13 @@
 {% for row in results %}
 <section class="result {{ row.status }}{% if row.known_hit %} known{% endif %}" id="r{{ row.position }}">
 <h3 class="result-title"><span class="verdict {{ row.cell }}">{% if row.status != "removed" %}<span class="cell {{ row.cell }}" aria-hidden="true"></span>{% endif %}{{ row.label }}</span> <span class="ident">{{ row.package }}</span> <span class="move">{% if row.status == "removed" %}{% if row.before is not none %}{{ row.before }} <span aria-hidden="true">→</span><span class="visually-hidden">에서</span> {% endif %}삭제{% elif not package_input and row.before is not none and row.after is not none %}{{ row.before }} <span aria-hidden="true">→</span><span class="visually-hidden">에서</span> {{ row.after }}{% elif row.version is not none %}{{ row.version }}{% else %}버전 기록 없음{% endif %}</span></h3>
+{# Quick read before the evidence: the question this result answers, the update gate's answer for it
+   alone (app._decision) with its mark and words, and why in one line. #}
+{% if not (answered is defined and answered and results|length == 1) %}<div class="quick {{ row.decision.cell }}">
+<p class="quick-q">질문: 이 변경을 반영해도 되나요?</p>
+<p class="quick-a"><span class="cell {{ row.decision.cell }}" aria-hidden="true"></span><strong>{{ row.decision.label }}</strong></p>
+<p class="quick-why">이유: {{ row.decision.why }}</p>
+</div>{% endif %}
 <div class="evidence">
 <div class="found">
 <p class="side">확인된 사실</p>
@@ -47,6 +54,7 @@
 {% if row.reason is not none %}<dt>이유</dt><dd>{{ row.reason }}</dd>{% endif %}
 {% if row.alternative is not none %}<dt>대안(안전 보증 아님)</dt><dd><span class="ident">{{ row.alternative[0] }}</span> ({{ row.alternative[1] }})</dd>{% endif %}
 {% if row.detail is not none %}<dt>상세</dt><dd>{{ row.detail }}</dd>{% endif %}
+{% if row.elapsed is not none %}<dt>분석 시간</dt><dd>{{ row.elapsed }}</dd>{% endif %}
 {% if row.npm is not none %}<dt>npm 페이지</dt><dd><a href="{{ row.npm }}" rel="noreferrer noopener">{{ row.npm }}</a></dd>{% endif %}
 </dl>
 {% if row.detectors %}
@@ -71,20 +79,12 @@
 <dt>ML 위험 점수</dt><dd>{{ row.score }}</dd>
 {# Always on the page as text: the stored value that the line above rounds or shortens. #}
 {% if row.score_raw is not none %}<dt>점수 원값</dt><dd>{{ row.score_raw }}</dd>{% endif %}
+{% if threshold is not none %}<dt>판정 기준 점수</dt><dd>{{ threshold|plain }}</dd>{% endif %}
 </dl>
 {% elif row.status == "removed" %}<p class="quiet">해당 없음(삭제)</p>
 {% else %}<p class="quiet">점수 없음</p>{% endif %}
 {% if row.score_raw is none and row.status != "removed" %}<p class="note">점수가 없는 것은 0점이 아닙니다.</p>{% endif %}
-{% if row.explanation or row.rest %}
-<h4>모델 설명: ML 위험 점수에 크게 작용한 특징(기여도 + 위험 쪽, - 정상 쪽)</h4>
-<table class="bars">
-{% for item in row.explanation %}
-<tr><td>{{ item.feature }} = {{ item.value }}</td><td>{{ item.contribution }}</td>
-<td><svg class="bar" viewBox="0 0 100 8" width="120" height="10" aria-hidden="true"><rect class="{{ 'risk' if item.risk else 'normal' }}" width="{{ item.width }}" height="8"/></svg></td></tr>
-{% endfor %}
-</table>
-{% if row.rest %}<p>{{ row.rest }}</p>{% endif %}
-{% endif %}
+{% with shap = row.shap %}{% include "shap.html" %}{% endwith %}
 </div>
 </div>
 </section>

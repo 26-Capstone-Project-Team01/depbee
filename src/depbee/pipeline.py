@@ -4,6 +4,7 @@ import copy
 import re
 from datetime import datetime
 
+from . import flow
 from .contracts import (
     SCHEMA_VERSION,
     Analyzer,
@@ -223,6 +224,7 @@ def scan(
         elif predictor is None:
             item["reason"] = "model_missing"
         else:
+            flow.begin("ml")  # only a change the model scores (flow: ml, then known)
             item.update(
                 compared_version=row.get("baseline_version"),
                 features=row["features"],
@@ -247,6 +249,8 @@ def scan(
                     status="incomplete", score=None, reason="inference_failed", detail=str(exc)
                 )
                 ml = "failed"
+        if known_malicious is not None and change["kind"] != "removed":
+            flow.begin("known")
         malicious = _known_malicious(known_malicious, change, list_problem)
         rule = _rules(rules, change, analyzer, row)
         if malicious["status"] == "hit":
@@ -268,6 +272,7 @@ def scan(
             rule_ml_agreement=AGREEMENT.get((rule["status"], ml), "undetermined"),
         )
         results.append(item)
+    _close_flow(results, predictor, known_malicious)
     incomplete = any(r["status"] == "incomplete" for r in results)
     flagged = any(r["status"] == "flagged" for r in results)
     exit_code = 2 if incomplete else 1 if flagged else 0
@@ -295,6 +300,26 @@ def scan(
         },
         "results": results,
     }
+
+
+def _close_flow(results: list[dict], predictor, detector) -> None:
+    """How the ML path and the index lookup ended over all changes (depbee.flow), then the
+    verdict starts: failed if one failed, done if one ran, else skipped. When only some of the
+    installed changes got a score or a lookup, the detail counts them."""
+    present = [row for row in results if row["status"] != "removed"]
+    for key, slot, absent in (("ml", "ml", "모델 없음" if predictor is None else None),
+                              ("known", "known_malicious", "색인 없음" if detector is None else None)):
+        statuses = [row[slot]["status"] for row in present]
+        ran = sum(status in ("hit", "not_hit") for status in statuses)
+        failed = statuses.count("failed")
+        counted = f"{len(present)}개 중 {ran}개 완료" + (f", {failed}개 실패" if failed else "")
+        if failed:
+            flow.mark(key, "failed", counted)
+        elif ran:
+            flow.mark(key, "done", counted if ran < len(present) else None)
+        else:
+            flow.mark(key, "skipped", absent or ("점수를 낼 변경 없음" if key == "ml" else "대조할 변경 없음"))
+    flow.begin("gate")
 
 
 # Locations an inventory keeps one by one, beyond its counts; the rest are only counted.

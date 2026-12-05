@@ -206,8 +206,17 @@ class ServiceTests(IndexMixin, MCPFixture):
         self.assertEqual(lines, [
             "::error file=project/package-lock.json,line=9::depbee: example@1.1.0 "
             "(node_modules/example): 기지 악성 기록 일치(MAL-EXAMPLE-0001)"])  # fmt: skip
-        self.assertTrue(summary.startswith("## depbee 검사 결과: 위험 판정 있음 (종료 코드 1)\n"))
-        self.assertIn("### depbee Actions 판정: 실패\n", summary)
+        # The gate's verdict and the matched item open the summary; the CLI Markdown of the same
+        # scan follows below it whole.
+        self.assertTrue(summary.startswith(
+            "### depbee Actions 판정: 실패\n\n- 검사 대상 버전 2개 중 검사를 끝낸 버전 2개. "
+            "결과: 실패 1, 경고 0, 통과 1\n- 실패: ` example@1.1.0 ` (위치 ` node_modules/example `): "
+            "기지 악성 기록 일치(` MAL-EXAMPLE-0001 `)\n"))  # fmt: skip
+        cli_markdown = (self.root / "listed" / "summary.md").read_text("utf-8")
+        self.assertTrue(
+            cli_markdown.startswith("## depbee 검사 결과: 위험 판정 있음 (종료 코드 1)\n")
+        )
+        self.assertTrue(summary.endswith("\n\n" + cli_markdown.rstrip("\n") + "\n"))
         self.assertIn("- 기지 악성 기록 일치 1개: 항상 실패\n", summary)
         self.assertIn("- ML 위험 점수 기준 이상 0개: 경고\n", summary)
         # The same change and scores against a list that names neither package: the gate passes,

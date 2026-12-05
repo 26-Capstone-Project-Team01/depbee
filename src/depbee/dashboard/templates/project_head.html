@@ -22,12 +22,18 @@
 {% if section == "packages" %}<input type="hidden" name="back" value="{{ kept }}{% if picked is not none %}item={{ picked.run_id }}.{{ picked.position }}{% endif %}">
 {% endif %}<button class="primary" type="submit" name="packages" value="">{{ "전체 업데이트 다시 검사(update)" if head.full else "전체 업데이트 검사(update)" }}</button>
 </form>
+<p class="head-hint" id="preview-hint">먼저 미리 검사합니다. 반영은 결과 화면에서 따로 고르며, 그 전까지 프로젝트 파일은 그대로입니다.</p>
+{# The two other checks: the lockfile's change against Git HEAD and the index-only match of every
+   installed version. Present and named as before, but quieter than the update preview. #}
+<div class="head-other" role="group" aria-labelledby="head-other-label">
+<span class="head-other-label" id="head-other-label">다른 검사</span>
 <form method="post" action="{{ url }}/scans">
-<input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" data-busy-label="lockfile 변경 검사 중…">lockfile 변경 검사(scan)</button>
+<input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" name="live" value="1" data-busy-label="lockfile 변경 검사 중…">lockfile 변경 검사(scan)</button>
 </form>
 <form method="post" action="{{ url }}/inventories">
 <input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" data-busy-label="lockfile 전체 버전 확인 중…">lockfile 전체 버전 기지 악성 확인</button>
 </form>
+</div>
 </div>
 {% endif %}
 </div>

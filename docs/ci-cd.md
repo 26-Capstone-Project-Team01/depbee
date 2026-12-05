@@ -130,10 +130,10 @@ action은 이 선택을 다음과 같이 고정한다. PR이나 runner에 남은
 | scan 보고서에 `model_id`나 `detectors.known_malicious.list_as_of`가 없음(없는 키, null, 비었거나 공백뿐인 문자열, 문자열이 아닌 값) | 실패, `::error` | 바꿀 수 없음 |
 | 입력 오류(Release 입력 일부만 지정·형식 오류, 기준 커밋 없음 포함), 모델·색인 sha256 불일치, depbee 설치 실패, 변경 수 초과, 보고서 없음·깨진 JSON·필요한 필드 없음 | 실패 | 바꿀 수 없음 |
 
-정적 규칙 적중(`rules.status`가 `hit`)은 이 표에 없다. 판정에 쓰지 않으므로 주석·실패를 만들지 않고 summary의 CLI Markdown에만 보인다. 규칙 판정 불가나 규칙 스캔 오류가 있는 항목은 기지 악성 일치가 있으면 위험이라 기지 악성 행대로 실패하고, 그렇지 않으면 보류라 보류 행대로 다룬다. 보류 이유는 ML 경로가 끝났으면 `detection_failed`이고, 이미 보류였으면 원래 이유 그대로다.
+정적 규칙 적중(`rules.status`가 `hit`)은 이 표에 없다. 판정에 쓰지 않으므로 주석·실패를 만들지 않는다. summary의 항목 줄에 "정적 규칙 적중(사람이 검토할 근거, 판정에 쓰지 않음)"으로 덧붙고, 그 아래 CLI Markdown에도 보인다. 규칙 판정 불가나 규칙 스캔 오류가 있는 항목은 기지 악성 일치가 있으면 위험이라 기지 악성 행대로 실패하고, 그렇지 않으면 보류라 보류 행대로 다룬다. 보류 이유는 ML 경로가 끝났으면 `detection_failed`이고, 이미 보류였으면 원래 이유 그대로다.
 보류는 검사를 끝내지 못한 항목이며 경고로 두더라도 통과로 바꾸지 않는다. summary와 주석은 "보류, 통과가 아님"으로 쓴다.
 모델이나 색인 없이 끝난 scan은 실패다. 모델이 없으면 모든 항목이 보류(경고)로만 남고 색인이 없으면 기지 악성 일치가 나올 수 없어, 그대로 두면 아무것도 검사하지 않은 실행이 성공으로 보이기 때문이다. 이 경우에도 항목별 주석과 개수는 그대로 나온다.
-`report` 입력으로 준 보고서(자기 검사)만 이 두 값 없이 판정한다. 그 summary에는 실제 검사 결과가 아니라는 줄이 붙는다.
+`report` 입력으로 준 보고서(자기 검사)만 이 두 값 없이 판정한다. 그 summary에는 판정 제목 바로 아래에 실제 검사 결과가 아니라는 줄이 붙는다.
 action은 scan이 쓴 보고서만 판정한다. scan 보고서는 depbee가 실행 폴더에 새로 쓰며(`--output`은 있는 파일을 덮어쓰지 않는다), PR checkout에 있는 `report.json`은 `report` 입력을 주지 않는 한 읽지 않는다.
 보고서를 만들지 못한 오류(CLI 입력 오류, 내장 자산의 해시 불일치, depbee가 연 색인의 manifest 불일치·형식 오류 등)는 `report.json`이 없으므로 판정 단계가 실패한다.
 기지 악성 대조의 한계: depbee는 lockfile 항목의 이름(`name` 필드나 위치)과 버전 문자열을 대조한다. PR이 만든 lockfile에서 이름을 바꾸거나 버전에 `+build`가 아닌 표기(앞자리 0 등)를 쓰면 그 항목은 일치 대신 분석 실패·대조 실패(보류)로 끝나 기본 판정이 실패가 아니라 경고가 된다(조용히 통과하지는 않음). 엄격한 저장소는 `fail-on: incomplete`를 권장한다.
@@ -144,7 +144,7 @@ CLI 종료 코드 0/1/2의 의미는 그대로다.
 
 한 실행이 실제로 쓴 모델과 색인은 그 실행의 결과에서 확인한다. 값은 보고서의 원래 필드 그대로이고 action이 다시 계산하거나 고정 문구로 적지 않는다.
 
-- job summary의 "depbee Actions 판정" 절 첫 두 줄: `모델 ID(model_id)`와 `기지 악성 색인 기준 시점(detectors.known_malicious.list_as_of)`. 그 위 depbee CLI 요약에도 "모델"과 "기지 악성 목록 ... 기준 시점" 줄이 있다.
+- job summary의 "depbee Actions 판정" 절에서 항목 줄 다음의 두 줄: `모델 ID(model_id)`와 `기지 악성 색인 기준 시점(detectors.known_malicious.list_as_of)`. 그 아래 depbee CLI 요약에도 "모델"과 "기지 악성 목록 ... 기준 시점" 줄이 있다.
 - artifact `depbee-report`의 `report.json`: `model_id`, `threshold`, `detectors.known_malicious`(`source`, `list_as_of`, `list_sha256`), `provenance.model`(`model_sha256`, `manifest_sha256`), `provenance.feature_extractor`(분석기 커밋 등). 필드 정의는 [연결 규약](contracts.md)에 있다.
 - 기본 사용에서 이 값은 `uses:`로 고정한 커밋의 depbee에 든 모델과 색인의 것이다. 커밋마다 다를 수 있어 이 문서에는 값을 적지 않는다.
 - 색인은 기준 시점까지의 기록만 담는다. action은 실행 중에 색인을 갱신하지 않으므로 그 뒤에 알려진 악성 버전은 일치로 나오지 않는다. 더 새 색인은 `uses:`의 SHA를 그 색인을 담은 더 새 커밋으로 올리거나 Release 다섯 입력으로 준다.
@@ -153,8 +153,8 @@ CLI 종료 코드 0/1/2의 의미는 그대로다.
 
 - 주석은 기지 악성 일치·ML 기준 이상·보류 항목마다 하나이고, `package-lock.json`에서 그 항목의 `packages` 키(`"node_modules/@scope/name":`) 줄에 단다. 줄을 찾지 못하면 파일 단위 주석이다.
 - 주석 문구는 `depbee: <패키지>@<버전> (<위치>): <이유>`이다. 패키지 유래 문자열은 CLI와 같이 출력할 수 없는 문자를 `\uXXXX`로 바꾼 뒤 workflow 명령 규칙으로 이스케이프한다. 메시지는 `%`, `\r`, `\n`을, 속성값(`file`)은 여기에 `:`, `,`까지 `%XX`로 바꾼다(actions/toolkit `command.ts`의 escapeData·escapeProperty와 같은 규칙).
-- job summary(`GITHUB_STEP_SUMMARY`)에는 depbee CLI의 Markdown 출력(CLI의 Markdown 이스케이프 그대로)을 먼저 쓰고, 그 아래에 action 판정 절(모델 ID와 색인 기준 시점, 기지 악성·ML·보류 개수와 각각 실패인지 경고인지, 최상위 `exit_code`를 쓰지 않았다는 안내)을 붙인다. GitHub는 step 하나의 summary를 1 MiB로 제한한다.
-- 판정 절의 모델 ID와 색인 기준 시점은 CLI와 같은 규칙의 code span으로만 넣는다(제어 문자는 `\uXXXX`, 안에 있는 어떤 백틱 묶음보다 긴 백틱). 그래서 값에 든 HTML, 링크, 제목, 줄바꿈이 해석되지 않는다. 보고서에 없는 값은 지어내지 않고 "보고서에 없음"으로 적는다.
+- job summary(`GITHUB_STEP_SUMMARY`)는 action 판정 절로 시작한다. 순서는 판정 제목(`### depbee Actions 판정: 실패`·`경고`·`통과`, 바뀐 의존성이 없거나 모두 삭제면 `검사한 버전 없음 (통과)`), 자기 검사면 실제 검사 결과가 아니라는 줄, 모델 ID나 색인 기준 시점이 없어 실패했으면 그 이유, 검사 대상 버전 수와 그중 검사를 끝낸 수(보류는 끝내지 못한 대상으로 따로 셈)와 실패·경고·통과·삭제 수, 그리고 항목마다 `실패`·`경고`·`통과`·`삭제`, `<패키지>@<버전>`, 위치, 이유 한 줄(실패, 경고, 통과, 삭제 순, 최대 20개, 나머지는 개수만)이다. 이어서 모델 ID와 색인 기준 시점, 기지 악성·ML·보류 개수와 각각 실패인지 경고인지, 최상위 `exit_code`를 쓰지 않았다는 안내가 오고, 그 아래에 depbee CLI의 Markdown 출력(CLI의 Markdown 이스케이프 그대로)을 붙인다. GitHub는 step 하나의 summary를 1 MiB로 제한하므로 CLI Markdown은 512 KiB(UTF-8)를 넘으면 줄 경계에서 자르고 잘렸다는 안내와 "'통과'는 ... 보증이 아닙니다" 문장을 덧붙인다. 잘려도 전체 보고서는 artifact의 `report.json`에 그대로 있다. 주석, 종료 코드, 판정 규칙은 이 순서와 무관하게 위 표 그대로다.
+- 판정 절의 패키지 이름·버전·위치·기록 ID(`advisory_id`, 항목마다 최대 3개)·모르는 보류 이유 코드와 모델 ID·색인 기준 시점은 CLI와 같은 규칙의 code span으로만 넣고(제어 문자는 `\uXXXX`, 안에 있는 어떤 백틱 묶음보다 긴 백틱), 값 하나는 앞 256자까지만 보인다. 그래서 PR이 바꾼 lockfile의 이름에 든 HTML, 링크, 제목, 줄바꿈이 해석되지 않는다. 보고서에 없는 값은 지어내지 않고 "보고서에 없음"으로 적는다.
 - artifact `depbee-report`에는 `report.json` 하나가 들어 있다. 보고서가 없으면 업로드는 경고만 내고, 판정 단계가 실패한다.
 - artifact 이름이 고정이라 한 workflow run에서 이 action은 한 번만 쓸 수 있다(`actions/upload-artifact` v4 이후 같은 이름의 artifact는 실패). lockfile 여러 개나 matrix는 지원하지 않는다.
 

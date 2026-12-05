@@ -81,6 +81,13 @@ dialog.confirm-modal .confirm-check { max-width: none; }
   #check-progress:not(.landed) .bee-bob { animation: bee-bob 1.1s ease-in-out infinite alternate; }
   #check-progress:not(.landed) .wings { animation: bee-flap .13s linear infinite alternate; }
 }
+/* Under the stage diagram (flow.html) the count is a line, not a second picture. */
+.check-progress.compact { padding: .7rem 1.1rem; box-shadow: none; }
+.check-progress.compact .check-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem 1rem; }
+.check-progress.compact h2 { font-size: 1rem; }
+/* The big count is hidden from screen readers already; its words (.check-done) stay. */
+.check-progress.compact .check-count { display: none; }
+.check-progress.compact .check-done { color: var(--ink); font-weight: 700; }
 .check-steps { max-width: 46rem; margin: 0 0 1rem; padding-left: 1.5rem; color: var(--muted); }
 .check-steps li + li { margin-top: .3rem; }
 .check-steps li[aria-current] { color: var(--ink); }
