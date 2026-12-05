@@ -169,7 +169,7 @@ class ReplayTests(unittest.TestCase):
     def test_index_that_does_not_load_is_refused(self):
         done = self.run_script(table(*ROWS), index=self.tmp / "missing")
         self.assertEqual(done.returncode, 2)
-        self.assertIn("manifest cannot be read", done.stderr)
+        self.assertIn("manifest.json을 읽을 수 없습니다", done.stderr)
         self.assertEqual(done.stdout, "")
 
     def test_bad_tables_are_refused(self):

@@ -54,7 +54,7 @@ RESTORE_NOTICE = (
     "npm ci --ignore-scripts를 실행합니다."
 )
 # Ctrl+C during the install, after project files were replaced (apply_preview).
-INTERRUPTED = "The install was cancelled before npm ci finished; node_modules may be incomplete"
+INTERRUPTED = "npm ci가 끝나기 전에 설치를 취소했습니다. node_modules가 일부만 설치되었을 수 있습니다."
 INTERRUPTED_NOTICE = (
     "설치를 취소해 npm ci가 끝나지 않았습니다. 바꾼 파일은 그대로 두었고 node_modules는 일부만 "
     "설치된 상태일 수 있습니다. 바꾼 lockfile 그대로 설치를 마치려면 직접 "
@@ -64,11 +64,11 @@ INTERRUPTED_NOTICE = (
 # depbee guard ci (install_checked): changes analyzed per call, as for the MCP tools.
 GUARD_MAX_PACKAGES = 20
 GUARD_CHANGED = (
-    "package-lock.json or Git HEAD changed while depbee checked the project; nothing was "
-    "installed. Run depbee guard ci again"
+    "검사 중에 package-lock.json 또는 Git HEAD가 변경되어 설치하지 않았습니다. "
+    "변경 사항을 확인한 뒤 depbee guard ci를 다시 실행하세요."
 )
 GUARD_MISMATCH = (
-    "The check's report does not match the planned lockfile changes; nothing was installed"
+    "검사 보고서가 예정된 lockfile 변경과 일치하지 않아 설치하지 않았습니다."
 )
 # The environment variable of each asset folder (_sources), by its settings key, model first.
 ASSET_VARIABLES = {
@@ -106,7 +106,7 @@ def _known_index(directory: Path | None):
     key = "known_malicious_dir"
     source, folder = _sources(None, directory, (key,))[key]
     if source is None:
-        raise GuardError("No known malicious index is available")
+        raise GuardError("기지 악성 색인을 사용할 수 없습니다. depbee setup으로 색인 경로를 확인하세요.")
     return _load(key, source, folder)
 
 
@@ -588,7 +588,7 @@ def apply_update(
     here; the apply is apply_preview()'s.
     """
     if mode not in APPLY_MODES:
-        raise GuardError(f"Unknown apply mode: {mode!r}")
+        raise GuardError(f"지원하지 않는 반영 방식입니다: {mode!r}")
     result, new_package, new_lock = _preview(
         project, packages, model_dir=model_dir, progress=progress, cache_dir=cache_dir,
         no_cache=no_cache, known_malicious_dir=known_malicious_dir,
@@ -687,7 +687,7 @@ def apply_preview(
     error is a message without npm output or temporary paths.
     """
     if mode not in APPLY_MODES:
-        raise GuardError(f"Unknown apply mode: {mode!r}")
+        raise GuardError(f"지원하지 않는 반영 방식입니다: {mode!r}")
     preview, report = result["preview"], result["report"]
     blocked, required = update_gate(report)
     apply = {
@@ -725,17 +725,17 @@ def apply_preview(
         # The scan only marks what npm resolved outside the registry as incomplete, which a
         # confirmation lets through; npm ci would then fetch it.
         npm_cli.check_files(
-            new_package, new_lock, "the new package.json", "the new package-lock.json"
+            new_package, new_lock, "새 package.json", "새 package-lock.json"
         )
         if mode == "install":
             snapshot = parse_lock_entries(new_lock)
     except (GuardError, RecursionError) as exc:
-        return done("refused", "new_files_unsupported", str(exc))
+        return done("refused", "new_files_unsupported", error_message(exc))
     if mode == "install":
         try:
             install_known = _check_inventory(snapshot, known_malicious_dir)
         except (GuardError, OSError, ValueError, RecursionError) as exc:
-            return done("refused", "known_index_unavailable", str(exc))
+            return done("refused", "known_index_unavailable", error_message(exc))
         apply["install_known"] = install_known
         if install_known["hits"]:
             changes = {row["location"]: row for row in report["results"]}
@@ -758,9 +758,9 @@ def apply_preview(
             bundled = sum(in_bundle for _, in_bundle in missing)
             return done(
                 "refused", "integrity_missing",
-                f"{len(missing)} lockfile entries have no valid integrity to check: {shown}"
-                + (f"; {bundled} of them bundled (bundleDependencies), which depbee does not "
-                   "install: apply the lockfile only and install yourself" if bundled else ""),
+                f"lockfile 항목 {len(missing)}개에 유효한 integrity가 없습니다: {shown}"
+                + (f". 이 중 {bundled}개는 번들 의존성(bundleDependencies)입니다. "
+                   "lockfile만 반영하고 검토한 뒤 직접 설치하세요." if bundled else ""),
             )  # fmt: skip
     # The local index check can take time. Re-read the user's originals after it, before backup.
     if mode == "install" and os.path.lexists(project / ".npmrc"):
@@ -770,7 +770,7 @@ def apply_preview(
         if mode == "install":
             npm_cli.check_install_dir(project)
     except (GuardError, OSError, ValueError) as exc:
-        return done("refused", "project_unsupported", str(exc))
+        return done("refused", "project_unsupported", error_message(exc))
     if (_sha256(package_bytes), _sha256(lock_bytes)) != (
         preview["package_json_sha256"], preview["package_lock_sha256"],
     ):  # fmt: skip
@@ -785,8 +785,8 @@ def apply_preview(
     def before_ci() -> None:
         package, lock, _ = npm_cli.read_project(project)
         if (package, lock) != (new_package, new_lock) or os.path.lexists(project / ".npmrc"):
-            raise GuardError("package.json, package-lock.json or .npmrc changed after the "
-                             "check; npm ci was not started")
+            raise GuardError("검사 후 package.json, package-lock.json 또는 .npmrc가 바뀌어 "
+                             "npm ci를 시작하지 않았습니다.")
         npm_cli.check_install_dir(project)
         if ready is not None:
             ready()
@@ -795,17 +795,16 @@ def apply_preview(
         """Back up, replace and, given a scratch folder, install."""
         try:
             apply["backup"] = str(_backup(project, mode, package_bytes, lock_bytes, writes))
-        except (ImportError, RuntimeError, OSError, ValueError) as exc:
-            error = f"The backup could not be written ({type(exc).__name__})"
+        except (ImportError, RuntimeError, OSError, ValueError):
+            error = "원본 파일을 백업하지 못했습니다. 백업 폴더의 쓰기 권한과 여유 공간을 확인하세요."
             return done("failed", "backup_failed", error)
         try:
             _replace(project, writes, apply["files"])
-        except OSError as exc:
-            replaced = ", ".join(f["path"] for f in apply["files"]) or "none"
+        except OSError:
+            replaced = ", ".join(f["path"] for f in apply["files"]) or "없음"
             return done(
                 "failed", "write_failed",
-                f"The project files could not be replaced ({type(exc).__name__}); "
-                f"replaced before the error: {replaced}",
+                f"프로젝트 파일을 교체하지 못했습니다. 오류 전에 교체한 파일: {replaced}",
             )  # fmt: skip
         if scratch is None:
             return done("applied")
@@ -821,18 +820,18 @@ def apply_preview(
             if isinstance(exc, GuardError) and "depbee_install_" not in str(exc):
                 error = str(exc)  # npm_cli's own messages: no npm output
             else:
-                error = f"npm ci could not be run ({type(exc).__name__})"
+                error = "npm ci 실행을 완료하지 못했습니다. 설치 환경과 폴더 권한을 확인하세요."
             return done("failed", "install_failed", error)
         apply["npm_version"], apply["npm_ci_exit_code"] = version, code
         if code:
-            return done("failed", "install_failed", f"npm ci failed with exit code {code}")
+            return done("failed", "install_failed", f"npm ci가 종료 코드 {code}로 실패했습니다.")
         try:
             kept = [(project / "package.json").read_bytes(),
                     (project / "package-lock.json").read_bytes()] == [new_package, new_lock]  # fmt: skip
         except OSError:
             kept = False
         if not kept:
-            error = "npm ci changed package.json or package-lock.json"
+            error = "npm ci 실행 후 package.json 또는 package-lock.json이 검사한 파일과 일치하는지 확인할 수 없습니다."
             return done("failed", "lockfile_changed", error)
         return done("applied")
 
@@ -840,8 +839,8 @@ def apply_preview(
         return change(None)
     try:
         folder = tempfile.TemporaryDirectory(prefix="depbee_install_")
-    except OSError as exc:
-        error = f"The temporary install folder could not be created ({type(exc).__name__})"
+    except OSError:
+        error = "설치용 임시 폴더를 만들 수 없습니다. TMP와 TEMP의 경로, 쓰기 권한, 여유 공간을 확인하세요."
         return done("failed", "install_failed", error)
     try:
         # The missing --git and --globalconfig files must not be paths of the project: checked
@@ -855,7 +854,7 @@ def apply_preview(
         except OSError:
             if apply["outcome"] == "applied":
                 done(
-                    "failed", "install_failed", "The temporary install folder could not be removed"
+                    "failed", "install_failed", "설치용 임시 폴더를 지우지 못했습니다. 폴더 권한을 확인하세요."
                 )
 
 
@@ -897,26 +896,26 @@ def install_checked(
         entry = _entry_problem(lock_bytes)
         if entry:
             raise GuardError(
-                f"{entry}; depbee guard ci downloads and installs nothing for such a lockfile"
+                f"{entry}. 패키지를 내려받거나 설치하지 않았습니다."
             )
         shape = _tree_problem(package, lock_bytes)
         if shape:
             raise GuardError(
-                f"{shape}: npm installs that part of the tree from inside another package, not "
-                "from the lockfile's own tarball and digest that depbee guard ci checks. Nothing "
-                "was downloaded or installed; install such a project yourself after review"
+                f"{shape}. npm은 이 의존성을 다른 패키지 안에서 설치하므로 depbee guard ci가 "
+                "lockfile의 tarball과 해시로 확인할 수 없습니다. 패키지를 내려받거나 설치하지 "
+                "않았습니다. 검토한 뒤 직접 설치하세요."
             )
         if os.path.lexists(project / ".npmrc"):
             raise GuardError(
-                "The project has a .npmrc, which npm ci would read: depbee does not install "
-                "it. Review the .npmrc and install yourself"
+                "npm ci가 프로젝트의 .npmrc 설정을 읽으므로 설치하지 않았습니다. "
+                ".npmrc를 검토한 뒤 직접 설치하세요."
             )
         npm_cli.check_install_dir(project)
         missing = npm_cli.missing_integrity(lock_bytes)
         if missing:
             raise GuardError(
-                f"{len(missing)} lockfile entries have no valid integrity to check (first: "
-                f"{missing[0][0]}); depbee does not install them"
+                f"lockfile 항목 {len(missing)}개에 유효한 integrity가 없어 설치하지 않았습니다. "
+                f"첫 번째 위치: {missing[0][0]}"
             )
         sums = (_sha256(package_bytes), _sha256(lock_bytes))
         plan = plan_project(project)
@@ -926,8 +925,8 @@ def install_checked(
         def limit(index: int, total: int, change: dict) -> None:
             if total > GUARD_MAX_PACKAGES:
                 raise GuardError(
-                    f"{total} changed packages to analyze; depbee guard ci analyzes at most "
-                    f"{GUARD_MAX_PACKAGES}. Nothing was installed"
+                    f"변경된 패키지 {total}개가 depbee guard ci의 분석 한도({GUARD_MAX_PACKAGES}개)를 "
+                    "초과하여 설치하지 않았습니다."
                 )
             if progress:
                 progress(index, total, change)
@@ -952,12 +951,11 @@ def install_checked(
         def ready() -> None:
             if plan_project(project)["request_id"] != plan["request_id"]:
                 raise GuardError(
-                    "package.json, package-lock.json, .npmrc or Git HEAD changed after the "
-                    "check; npm ci was not started"
+                    "검사 후 package.json, package-lock.json, .npmrc 또는 Git HEAD가 바뀌어 "
+                    "npm ci를 시작하지 않았습니다."
                 )
             if os.path.realpath(project) != str(project):
-                raise GuardError("The project folder's path now leads through a link; npm ci was "
-                                 "not started")  # fmt: skip
+                raise GuardError("프로젝트 폴더 경로에 링크가 생겨 npm ci를 시작하지 않았습니다.")  # fmt: skip
             started.append(True)  # nothing below stops npm ci from starting
             flow.begin("gate", "검사한 파일로 npm ci 실행 준비")
 
@@ -984,9 +982,9 @@ def _entry_problem(lock_bytes: bytes) -> str | None:
         name = entry.get("name", location.rpartition("node_modules/")[2])
         version = entry.get("version")
         if not isinstance(name, str) or len(name) > 214 or not PACKAGE_NAME.fullmatch(name):
-            return f"The lockfile entry {location} has no valid package name"
+            return f"lockfile의 {location} 항목에 유효한 패키지 이름이 없습니다"
         if not isinstance(version, str) or not EXACT_VERSION.fullmatch(version):
-            return f"The lockfile entry {location} has no valid version"
+            return f"lockfile의 {location} 항목에 유효한 버전이 없습니다"
     return None
 
 
@@ -999,17 +997,17 @@ def _tree_problem(package: dict, lock_bytes: bytes) -> str | None:
     bundles = ("bundleDependencies", "bundledDependencies")
     for field in bundles:
         if package.get(field):
-            return f"package.json has {field}"
+            return f"package.json에 {field} 설정이 있습니다"
     lock, _ = parse_json(lock_bytes, "package-lock.json")  # read_project() checked its shape
     for location, entry in lock["packages"].items():
-        where = location or "the lockfile's root entry"
+        where = location or "lockfile의 최상위 항목"
         if entry.get("hasShrinkwrap"):
-            return f"{where} has its own npm-shrinkwrap.json (hasShrinkwrap)"
+            return f"{where}에 별도 npm-shrinkwrap.json이 있습니다(hasShrinkwrap)"
         if entry.get("inBundle"):
-            return f"{where} is bundled inside another package (inBundle)"
+            return f"{where}가 다른 패키지 안에 포함되어 있습니다(inBundle)"
         for field in bundles:
             if entry.get(field):
-                return f"{where} has {field}"
+                return f"{where}에 {field} 설정이 있습니다"
     return None
 
 
@@ -1072,8 +1070,8 @@ def _install_lock(project: Path):
         folder = Path(os.path.abspath(history.db_path())).parent / "locks"
         folder.mkdir(parents=True, exist_ok=True)
         stream = open(folder / f"install-{key.hexdigest()[:32]}.lock", "a+b")  # noqa: SIM115
-    except (OSError, RuntimeError) as exc:
-        raise GuardError(f"The install lock could not be opened ({type(exc).__name__})") from None
+    except (OSError, RuntimeError):
+        raise GuardError("설치 잠금 파일을 열 수 없습니다. 이력 폴더의 경로와 쓰기 권한을 확인하세요.") from None
     locked = False
     try:
         try:
@@ -1089,8 +1087,8 @@ def _install_lock(project: Path):
             locked = True
         except OSError:
             raise GuardError(
-                "Another depbee guard ci is checking or installing this project; nothing was "
-                "installed. Run it again when that one has ended"
+                "다른 depbee guard ci가 이 프로젝트를 검사하거나 설치하고 있습니다. "
+                "해당 명령이 끝난 뒤 다시 실행하세요."
             ) from None
         yield
     finally:

@@ -227,7 +227,9 @@ class GateTests(ApplyFixture):
                                   known_malicious_dir=directory)
             self.assertEqual((apply["outcome"], apply["reason"], apply["blocked"]),
                              ("refused", "known_index_unavailable", []))
-            self.assertTrue(apply["error"])
+            self.assertIn("기지 악성 색인", apply["error"])
+            if directory is not None:
+                self.assertIn(str(directory / "manifest.json"), apply["error"])
             self.assertNotIn("install_known", apply)
             self.assert_unchanged()
             self.assertEqual(self.ci_calls, [])
@@ -528,7 +530,7 @@ class BackupAndWriteTests(ApplyFixture):
 
         self.npm_update = update
         real = os.replace
-        for fail_at, replaced in ((1, "none"), (2, "package-lock.json")):
+        for fail_at, replaced in ((1, "없음"), (2, "package-lock.json")):
             with self.subTest(fail_at=fail_at):
 
                 def replace(src, dst, calls=[], fail_at=fail_at):  # noqa: B006 - one list per case
@@ -540,7 +542,7 @@ class BackupAndWriteTests(ApplyFixture):
                 with mock.patch("depbee.service.os.replace", replace):
                     apply = self.apply()["apply"]
                 self.assertEqual((apply["outcome"], apply["reason"]), ("failed", "write_failed"))
-                self.assertTrue(apply["error"].endswith(f"replaced before the error: {replaced}"))
+                self.assertTrue(apply["error"].endswith(f"오류 전에 교체한 파일: {replaced}"))
                 self.assertNotIn(".depbee", apply["error"])
                 self.assertEqual((self.upd / "package.json").read_bytes(),
                                  self.original["package.json"])  # fmt: skip
@@ -573,7 +575,7 @@ class InstallTests(ApplyFixture):
                 self.run.side_effect = edit_at_version
                 apply = self.apply("install")["apply"]
                 self.assertEqual((apply["outcome"], apply["reason"]), ("failed", "install_failed"))
-                self.assertIn("npm ci was not started", apply["error"])
+                self.assertIn("npm ci를 시작하지 않았습니다", apply["error"])
                 self.assertEqual(self.ci_calls, [])
                 self.assertTrue((self.upd / name).read_bytes().endswith(b"\n"))
                 self.assertEqual((Path(apply["backup"]) / name).read_bytes(), self.original[name])
@@ -624,11 +626,11 @@ class InstallTests(ApplyFixture):
 
         cases = {
             "exit code": (lambda project: (1, ERROR_SECRET, ERROR_SECRET),
-                          "npm ci failed with exit code 1"),
+                          "npm ci가 종료 코드 1로 실패했습니다."),
             "timeout": (timeout, "npm did not finish within 600 seconds"),
-            "lockfile changed": (rewrite, "npm ci changed package.json or package-lock.json"),
+            "lockfile changed": (rewrite, "npm ci 실행 후 package.json 또는 package-lock.json이 검사한 파일과 일치하는지 확인할 수 없습니다."),
             "package.json changed": (rewrite_package,
-                                     "npm ci changed package.json or package-lock.json"),
+                                     "npm ci 실행 후 package.json 또는 package-lock.json이 검사한 파일과 일치하는지 확인할 수 없습니다."),
         }  # fmt: skip
         for case, (ci, message) in cases.items():
             with self.subTest(case):
@@ -688,7 +690,7 @@ class InstallTests(ApplyFixture):
                 entry["integrity"] = char + entry["integrity"]
                 self.assert_install_refused_lockfile_applied(
                     lock,
-                    "1 lockfile entries have no valid integrity to check: node_modules/example",
+                    "lockfile 항목 1개에 유효한 integrity가 없습니다: node_modules/example",
                 )
 
     def npm_writes(self, lock):
@@ -737,12 +739,12 @@ class InstallTests(ApplyFixture):
                     entry["integrity"] = value
                 self.assert_install_refused_lockfile_applied(
                     lock,
-                    "1 lockfile entries have no valid integrity to check: node_modules/example",
+                    "lockfile 항목 1개에 유효한 integrity가 없습니다: node_modules/example",
                 )
 
     def test_install_refuses_bundled_entries_root_and_nested(self):
-        bundled = ("; 1 of them bundled (bundleDependencies), which depbee does not install: "
-                   "apply the lockfile only and install yourself")  # fmt: skip
+        bundled = (". 이 중 1개는 번들 의존성(bundleDependencies)입니다. "
+                   "lockfile만 반영하고 검토한 뒤 직접 설치하세요.")  # fmt: skip
         # Root bundleDependencies: npm installs it on its own (arborist node.js 565-570).
         package = {**self.package, "bundleDependencies": ["example"]}
         self.write(self.upd / "package.json", package)
@@ -751,7 +753,7 @@ class InstallTests(ApplyFixture):
         lock["packages"]["node_modules/example"] = {"version": "1.1.0", "inBundle": True}
         self.assert_install_refused_lockfile_applied(
             lock,
-            "1 lockfile entries have no valid integrity to check: node_modules/example" + bundled,
+            "lockfile 항목 1개에 유효한 integrity가 없습니다: node_modules/example" + bundled,
         )
         # Inside a dependency, even with the parent's valid integrity.
         lock = json.loads(self.head.read_text(encoding="utf-8"))
@@ -760,7 +762,7 @@ class InstallTests(ApplyFixture):
         }  # fmt: skip
         self.assert_install_refused_lockfile_applied(
             lock,
-            "1 lockfile entries have no valid integrity to check: "
+            "lockfile 항목 1개에 유효한 integrity가 없습니다: "
             "node_modules/example/node_modules/inner" + bundled,
         )
 
@@ -796,7 +798,7 @@ class InstallTests(ApplyFixture):
         self.assertEqual(len(names), 3 if os.name == "nt" else 2, "the link case did not run")
 
     def test_clean_install_needs_absolute_folders(self):
-        with self.assertRaisesRegex(GuardError, "absolute"):
+        with self.assertRaisesRegex(GuardError, "절대 경로"):
             service.npm_cli.clean_install(Path("relative"), self.root)
 
     def npm_in_project(self):

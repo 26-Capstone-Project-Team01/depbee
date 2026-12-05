@@ -884,9 +884,9 @@ def _detector_lines(
     if _unchecked(row, "rules", report):
         lines.append((f"규칙: {NOT_CHECKED}", []))
     elif rules and rules.get("reason") != "detector_not_configured":
-        checks = []
+        checks, failures = [], []
         for check in rules["checks"]:
-            if hits_only and check["status"] != "hit":
+            if hits_only and check["status"] not in ("hit", "failed"):
                 if check["status"] != "not_hit":
                     status = label(RULE_STATUS_LABELS, check["status"])
                     if check["detail"]:
@@ -903,8 +903,13 @@ def _detector_lines(
                 text += ", 위치: " + ", ".join(esc(place) for place in places)
             if check["detail"]:
                 text += f", 상세: {esc(check['detail'])}"
-            checks.append(text)
+            if hits_only and check["status"] == "failed":
+                failures.append(text)
+            else:
+                checks.append(text)
         lines.append((f"규칙: {_slot(rules, RULE_STATUS_LABELS, esc, label)}", checks))
+        if failures:
+            lines.append(("판정하지 못한 규칙:", failures))
         if "rule_ml_agreement" in row:
             agreement = label(AGREEMENT_LABELS, row["rule_ml_agreement"])
             lines.append((f"규칙/ML: {agreement}. 판정에 쓰지 않는 표시입니다.", []))

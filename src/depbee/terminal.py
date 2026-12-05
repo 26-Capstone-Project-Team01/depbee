@@ -361,14 +361,29 @@ class FlowLine:
             short = short[:-1]
         self.tag = f"{short}{'...' if short != name else ''}#{suffix}"
         self.started = False
+        self.active: tuple[str, int | None] | None = None
 
     def __call__(self, flow) -> None:
         if flow.event is None:
             return
         key, state, detail = flow.event
-        label = FLOW_LABELS[key]
-        parts = [f"{label} {FLOW_STATE_WORDS[state]}", f"[{self.tag}]"]
         target = flow.target()
+        index = target["index"] if key in PACKAGE_KEYS and target else None
+        stage = (key, index)
+        word = FLOW_STATE_WORDS[state]
+        if state == "active":
+            if self.active == stage and detail is None:
+                return
+            self.active = stage
+        elif self.active == stage:
+            self.active = None
+        elif state == "done":
+            # Child and pipeline results arrive in batches after later stages have started.
+            if not detail:
+                return
+            word = "결과"
+        label = "레지스트리 메타데이터 조회" if key == "fetch" and target is None else FLOW_LABELS[key]
+        parts = [f"{label} {word}", f"[{self.tag}]"]
         if key in PACKAGE_KEYS and target:
             before, after = target["before_version"], target["after_version"]
             versions = self.clean(after if before is None else f"{before} -> {after}")

@@ -1113,7 +1113,7 @@ class InstallCheckedTests(ApplyFixture):
                 self.at_version = change
                 apply = install_checked(self.upd)["apply"]
                 self.assertEqual((apply["outcome"], apply["reason"]), ("failed", "install_failed"))
-                self.assertIn("npm ci was not started", apply["error"])
+                self.assertIn("npm ci를 시작하지 않았습니다", apply["error"])
                 self.assertEqual(self.ci_calls, [])
                 (self.upd / "package-lock.json").write_bytes(self.original["package-lock.json"])
                 with contextlib.suppress(FileNotFoundError):
@@ -1133,11 +1133,17 @@ class InstallCheckedTests(ApplyFixture):
             "workspaces": lambda: (self.upd / "package.json").write_text(
                 '{"name": "app", "workspaces": ["a"]}', "utf-8"),
         }  # fmt: skip
+        messages = {
+            ".npmrc": ".npmrc를 검토한 뒤 직접 설치하세요",
+            "node_modules file": "node_modules가 프로젝트 내부의 일반 폴더여야",
+            "workspaces": "workspaces 프로젝트는 업데이트할 수 없습니다",
+        }
         for case, make in cases.items():
             with self.subTest(case):
                 make()
-                with self.assertRaises(GuardError):
+                with self.assertRaises(GuardError) as caught:
                     install_checked(self.upd)
+                self.assertIn(messages[case], str(caught.exception))
                 self.assertEqual(self.ci_calls, [])
                 for name in (".npmrc", "node_modules"):
                     with contextlib.suppress(FileNotFoundError):
@@ -1148,7 +1154,7 @@ class InstallCheckedTests(ApplyFixture):
         lock = json.loads(self.original["package-lock.json"])
         lock["packages"]["node_modules/example"].pop("integrity")
         (self.upd / "package-lock.json").write_text(json.dumps(lock), "utf-8")
-        with self.assertRaisesRegex(GuardError, "no valid integrity"):
+        with self.assertRaisesRegex(GuardError, "유효한 integrity가 없어"):
             install_checked(self.upd)
         (self.upd / "package-lock.json").write_bytes(self.original["package-lock.json"])
         with (
@@ -1167,7 +1173,7 @@ class InstallCheckedTests(ApplyFixture):
             raise AssertionError("analyzed")
 
         extractor.return_value.analyze.side_effect = analyze
-        with self.assertRaisesRegex(GuardError, f"at most {service.GUARD_MAX_PACKAGES}"):
+        with self.assertRaisesRegex(GuardError, rf"분석 한도\({service.GUARD_MAX_PACKAGES}개\)"):
             install_checked(self.upd)
         self.assertEqual(self.ci_calls, [])
 
@@ -1260,7 +1266,7 @@ class InstallCheckedTests(ApplyFixture):
         for case, make in cases.items():
             with self.subTest(case):
                 make()
-                with self.assertRaisesRegex(GuardError, "Nothing was downloaded or installed"):
+                with self.assertRaisesRegex(GuardError, "패키지를 내려받거나 설치하지 않았습니다"):
                     install_checked(self.upd)
                 constructor.assert_not_called()
                 self.assertEqual(self.ci_calls, [])
@@ -1319,7 +1325,7 @@ class InstallCheckedTests(ApplyFixture):
                              "no semantic version": {"version": "latest"}}.items():  # fmt: skip
             with self.subTest(case):
                 self.lock_entry(**fields)
-                with self.assertRaisesRegex(GuardError, "downloads and installs nothing"):
+                with self.assertRaisesRegex(GuardError, "패키지를 내려받거나 설치하지 않았습니다"):
                     install_checked(self.upd)
                 out, err = io.StringIO(), io.StringIO()
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -1347,7 +1353,7 @@ class InstallCheckedTests(ApplyFixture):
                 self.assertEqual((code, out.getvalue()), (2, ""))
                 error = json.loads(err.getvalue())
                 self.assertEqual((error["status"], error["exit_code"]), ("error", 2))
-                self.assertIn("no valid version", error["error"])
+                self.assertIn("유효한 버전이 없습니다", error["error"])
         constructor.assert_not_called()  # the neighbour is not analyzed or downloaded either
         self.assertEqual(self.ci_calls, [])
         self.refetch.assert_not_called()
@@ -1428,7 +1434,7 @@ class InstallCheckedTests(ApplyFixture):
     def test_a_second_guard_on_the_same_project_is_refused(self):
         self.verdict([PASS], 0)
         with service._install_lock(self.upd):
-            with self.assertRaisesRegex(GuardError, "Another depbee guard ci"):
+            with self.assertRaisesRegex(GuardError, "다른 depbee guard ci"):
                 install_checked(self.upd)
         self.assertEqual(self.ci_calls, [])
         self.assertEqual(install_checked(self.upd)["apply"]["outcome"], "applied")  # freed

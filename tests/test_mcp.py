@@ -1007,8 +1007,8 @@ class WithoutSDKTests(unittest.TestCase):
         done = subprocess.run(
             [sys.executable, "-m", "depbee", "mcp"], cwd=project, stdin=subprocess.DEVNULL,
             env={**os.environ, "PYTHONPATH": os.pathsep.join([src, str(self.site("2.3.0"))]),
-                 "PYTHONDONTWRITEBYTECODE": "1"},
-            capture_output=True, text=True, timeout=120,
+                 "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8"},
+            capture_output=True, encoding="utf-8", timeout=120,
         )  # fmt: skip
         error = self.error(done.returncode, done.stdout, done.stderr)
         self.assertIn("설치된 mcp 2.3.0", error)

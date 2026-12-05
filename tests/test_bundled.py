@@ -290,7 +290,7 @@ class ResolverTests(NativeAssets):
         os.environ["DEPBEE_MODEL_DIR"] = str(gone)
         self.assertIn("not-there", self.failed())
         os.environ.pop("DEPBEE_MODEL_DIR")
-        self.assertIn("Known malicious index manifest cannot be read",
+        self.assertIn("기지 악성 색인의 manifest.json을 읽을 수 없습니다",
                       self.failed("--known-malicious-dir", str(gone)))  # fmt: skip
         self.assertEqual(self.used(), ("synthetic-test-only", self.index_sha))  # still fine
 

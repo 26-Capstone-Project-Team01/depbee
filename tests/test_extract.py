@@ -595,7 +595,7 @@ class PackageCheckTests(Fixture):
         self.assertEqual(
             json.loads(err.splitlines()[-1])["error"], "npm 레지스트리에서 example의 메타데이터를 읽지 못했습니다. 연결을 확인하세요."
         )
-        self.assertIn("패키지 소스 확보 실패 [example@1.1.0#", err)
+        self.assertIn("레지스트리 메타데이터 조회 실패 [example@1.1.0#", err)
 
     def test_scores_threshold_and_registry_evidence(self):
         for signal, expected in ((0.2, 0), (0.5, 1), (0.9, 1)):
@@ -658,7 +658,8 @@ class PackageCheckTests(Fixture):
                 self.assertNotIn("lockfile에", out)
                 self.assertTrue(out.rstrip().endswith("패키지가 안전하다는 보증이 아닙니다."))
                 self.assertRegex(err, r"--- 패키지: example@1\.(1\.0|2\.0-beta\.1) ")
-                self.assertIn("패키지 소스 확보 중 [", err)
+                self.assertEqual(err.count("레지스트리 메타데이터 조회 중 ["), 1)
+                self.assertEqual(err.count("패키지 소스 확보 중 ["), int(label != "prerelease"))
                 self.assertIn("판정 완료", err)
 
     def test_json_output_file_and_no_overwrite(self):

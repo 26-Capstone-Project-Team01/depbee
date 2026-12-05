@@ -357,7 +357,7 @@ class PreviousVersionTests(Folder):
         file = self.folder / lifecycle.STATE
         file.write_text(json.dumps({**self.state, "token": "another-token"}), "utf-8")
         self.assertEqual(lifecycle.status(), ("unresponsive", None))  # the lock is still held
-        with self.assertRaisesRegex(GuardError, "did not take the stop request"):
+        with self.assertRaisesRegex(GuardError, "종료 요청에 응답하지 않았습니다"):
             lifecycle.stop()
         self.assertEqual(self.actions, [])
         self.assertTrue(file.exists())

@@ -254,12 +254,12 @@ class OrderTests(IndexMixin, MCPFixture):
         saved, _ = self.index(LISTED)
         config.save(self.root, None, saved)
         shutil.rmtree(saved)
-        with self.assertRaisesRegex(GuardError, "cannot be read"):
+        with self.assertRaisesRegex(GuardError, "manifest.json을 읽을 수 없습니다"):
             self.scan()
         code, out, err = self.cli("scan", str(self.project), "--base-lock", str(self.base),
                                   "--format", "json")  # fmt: skip
         self.assertEqual((code, out), (2, ""))
-        self.assertIn("Known malicious index manifest cannot be read", json.loads(err)["error"])
+        self.assertIn("기지 악성 색인의 manifest.json을 읽을 수 없습니다", json.loads(err)["error"])
 
     def test_settings_and_assets_in_a_project_or_beside_the_history_file_are_never_used(self):
         """A repository that brings its own config.json, model/ and index/ (a valid index, so

@@ -184,6 +184,21 @@ class AnalyzerFlowTests(Fixture):
         self.assertNotIn("ml", recorder.active)  # no model: never announced as running
         self.assertEqual(followed.view()[4]["detail"], "모델 없음")
 
+    def test_cli_stream_moves_forward_when_child_and_pipeline_return_batched_results(self):
+        stream = io.StringIO()
+        followed = flow.Flow(FlowLine(stream, str, "project", "project"))
+        followed.begin("lockfile", "설치 전 프로젝트 파일 확인")
+        followed.begin("lockfile")
+        backend = NotingBackend(self.doc, self.full)
+        self.scan(backend, followed, known_malicious=Index())
+        followed.finish()
+        stages = [line.partition(" [")[0] for line in stream.getvalue().splitlines()[1:]]
+        self.assertEqual(stages, [
+            "lockfile 변경 확인 중", "패키지 소스 확보 중", "특징 추출 중", "정적 규칙 검사 중",
+            "정적 규칙 검사 완료", "모델 점수 계산 중", "기지 악성 대조 중", "기지 악성 대조 완료",
+            "판정 중", "판정 완료",
+        ])
+
     def test_no_baseline_skips_the_package_stages(self):
         doc = packument({"1.1.0": "2026-01-03T00:00:00Z"})
         followed = flow.Flow()
@@ -217,11 +232,13 @@ class AnalyzerFlowTests(Fixture):
     def test_partial_feature_extraction_finishes_with_a_warning(self):
         backend = NotingBackend(self.doc, self.full)
         backend.features["_x1_error"] = "synthetic missing context"
-        followed = flow.Flow()
+        stream = io.StringIO()
+        followed = flow.Flow(FlowLine(stream, str, "project", "project"))
         self.scan(backend, followed)
         stage = followed.view()[2]
         self.assertEqual(stage["state"], "done")
         self.assertIn("코드 문맥(X1) 특징 추출 실패", stage["detail"])
+        self.assertRegex(stream.getvalue(), r"특징 추출 결과 [^\n]*코드 문맥\(X1\) 특징 추출 실패")
 
     def test_partial_rules_report_the_undetermined_count(self):
         checks = [convert(rule_id, "unknown" if i == 0 else "no_hit") for i, rule_id in enumerate(RULE_IDS)]

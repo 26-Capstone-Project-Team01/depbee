@@ -158,7 +158,7 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
                 stack.enter_context(patcher)
             self.assertEqual(self.check()["status"], "hit")
             # No index at all: nothing shipped in tests, none given or saved.
-            with self.assertRaisesRegex(GuardError, "No known malicious index"):
+            with self.assertRaisesRegex(GuardError, "기지 악성 색인을 사용할 수 없습니다"):
                 service.check_installed(self.project)
             (self.folder / "index.json").write_bytes(b"{}\n")
             with self.assertRaises(GuardError):

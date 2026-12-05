@@ -214,8 +214,10 @@ class EquivalenceTests(FormatFixture):
         else:
             self.assertTrue(any(line.startswith(f"  규칙: {slot_text(rules, RULE_STATUS_LABELS)}")
                                 for line in lines), lines)  # fmt: skip
-            self.assertEqual(sum(line.startswith("    - ") and "0.0.0-example" in line for line in lines),
-                             sum(check["status"] == "hit" for check in rules["checks"]))  # fmt: skip
+            for status in ("hit", "failed"):
+                prefix = f"    - {RULE_STATUS_LABELS[status]} "
+                self.assertEqual(sum(line.startswith(prefix) for line in lines),
+                                 sum(check["status"] == status for check in rules["checks"]))  # fmt: skip
         ml = item["ml"]["status"]
         if item["score"] is not None:
             self.assertIn(f"  ML 위험 점수: {item['score']:.3f} "
@@ -287,8 +289,7 @@ class EquivalenceTests(FormatFixture):
         self.assertIn("  규칙: 실패 (탐지기 입력을 얻지 못함)\n", text)
         self.assertIn("  ML 위험 점수: 없음(실패)\n", text)
         text = capture(_print_text, cases["rule hit and failed"])
-        self.assertIn("    - 실패, 상세: timeout\n", text)
-        self.assertNotIn("R2", text)
+        self.assertIn("  판정하지 못한 규칙:\n    - 실패 R2 0.0.0-example, 상세: timeout\n", text)
         self.assertIn("규칙/ML: 규칙만 적중(불일치). 판정에 쓰지 않는 표시입니다.", text)
         text = capture(_print_text, cases["not configured"])
         self.assertIn("기지 악성 목록: 연결 안 됨(미실행)\n규칙: 연결 안 됨(미실행)\n", text)
@@ -587,7 +588,7 @@ class RuleFailureCountTests(FormatFixture):
         # incomplete with detection_failed; the rule slot must not read as a plain hit.
         for signal in (0.1, 0.9):
             with self.subTest(signal=signal):
-                rules = Rules((rule("hit"), rule("failed", "R2", detail="timeout"),
+                rules = Rules((rule("hit"), rule("not_hit", "NO-MATCH"), rule("failed", "R2", detail="timeout"),
                                rule("failed", "R3", detail="timeout")))  # fmt: skip
                 report = self.scan_with(signal, known_malicious=KnownList(), rules=rules)
                 item = report["results"][0]
@@ -596,6 +597,12 @@ class RuleFailureCountTests(FormatFixture):
                 text, markdown = capture(_print_text, report), capture(_print_markdown, report)
                 self.assertIn("  이유: 연결된 탐지기 실패\n", text)
                 self.assertIn("  규칙: 적중, 실패 2개\n", text)
+                matched, failures = text.split("  판정하지 못한 규칙:\n")
+                self.assertIn("적중 EXAMPLE-RULE-0001", matched)
+                self.assertNotIn("R2", matched)
+                self.assertNotIn("NO-MATCH", text)
+                self.assertIn("실패 R3 0.0.0-example, 상세: timeout", failures)
+                self.assertIn("NO-MATCH", markdown)
                 self.assertIn("\n- 규칙: 적중, 실패 2개\n", markdown)
                 table = markdown.split("\n")
                 (row,) = [line for line in table if "` node_modules/example `" in line]

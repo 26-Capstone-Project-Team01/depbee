@@ -31,7 +31,7 @@ from .git import ChildNotStarted, _run, is_link
 
 TIMEOUT_SECONDS = 120
 # The start of the error when npm could not be started at all (_call): it never ran.
-NPM_NOT_STARTED = "Unable to run npm"
+NPM_NOT_STARTED = "npm을 시작할 수 없습니다"
 # npm ci downloads and unpacks every tarball of the tree, not only metadata as the preview does:
 # minutes for a large project on a slow link. It is the ceiling of one MCP call too.
 CI_TIMEOUT_SECONDS = 600
@@ -95,8 +95,8 @@ def check_install_dir(project: Path) -> None:
         return
     if is_link(mode) or not stat.S_ISDIR(mode.st_mode):
         raise GuardError(
-            "install needs node_modules to be a folder of the project itself, not a link or a "
-            "file: apply the lockfile only and install yourself"
+            "설치하려면 node_modules가 프로젝트 내부의 일반 폴더여야 합니다. 링크나 파일이면 "
+            "lockfile만 반영하고 검토한 뒤 직접 설치하세요."
         )
 
 
@@ -371,7 +371,7 @@ def clean_install(
     npm, env = _npm(), _environment()
     no_git, no_global = scratch / "no-git" / "git", scratch / "no-globalconfig" / "npmrc"
     if not (project.is_absolute() and scratch.is_absolute()) or os.path.lexists(no_git.parent):
-        raise GuardError("npm needs an absolute project and a new, absolute scratch folder")
+        raise GuardError("npm 설치에는 프로젝트의 절대 경로와 새 임시 폴더의 절대 경로가 필요합니다.")
     check_install_dir(project)
     # As in update_lock(), plus globalconfig: with a CLI prefix npm reads <prefix>/etc/npmrc as
     # the global config (@npmcli/config lib/index.js 296-312), here a file of the project.

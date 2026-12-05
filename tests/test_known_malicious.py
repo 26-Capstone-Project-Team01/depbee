@@ -273,10 +273,10 @@ class LoadTests(IndexDir, unittest.TestCase):
             load(self.dir)
 
     def test_missing_folder_or_file(self):
-        with self.assertRaisesRegex(GuardError, "manifest cannot be read"):
+        with self.assertRaisesRegex(GuardError, "manifest.json을 읽을 수 없습니다"):
             load(self.tmp / "none")
         (self.dir / "index.json").unlink()
-        self.assert_refused("cannot be read")
+        self.assert_refused("색인 파일을 읽을 수 없습니다")
 
     def test_hash_mismatch(self):
         (self.dir / "index.json").write_bytes(self.index_bytes.replace(b"1.0.1", b"1.0.3"))

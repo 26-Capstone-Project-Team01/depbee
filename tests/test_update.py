@@ -432,7 +432,7 @@ class NpmFailureTests(UpdateFixture):
             raise FileNotFoundError(2, "No such file or directory", str(ERROR_SECRET))
 
         self.npm_update = missing
-        self.assert_error("Unable to run npm: No such file or directory")
+        self.assert_error("npm을 시작할 수 없습니다: No such file or directory")
 
     def test_node_modules_created_is_an_error(self):
         def update(work):
