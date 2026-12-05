@@ -20,7 +20,7 @@
 <h2 id="packages-title">설치된 패키지</h2>
 {% if project.found and not problem %}
 <div class="kind-help">
-<button type="button" class="help" popovertarget="help-reading" aria-label="의존성 종류 설명" aria-describedby="help-reading"><span aria-hidden="true">?</span></button>
+<button type="button" class="help" popovertarget="help-reading" aria-label="의존성 종류 설명" aria-describedby="help-reading" popovertargetaction="show"><span aria-hidden="true">?</span></button>
 <div class="help-pop" id="help-reading" popover><p><strong>직접 의존성</strong> 프로젝트가 직접 선언한 이름으로 설치한 패키지입니다.</p><p><strong>간접 의존성</strong> 다른 패키지가 필요로 해서 설치한 패키지입니다.</p></div>
 </div>
 {% endif %}

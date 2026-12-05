@@ -329,7 +329,7 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
         self.write(self.head, {"lockfileVersion": 3, "packages": {"node_modules/other": reg("other")}})
         history.record_inventory(project_id, 0, self.check())
         overview = self.page("/")
-        self.assertIn("lockfile 전체 확인 기지 악성 일치 없음", overview)
+        self.assertIn("lockfile 설치 버전 기지 악성 일치 없음", overview)
         self.assertIn('aria-hidden="true">일치 없음</span>', overview)  # the rail's word
         self.assertIn("기록<span class=\"view-count\">1</span>", self.page(f"/projects/{project_id}"))
         # An older passing scan and a newer check that matched: never drawn as a pass.
@@ -338,19 +338,60 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
         self.write(self.head, installed())
         check = history.record_inventory(project_id, 0, self.check())
         overview = self.page("/")
-        self.assertIn("lockfile 전체 확인 기지 악성 일치", overview)
+        self.assertIn("lockfile 설치 버전 기지 악성 일치", overview)
         self.assertNotIn('<span class="verdict pass">', overview)
-        self.assertIn(f'href="/projects/{project_id}/history"', overview)
+        self.assertIn(f'href="/inventories/{check}"', test_dashboard.main_of(overview))
         self.assertIn('<span class="n-risk">기지 악성 3</span>', overview)  # the check's count
         self.assertIn("기록<span class=\"view-count\">3</span>", self.page(f"/projects/{project_id}"))
         manage = self.page("/?manage=1")
-        self.assertNotIn(f'href="/inventories/{check}"', manage)
+        self.assertNotIn(f'href="/inventories/{check}"', test_dashboard.main_of(manage))
         # The journal preserves the known-match count for later runs.
         history.record("scan", self.project, RiskWordsTests.two_risks(self))
         self.assertIn("위험 2건 중 기지 악성 1건", self.page(f"/projects/{project_id}/history"))
         # The check still stands over the newer run: only a newer check can clear it.
-        self.assertIn("lockfile 전체 확인 기지 악성 일치", self.page("/"))
+        self.assertIn("lockfile 설치 버전 기지 악성 일치", self.page("/"))
 
+    def test_installed_hit_and_later_incomplete_check_link_to_their_own_evidence(self):
+        project_id = history.register_project(self.project)
+        incomplete = {"status": "incomplete", "counts": {}}
+        legacy = history.record_inventory(project_id, 0, incomplete)
+        hit = self.check()
+        self.save_locks()
+        report = self.scan_with(0.1, known_malicious=KnownList())
+        self.assertEqual(report["status"], "passed")
+        run = history.record("update_preview", self.project, report,
+                             {**test_dashboard.PREVIEW, "installed_known": hit})
+        matched = history.get_run(run)["preview"]["installed_known_id"]
+        self.assertNotEqual(matched, run)
+
+        for rechecked in (False, True):
+            with self.subTest(rechecked=rechecked):
+                if rechecked:
+                    latest = history.record_inventory(project_id, 0, incomplete)
+                overview = self.page("/")
+                row = overview.split(f'id="overview-project-{project_id}"', 1)[1].split("</article>")[0]
+                rail = overview.split('<nav id="project-nav"', 1)[1].split("</nav>")[0]
+                self.assertIn("다음 업데이트 검사", row)
+                for surface in (rail, row):
+                    self.assertIn(f'href="/projects/{project_id}"', surface)
+                    hit_link = surface.split(f'href="/inventories/{matched}"', 1)[1].split("</a>")[0]
+                    self.assertIn("기지 악성 일치", hit_link)
+                    if rechecked:
+                        latest_link = surface.split(f'href="/inventories/{latest}"', 1)[1].split("</a>")[0]
+                        self.assertIn("대조하지 못함", latest_link)
+                self.assertIn("MAL-EXAMPLE-0101", self.page(f"/inventories/{matched}"))
+                if rechecked:
+                    self.assertIn("대조하지 못했습니다.", self.page(f"/inventories/{latest}"))
+
+        journal = test_dashboard.main_of(self.page(f"/projects/{project_id}/history"))
+        card = journal.split(f'class="journal-card" href="/runs/{run}"', 1)[1].split("</a>")[0]
+        for label in ("새로 들어오는 버전", "통과", "업데이트 전 lockfile", "기지 악성 일치 있음",
+                      "다음 업데이트 검사"):
+            self.assertIn(label, card)
+        self.assertNotIn(f'class="journal-card" href="/inventories/{matched}"', journal)
+        self.assertEqual(journal.count('class="journal-card"'), 3)
+        self.assertIn(f'class="journal-card" href="/inventories/{legacy}"', journal)
+        self.assertIn(f'href="/inventories/{matched}"', test_dashboard.main_of(self.page(f"/runs/{run}")))
 
     def test_a_match_stands_until_a_check_settles_it(self):
         """A recheck that could not look the matched location up (nothing to look up, some
@@ -375,7 +416,7 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
                 history.record_inventory(project_id, 0, summary)
                 overview = self.page("/")
                 self.assertNotIn('<span class="verdict pass">', overview)
-                self.assertIn("기지 악성 일치 미해소, 최근 확인", overview)
+                self.assertIn("기지 악성 일치 미해소", overview)
                 self.assertIn('<span class="n-risk">기지 악성 1</span>', overview)
         for packages in ({"node_modules/other": reg("other")}, {}):
             with self.subTest(settled=len(packages)):
@@ -397,7 +438,7 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
             "node_modules/linked": {"link": True}}})
         history.record_inventory(project_id, 0, self.check())
         overview = self.page("/")
-        self.assertIn("lockfile 전체 확인 확인할 수 있는 버전 없음", overview)
+        self.assertIn("lockfile 설치 버전 확인할 수 있는 버전 없음", overview)
         self.assertNotIn('<span class="verdict pass">', overview)
         # A newer run that found a risk is not hidden by a check of another scope either.
         self.save_locks()

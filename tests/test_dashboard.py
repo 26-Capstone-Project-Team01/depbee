@@ -166,7 +166,7 @@ class DashboardFixture(FormatFixture):
         # so never another host ("//host", or "/\\host" as a browser reads it), and never with
         # the form's value in it. A link to a place of the page it is on (the skip link, the
         # apply form) stays there.
-        for target in re.findall(r'(?:href|action|src)="([^"]*)"', response.text):
+        for target in re.findall(r'\s(?:href|action|formaction|src)="([^"]*)"', response.text):
             if not re.fullmatch(r"#[a-z][a-z0-9-]*", target) and not target.startswith(
                 "https://www.npmjs.com/package/"
             ):
@@ -2389,15 +2389,24 @@ class UpdateCheckTests(ScreenFixture):
         response = self.ended(self.started("example"))
         record = history.list_inventories(self.project_id)[0]
         self.assertEqual(record["status"], "incomplete")
+        self.assertEqual(history.get_inventory(record["id"])["summary"]["source"], "update_preview_failed")
         self.assertIn(f'/inventories/{record["id"]}', response.text)
         self.assertIn("현재 lockfile과 기지 악성 색인을 대조하지 못했습니다.", response.text)
         self.assertIn("확인 당시 lockfile과 기지 악성 색인을 대조하지 못했습니다.",
                       self.page(f'/inventories/{record["id"]}'))  # fmt: skip
-        journal = self.page(f"/projects/{self.project_id}/history")
+        detail = main_of(self.page(f'/inventories/{record["id"]}'))
+        self.assertIn("<h1>업데이트 검사 실패 전 lockfile 대조", detail)
+        legacy = history.record_inventory(self.project_id, 0, {"status": "incomplete", "counts": {}})
+        journal = main_of(self.page(f"/projects/{self.project_id}/history"))
         card = journal.split(f'href="/inventories/{record["id"]}"', 1)[1].split("</a></li>", 1)[0]
+        self.assertIn("업데이트 검사 실패 전 lockfile 대조", card)
+        self.assertNotIn("과거 lockfile 전체 확인", journal)
         self.assertIn("대조하지 못함", card)
         self.assertIn("대조한 위치 수를 확인할 수 없습니다.", card)
         self.assertNotIn("확인 못 함 0", card)
+        old_card = journal.split(f'href="/inventories/{legacy}"', 1)[1].split("</a></li>", 1)[0]
+        self.assertIn(f"lockfile 설치 버전 대조 #{legacy}", old_card)
+        self.assertNotIn("업데이트 검사 실패", old_card)
         self.assertEqual(history.count_runs(self.project_id), 0)
 
     def test_a_check_is_recorded_kept_in_memory_and_shown(self):
@@ -4009,6 +4018,33 @@ class EndToEndTests(ApplyFixture):
         # The views say that it was applied.
         self.assertIn("의 업데이트를", self.look(f"{self.views}/updates"))
         self.assertIn("<td>lockfile 반영</td>\n<td>반영함</td>", self.look(f"{self.views}/history"))
+
+    def test_applied_installed_hit_is_refreshed_only_by_the_next_update_check(self):
+        from test_known_malicious import record
+        from test_known_malicious_wiring import IndexMixin
+
+        index, _ = IndexMixin.index(self, [record("MAL-EXAMPLE-0001", "example", ["1.0.0"])])
+        with mock.patch.dict(os.environ, DEPBEE_KNOWN_MALICIOUS_DIR=str(index)):
+            preview = self.preview()
+            with mock.patch.object(service, "check_installed", wraps=service.check_installed) as check:
+                applied = self.send_apply(preview, mode="lockfile", confirm="yes")
+                self.assertIn("업데이트 반영: 반영함", applied.text)
+                self.assertIn("다음 업데이트 검사", main_of(self.look("/")))
+                self.assertIn("다음 업데이트 검사", main_of(self.look(f"{self.views}/history")))
+                hit = history.latest_inventories()[self.project_id]
+                self.assertEqual(hit["status"], "hit")
+                check.assert_not_called()
+                self.assertEqual(history.count_runs(self.project_id), 1)
+
+                page = self.client.post(f"{self.views}/previews", data={"csrf": CSRF, "packages": ""},
+                                        headers={"origin": BASE})
+                confirm_check(self, page.text)
+                check.assert_called_once()
+            latest = history.latest_inventories()[self.project_id]
+            self.assertGreater(latest["id"], hit["id"])
+            self.assertEqual(latest["status"], "not_hit")
+            self.assertNotIn("다음 업데이트 검사", main_of(self.look("/")))
+            self.assertIn("MAL-EXAMPLE-0001", main_of(self.look(f'/inventories/{hit["id"]}')))
 
     def test_a_named_preview_from_the_updates_view_to_an_install_without_scripts(self):
         # The names typed on the updates view: the same address, the form of that view.

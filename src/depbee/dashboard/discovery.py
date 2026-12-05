@@ -157,9 +157,13 @@ def refresh(projects: list[dict]) -> dict:
             location = f"node_modules/{name}"
             entry = entries.get(location)
             try:
-                if not _target(name, spec, entry, records.get(location, {})):
-                    unsupported += 1
-                    continue
+                supported = _target(name, spec, entry, records.get(location, {}))
+            except ValueError:  # malformed source URL in the installed entry
+                supported = False
+            if not supported:
+                unsupported += 1
+                continue
+            try:
                 key = (name, spec)
                 if key not in lookups:
                     remaining = deadline - time.monotonic()

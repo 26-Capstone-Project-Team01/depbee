@@ -164,6 +164,16 @@ class RegistryDiscoveryTests(test_dashboard.DashboardFixture):
             history.register_project(self.project)
             self.assertIn("아직 조회하지 않았습니다", self.page(self.address))
 
+    def test_malformed_installed_source_is_reported_without_a_registry_lookup(self):
+        self.files({"example": "^1"}, **{"node_modules/example": {
+            "version": "1.2.0", "resolved": "https://[invalid/example.tgz"}})
+        with mock.patch.object(self.discovery.bounded, "run") as fetch:
+            self.post()
+            result = self.page(self.address)
+        fetch.assert_not_called()
+        self.assertIn("선언 또는 설치 출처 미지원 1개", result)
+        self.assertNotIn("레지스트리 응답을 확인하지 못했습니다", result)
+
     def test_transport_only_reads_one_public_metadata_document(self):
         with mock.patch.object(self.discovery.http.client, "HTTPSConnection") as opened:
             client = opened.return_value

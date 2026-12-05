@@ -55,7 +55,13 @@
 {% set state = "unknown" if tab.cell == "none" and not tab.get("word") and (tab.runs or rail_unread is defined) else tab.cell %}
 {% set word = tab.get("word") or {"gone": "폴더 없음", "risk": "위험", "hold": "보류", "unknown": "알 수 없음", "none": "미검사", "pass": "통과"}[state] %}
 {% set said = (state == "risk" and risk) or (state == "hold" and hold) %}
-<li{% if tab.current %} class="here"{% endif %}><a class="tab" href="/projects/{{ tab.id }}" title="{{ tab.path }}"{% if tab.current %} aria-current="{{ "page" if section == "packages" else "true" }}"{% endif %}><span class="cell {{ tab.cell }}" aria-hidden="true"></span><span class="tab-name">{{ tab.name }}</span><span class="visually-hidden">, {{ tab.state }}</span><span class="tab-count">{% if not said %}<span class="n-{{ state }}" aria-hidden="true">{{ word }}</span>{% endif %}{% if risk %}{% if not said %} {% endif %}<span class="n-risk">{{ risk_word }} {{ risk }}</span>{% endif %}{% if hold %}{% if not said or risk %} {% endif %}<span class="n-hold">{{ hold_word }} {{ hold }}</span>{% endif %}</span></a></li>
+{% set check = tab.inventory if tab.source == "inventory" else none %}
+{% set later = check and check.evidence_id != check.id %}
+<li{% if tab.current %} class="here"{% endif %}><a class="tab" href="/projects/{{ tab.id }}" title="{{ tab.path }}"{% if tab.current %} aria-current="{{ "page" if section == "packages" else "true" }}"{% endif %}>
+{%- if check %}<span class="tab-name">{{ tab.name }}</span></a>
+<a class="tab" href="/inventories/{{ check.evidence_id }}"><span class="visually-hidden">{{ tab.name }}</span>{% endif -%}
+<span class="cell {{ tab.cell }}" aria-hidden="true"></span>{% if not check %}<span class="tab-name">{{ tab.name }}</span>{% endif %}<span class="visually-hidden">, {{ tab.state }}</span><span class="tab-count">{% if not said %}<span class="n-{{ state }}" aria-hidden="true">{{ word }}</span>{% endif %}{% if risk %}{% if not said %} {% endif %}<span class="n-risk">{{ risk_word }} {{ risk }}</span>{% endif %}{% if hold and not later %}{% if not said or risk %} {% endif %}<span class="n-hold">{{ hold_word }} {{ hold }}</span>{% endif %}</span></a>
+{% if later %}<a class="tab" href="/inventories/{{ check.id }}"><span class="visually-hidden">{{ tab.name }} </span>최근 대조 · {{ check.label }}{% if hold %} ({{ hold_word }} {{ hold }}){% endif %}</a>{% endif %}</li>
 {% endfor %}
 </ul>
 {% endif %}

@@ -148,6 +148,12 @@ RAIL_ORDER = ("gone", "risk", "hold", "unknown", "none", "pass")
 # The packages view's tabs (show): every entry, those with a current candidate, those no current
 # check covers, and those a check covered that have no candidate (_kind).
 SHOWS = ("all", "candidates", "unchecked", "none")
+INVENTORY_KIND = "lockfile 설치 버전"
+INVENTORY_TITLES = {
+    "update_preview": "업데이트 전 lockfile 대조",
+    "update_preview_failed": "업데이트 검사 실패 전 lockfile 대조",
+}
+SNAPSHOT_NOTE = "확인 당시 lockfile의 결과입니다. 반영 후 상태는 다음 업데이트 검사를 실행할 때 다시 확인합니다."
 # The overview's state of a project (_portfolio), in the order its chart lists them, what needs
 # a look first: the hexagon mark, the words, and whether the chart lists the state while no
 # project is in it. The first three are the stored status of the project's newest run.
@@ -159,8 +165,8 @@ STATES = {
     "stale": ("stale", "파일 바뀜", False),
     # The newest lockfile check (inventories) matched the known malicious index, whatever the
     # newest run says; and a project with such checks alone.
-    "known": ("risk", "lockfile 전체 확인 기지 악성 일치", False),
-    "inventory": ("none", "lockfile 전체 확인", False),
+    "known": ("risk", f"{INVENTORY_KIND} 기지 악성 일치", False),
+    "inventory": ("none", INVENTORY_KIND, False),
     # A pass of no incoming version (no change, or removals only): not drawn as a pass.
     "idle": ("none", NOTHING_INSPECTED, False),
     "gone": ("gone", "폴더 없음", False),
@@ -336,9 +342,7 @@ SCAN_NOT_RECORDED = (
 )
 APPLY_FAILED = "반영 중 예기치 않은 오류가 났습니다. 프로젝트 파일과 백업 폴더를 직접 확인하세요."
 LOCK_UNREADABLE = "package-lock.json을 읽을 수 없습니다(지원하지 않는 형식이거나 손상됨)."
-# The check of every installed version against the known malicious index (check_inventory).
-INVENTORY_KIND = "lockfile 전체 확인"
-# Its word in the rail, by status and mark (_inventory_mark): what a project with checks alone
+# The installed check's word in the rail, by status and mark (_inventory_mark): what a project with checks alone
 # says there instead of "미검사".
 INVENTORY_WORDS = {
     ("hit", "risk"): "기지 악성", ("incomplete", "hold"): "확인 못 함",
@@ -541,7 +545,7 @@ def build_app(
         query = urlencode(request.query_params.multi_items())
         back = request.url.path + (f"?{query}" if query else "")
         html = ENV.get_template(name).render(
-            safety_note=SAFETY_NOTE, csrf=csrf, tabs=tabs, section=section,
+            safety_note=SAFETY_NOTE, snapshot_note=SNAPSHOT_NOTE, csrf=csrf, tabs=tabs, section=section,
             project=next((tab for tab in tabs if tab["current"]), None), rail=_rail(tabs),
             attention=sum(tab["cell"] in RAIL_ORDER[:3] for tab in tabs),
             theme=theme.load(), theme_back=back if request.method == "GET" else None, **context,
@@ -887,6 +891,15 @@ def build_app(
         runs = history.list_runs(found["id"], with_peak=True)
         scores = history.list_run_scores(found["id"])
         recent = {score["id"]: score for score in scores}
+        installed = {}
+        inventories = []
+        for row in history.list_inventories(found["id"], include_integrated=True):
+            cell, label = _inventory_mark(row["status"], row["counts"])
+            if row["source"] == "update_preview":
+                installed[row["id"]] = {"cell": cell, "label": label}
+            else:
+                inventories.append({**row, "cell": cell, "label": label,
+                                    "title": INVENTORY_TITLES.get(row["source"], "lockfile 설치 버전 대조")})
         journal = {}
         for run in runs:
             stamp = _when(run["created_at"])
@@ -895,11 +908,9 @@ def build_app(
             journal.setdefault(day, []).append({
                 **_run_row(run), "time": stamp[11:] if dated else stamp,
                 "peak_score": run["peak_score"], "score_details": recent.get(run["id"]),
+                "installed": installed.get(run["installed_known_id"]),
             })
         applies = [_apply_row(row) for row in history.list_applies(found["id"])]
-        inventories = [{**row, **dict(zip(("cell", "label"),
-                                          _inventory_mark(row["status"], row["counts"]), strict=True))}
-                       for row in history.list_inventories(found["id"])]  # fmt: skip
         head = _head(found, *_dependencies(found["path"]), _update_state(found),
                      len(runs) + len(inventories))
         return page(request, "history.html", project=found, section="history", journal=journal,
@@ -1054,7 +1065,8 @@ def build_app(
                     # npm can fail after the local index already identified an installed version.
                     try:
                         job["inventory_id"] = history.record_inventory(
-                            job["project_id"], job["generation"], job["installed_known"]
+                            job["project_id"], job["generation"],
+                            {**job["installed_known"], "source": "update_preview_failed"},
                         )
                     except Exception:
                         job["inventory_id"] = None
@@ -1204,6 +1216,7 @@ def build_app(
             return _text(404, "저장된 확인 기록이 아닙니다.")
         return page(request, "inventory.html", project=_project(stored["project_id"]),
                     section="history", inventory_id=inventory_id, not_recorded=None,
+                    title=INVENTORY_TITLES.get(stored["source"], "lockfile 설치 버전 대조"),
                     **_inventory_view(stored["summary"]))  # fmt: skip
 
     def show_scan(request: Request) -> Response:
@@ -1489,7 +1502,7 @@ def _tabs(current: dict | None, recent: int = 1) -> list[dict]:
         elif unresolved:
             source, cell, word = "inventory", "risk", "기지 악성"
             state = (f"{INVENTORY_KIND} {check['label']}" if settled["id"] == check["id"]
-                     else f"{INVENTORY_KIND} 기지 악성 일치 미해소, 최근 확인 {check['label']}")  # fmt: skip
+                     else f"{INVENTORY_KIND} 기지 악성 일치 미해소")  # fmt: skip
         elif check is not None and (
             run is None
             or (_severity(check["cell"]), check["created_at"])
@@ -1498,6 +1511,9 @@ def _tabs(current: dict | None, recent: int = 1) -> list[dict]:
             source, cell, state = "inventory", check["cell"], f"{INVENTORY_KIND} {check['label']}"
             word = INVENTORY_WORDS.get((check["status"], check["cell"]), "알 수 없음")
         if source == "inventory":
+            evidence = settled if unresolved else check
+            check["evidence_id"] = evidence["id"]
+            check["evidence_at"] = evidence["created_at"]
             unchecked = check["counts"].get("unchecked", 0) + check["counts"].get("failed", 0)
             hits = settled["counts"].get("hit", 0) if unresolved else 0
             tally = (hits, unchecked, "기지 악성", "미확인")
@@ -1566,7 +1582,7 @@ def _portfolio(tabs: list[dict]) -> list[dict]:
 
     known: a known malicious match that no later check settled; inventory: the newest check is
     what the tab shows (_tabs), with its mark and words. at: when the shown state was
-    recorded, for those two the newest check's; inventory: the tab's."""
+    recorded, for a known match the matching check's; inventory: the tab's."""
     portfolio = []
     successes = history.latest_applies()
     for tab in tabs:
@@ -1589,7 +1605,7 @@ def _portfolio(tabs: list[dict]) -> list[dict]:
         cell, label, _ = STATES[state]
         if state in ("known", "inventory"):  # the tab's mark and words (_tabs)
             cell, label = tab["cell"], tab["state"]
-        at = check["created_at"] if state in ("known", "inventory") else run and run["created_at"]
+        at = check["evidence_at"] if state in ("known", "inventory") else run and run["created_at"]
         portfolio.append({**{key: tab[key] for key in ("id", "name", "path", "found")},
                           "state": state, "cell": cell, "label": label,
                           "run": run, "at": at, "inventory": check})  # fmt: skip
@@ -2436,7 +2452,8 @@ def _result(row: dict, report: dict) -> dict:
         "ml": {"headline": f"{ml_label} ({ML_DERIVED})" if derived else ml_label,
                "cell": {"hit": "risk", "not_hit": "pass", "failed": "hold"}.get(ml_status, "none")},
         "matched_rules": [
-            {**check, "help": RULE_HELP.get(check.get("rule_version"), {}).get(check["rule_id"])
+            {**check, "rule_id": check.get("rule_id") or "규칙 ID 기록 없음",
+             "help": RULE_HELP.get(check.get("rule_version"), {}).get(check.get("rule_id"))
              or next(iter(check.get("evidence") or []), None) or check.get("detail")
              or "이 규칙의 설명이 보고서에 없습니다."}
             for check in checks if check.get("status") == "hit"

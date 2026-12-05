@@ -761,7 +761,7 @@ def _detector_lines(row: dict, esc, label, report: dict) -> list[tuple[str, list
     elif rules and rules.get("reason") != "detector_not_configured":
         checks = []
         for check in rules["checks"]:
-            text = (f"{label(RULE_STATUS_LABELS, check['status'])} {esc(check['rule_id'])}"
+            text = (f"{label(RULE_STATUS_LABELS, check['status'])} {esc(check.get('rule_id') or '규칙 ID 기록 없음')}"
                     f" {esc(check['rule_version'])}")  # fmt: skip
             if check["evidence"]:
                 text += ", 근거: " + "; ".join(esc(evidence) for evidence in check["evidence"])

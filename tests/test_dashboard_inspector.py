@@ -411,6 +411,9 @@ class InspectorTests(test_dashboard.DashboardFixture):
         # Each slot is worded as the report words it (cli._detector_lines), and no more.
         self.assertEqual([check["rule_id"] for check in row["matched_rules"]], ["EXAMPLE-RULE-0001"])
         self.assertEqual(row["rule_failures"], ["timeout"])
+        del report["results"][0]["rules"]["checks"][0]["rule_id"]
+        run = self.record(report)
+        self.assertIn("<code>규칙 ID 기록 없음</code>", self.page(f"/runs/{run}"))
         # A detector that is not connected did not run, and one that an older report does not
         # have is unknown: neither is a "found nothing".
         report = self.scanned(0.1, known_malicious=KnownList())

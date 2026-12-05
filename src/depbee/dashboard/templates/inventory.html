@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% block title %}lockfile 전체 버전 기지 악성 확인 - depbee{% endblock %}
+{% block title %}{{ title }} - depbee{% endblock %}
 {# One check of every installed version against the known malicious index (app._inventory_view):
    its result, its counts by location, the list it used and how old that was, every match, and
    what was not checked and why. Only the index was asked: the scope line says so. #}
 {% block main %}
 {% with here = "기지 악성 확인" ~ (" #" ~ inventory_id if inventory_id is not none else "") %}{% include "trail.html" %}{% endwith %}
-<h1>lockfile 전체 버전 기지 악성 확인{% if inventory_id is not none %} #{{ inventory_id }}{% endif %}{% if checked_at %}, {{ checked_at|when }}{% endif %}</h1>
+<h1>{{ title }}{% if inventory_id is not none %} #{{ inventory_id }}{% endif %}{% if checked_at %}, {{ checked_at|when }}{% endif %}</h1>
 {% if not counts %}<p class="warning">확인 당시 lockfile과 기지 악성 색인을 대조하지 못했습니다.</p>
 {% else %}
 <div class="summary">
@@ -19,7 +19,7 @@
 </ul>
 </div>
 {% if not_recorded %}<p class="warning">{{ not_recorded }}</p>{% endif %}
-{% if hits %}<p class="warning risk"><strong>기지 악성 기록과 일치한 설치 위치 {{ counts.hit }}개(버전 {{ counts.hit_versions }}개).</strong> 확인 당시 lockfile에 있던 버전입니다.</p>
+{% if hits %}<p class="warning risk"><strong>기지 악성 기록과 일치한 설치 위치 {{ counts.hit }}개(버전 {{ counts.hit_versions }}개).</strong> {{ snapshot_note }}</p>
 {% elif outcome == "no_targets" %}<p class="note"><strong>확인할 수 있는 버전 없음:</strong> npm 공식 registry의 정확한 버전이 하나도 없어 색인과 대조하지 않았습니다. 일치 없음과 다릅니다.</p>
 {% elif outcome == "not_hit" %}<p class="note">색인 목록에 없다는 뜻이며 안전 보증이 아닙니다.{% if counts.unchecked %} 확인하지 못한 위치 {{ counts.unchecked }}개는 아래에 있습니다.{% endif %}</p>
 {% endif %}
@@ -63,6 +63,6 @@
 {% endif %}
 </section>
 {% endif %}
-{% if project is not none %}<p><a class="action" href="/projects/{{ project.id }}/history">이 프로젝트의 기록 보기</a></p>{% endif %}
 {% endif %}
+{% if project is not none %}<p><a class="action" href="/projects/{{ project.id }}/history">이 프로젝트의 기록 보기</a></p>{% endif %}
 {% endblock %}

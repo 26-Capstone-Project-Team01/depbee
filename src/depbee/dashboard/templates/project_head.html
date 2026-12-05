@@ -14,7 +14,7 @@
 </form>
 
 <form method="post" action="{{ url }}/scans">
-<input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" name="live" value="1" title="Git HEAD와 현재 package-lock.json 비교" data-busy-label="lockfile 변경 검사 중…">lockfile 변경 검사(scan)</button>
+<input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" name="live" value="1" aria-label="lockfile 변경 검사(scan), Git HEAD와 현재 package-lock.json 비교" title="Git HEAD와 현재 package-lock.json 비교" data-busy-label="lockfile 변경 검사 중…">lockfile 변경 검사(scan)</button>
 </form>
 </div>
 {% endif %}
