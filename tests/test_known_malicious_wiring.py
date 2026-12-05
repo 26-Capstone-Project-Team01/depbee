@@ -138,7 +138,7 @@ class ServiceTests(IndexMixin, MCPFixture):
         folder, sha = self.index(LISTED)
         self.scores["example"] = 0.1
         code, out, err = self.run_cli("scan", str(self.project), "--base-lock", str(self.base),
-                                      "--extract", "--model-dir", "m", "--known-malicious-dir",
+                                      "--model-dir", "m", "--known-malicious-dir",
                                       str(folder), "--format", "json")  # fmt: skip
         report = json.loads(out)
         (row,) = report["results"]
@@ -152,7 +152,7 @@ class ServiceTests(IndexMixin, MCPFixture):
                  "affected": "1.1.0"}]})  # fmt: skip
         other, _ = self.index(OTHER)
         code, out, _ = self.run_cli("scan", str(self.project), "--base-lock", str(self.base),
-                                    "--extract", "--model-dir", "m", "--known-malicious-dir",
+                                    "--model-dir", "m", "--known-malicious-dir",
                                     str(other), "--format", "json")  # fmt: skip
         (row,) = json.loads(out)["results"]
         self.assertEqual((code, row["status"], row["known_malicious"]["status"]),
@@ -180,7 +180,7 @@ class ServiceTests(IndexMixin, MCPFixture):
             # The workspace is the current folder and the lockfile input is relative to it.
             with contextlib.chdir(self.root):
                 code, text, err = self.run_cli(
-                    "scan", "project", "--base-lock", str(self.base), "--extract", "--model-dir",
+                    "scan", "project", "--base-lock", str(self.base), "--model-dir",
                     "m", "--known-malicious-dir", str(folder), "--format", "markdown", "--output",
                     str(report))  # fmt: skip
                 markdown.write_text(text, encoding="utf-8")
@@ -227,9 +227,10 @@ class ServiceTests(IndexMixin, MCPFixture):
         self.assertIn("### depbee Actions 판정: 통과\n", summary)
         self.assertIn("- 기지 악성 기록 일치 0개: 항상 실패\n", summary)
 
-    def test_scan_without_extract(self):
+    def test_known_only_scan_skips_extraction_model_and_registry(self):
         folder, sha = self.index(LISTED)
-        code, out, err = self.run_cli("scan", str(self.project), "--base-lock", str(self.base),
+        os.environ["DEPBEE_MODEL_DIR"] = str(self.root / "missing-model")
+        code, out, err = self.run_cli("scan", str(self.project), "--known-only", "--base-lock", str(self.base),
                                       "--known-malicious-dir", str(folder), "--format", "json")  # fmt: skip
         report = json.loads(out)
         (row,) = report["results"]
@@ -237,12 +238,16 @@ class ServiceTests(IndexMixin, MCPFixture):
         self.assertEqual((code, row["status"], row["reason"], row["known_malicious"]["status"]),
                          (1, "flagged", "analysis_missing", "hit"))  # fmt: skip
         self.assertEqual(report["detectors"]["known_malicious"], identity(sha))
-        self.assertEqual(self.backend.fetched, [])  # no registry read without --extract
+        self.assertIsNone(report["model_id"])
+        self.assertEqual((row["ml"]["status"], row["rules"]["status"]), ("not_run", "not_run"))
+        self.assertEqual(self.backend.fetched, [])  # index-only scans never read the registry
         other, _ = self.index(OTHER)
-        code, out, _ = self.run_cli("scan", str(self.project), "--base-lock", str(self.base),
+        code, out, _ = self.run_cli("scan", str(self.project), "--known-only", "--base-lock", str(self.base),
                                     "--known-malicious-dir", str(other), "--format", "text")  # fmt: skip
         self.assertEqual(code, 2)  # unanalyzed, as before; the list did not match
         self.assertIn("기지 악성 목록: OSV npm MAL", out)
+        self.assertNotIn("소요 시간", out)
+        self.assertEqual(self.backend.fetched, [])
 
     def test_check_and_mcp_tools(self):
         folder, sha = self.index(LISTED)
@@ -274,7 +279,7 @@ class ServiceTests(IndexMixin, MCPFixture):
             "hash": str(folder),
         }
         for label, path in cases.items():
-            for argv in (["scan", str(self.project), "--base-lock", str(self.base), "--extract"],
+            for argv in (["scan", str(self.project), "--base-lock", str(self.base)],
                          ["check", "example@1.1.0"]):  # fmt: skip
                 with self.subTest(label=label, command=argv[0]):
                     code, out, err = self.run_cli(*argv, "--model-dir", "m",

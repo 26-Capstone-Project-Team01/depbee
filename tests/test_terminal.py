@@ -113,6 +113,10 @@ class StartScreenTests(unittest.TestCase):
         _, dashboard, _ = run(["dashboard", "--help"], io.StringIO())
         for option in ("--background", "--status", "--stop", "--port"):
             self.assertIn(option, dashboard)
+        _, scan_help, _ = run(["scan", "--help"], io.StringIO())
+        self.assertIn("--known-only", scan_help)
+        self.assertIn("--analysis", scan_help)
+        self.assertNotIn("--extract", scan_help)
 
 
 class ReportScreenTests(FormatFixture):
@@ -326,7 +330,7 @@ class NextStepTests(FormatFixture):
         self.assertEqual(not_analyzed["results"][0]["reason"], "analysis_missing")
         self.assertEqual(self.steps(not_analyzed),
                          [terminal.REASON_STEPS["analysis_missing"].format(count=1)])  # fmt: skip
-        # check and update always extract: --extract would be no remedy there.
+        # check and update already run the analyzer.
         self.assertEqual(self.steps(not_analyzed, "check"), [terminal.PENDING_STEP.format(count=1)])
 
     def test_an_update_preview_says_how_to_apply_and_what_the_gate_will_ask(self):

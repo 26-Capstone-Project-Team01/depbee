@@ -262,7 +262,7 @@ class ExtractorAnalyzerTests(Fixture):
                     out, err = io.StringIO(), io.StringIO()
                     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                         code = main(["scan", str(self.project), "--base-lock", str(self.base),
-                                     "--extract", "--format", "json", "--no-cache"])  # fmt: skip
+                                     "--format", "json", "--no-cache"])  # fmt: skip
                 row = json.loads(out.getvalue())["results"][0]
                 self.assertEqual((code, err.getvalue()), (2, ""))
                 self.assertEqual(row["reason"], "analysis_failed")
@@ -358,10 +358,12 @@ class CliTests(Fixture):
 
     def test_korean_text_for_missing_model(self):
         out = io.StringIO()
+        self.adapter()
         with contextlib.redirect_stdout(out):
-            code = main(["scan", str(self.project), "--base-lock", str(self.base)])
+            code = main(["scan", str(self.project), "--base-lock", str(self.base),
+                         "--analysis", str(self.root / "analysis.json")])
         self.assertEqual(code, 2)
-        self.assertIn("이유: 분석 결과 없음", out.getvalue())
+        self.assertIn("이유: 모델 없음", out.getvalue())
 
     def run_cli(self, *extra):
         err = io.StringIO()
@@ -376,7 +378,7 @@ class CliTests(Fixture):
 
     def test_local_source_must_stay_under_root(self):
         code, err = self.run_cli(
-            "--extract", "--local-root", str(self.project), "--local-source", "example@1.1.0=.."
+            "--local-root", str(self.project), "--local-source", "example@1.1.0=.."
         )
         self.assertEqual(code, 2)
         self.assertIn("under --local-root", err)
@@ -686,7 +688,7 @@ class PackageCheckTests(Fixture):
             err = io.StringIO()
             with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
                 code = main(["scan", str(self.project), "--base-lock", str(self.base),
-                             "--extract", "--output", str(output)])  # fmt: skip
+                             "--output", str(output)])  # fmt: skip
         self.assertEqual((code, json.loads(err.getvalue())["status"]), (2, "error"))
         extractor.assert_not_called()
         self.assertEqual(output.read_bytes(), b"keep")
@@ -1039,7 +1041,7 @@ class PinnedLoaderTests(Fixture):
                 out, err = io.StringIO(), io.StringIO()
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                     code = main(["scan", str(self.project), "--base-lock", str(self.base),
-                                 "--extract", "--format", "json", "--no-cache"])  # fmt: skip
+                                 "--format", "json", "--no-cache"])  # fmt: skip
                 self.assertEqual((code, err.getvalue()), (2, ""))
                 self.assertEqual(json.loads(out.getvalue())["results"][0]["reason"],
                                  "analysis_failed")  # fmt: skip

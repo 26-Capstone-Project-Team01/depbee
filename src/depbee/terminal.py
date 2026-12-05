@@ -28,7 +28,7 @@ TAGLINE = (
 # The start screen's commands (ASCII, so that padding by characters lines them up).
 GUIDE = (
     ("depbee check lodash@4.17.21", "설치 전에 정확한 버전 하나 검사"),
-    ("depbee scan . --extract", "커밋하지 않은 lockfile 변경 검사"),
+    ("depbee scan .", "커밋하지 않은 lockfile 변경 검사"),
     ("depbee update", "npm update 미리보기와 검사, --apply로 반영"),
     ("depbee dashboard --background", "로컬 대시보드 실행 (--status, --stop)"),
     ("depbee setup DIR", "자산 폴더를 한 번 저장 (DIR/model, DIR/index)"),
@@ -56,8 +56,8 @@ REASON_STEPS = {
         "depbee setup DIR로 한 번 저장하거나 --model-dir로 지정하세요."
     ),
     "analysis_missing": (
-        "분석 결과가 없어 {count}개 항목을 판정하지 못했습니다. --extract(또는 이 변경을 담은 "
-        "--analysis 파일)로 다시 실행하세요."
+        "분석 결과가 없어 {count}개 항목을 판정하지 못했습니다. 같은 프로젝트와 비교 기준으로 "
+        "depbee scan을 기본 모드로 실행하거나 이 변경을 담은 --analysis 파일을 지정하세요."
     ),
 }
 PENDING_STEP = (
@@ -80,7 +80,7 @@ CONFIRM_STEP = (
 BLOCKED_STEP = "기지 악성 기록 일치가 있어 이 업데이트는 반영할 수 없습니다."
 PLAN_STEP = (
     "바뀐 의존성 {count}개 중 분석할 수 있는 변경은 {analyzable}개입니다. 검사하려면 같은 "
-    "프로젝트와 기준으로 depbee scan에 --extract를 붙여 실행하세요."
+    "프로젝트와 기준으로 depbee scan을 실행하세요."
 )
 # The dashboard's start on an interactive terminal (launch()), by who started it: this terminal,
 # a background start, or a background start that found one running. First the steps, each a

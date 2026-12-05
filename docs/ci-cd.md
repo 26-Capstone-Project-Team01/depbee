@@ -14,7 +14,7 @@ Action은 확인한 commit SHA로 고정했고 권한은 contents:read다.
 
 저장소 루트의 `action.yml`은 pull request가 바꾼 `package-lock.json` 항목을 depbee로 검사하는 composite action이다.
 workflow에는 commit SHA로 고정한 `uses:` 한 줄이면 된다. 모델과 기지 악성 색인은 그 커밋의 depbee 패키지에 들어 있는 것을 쓰므로, 따로 받거나 입력으로 줄 것이 없고 secret도 없다.
-탐지는 depbee CLI(`depbee scan --base-ref <PR base sha> --extract`)가 하고, action은 그 보고서를 읽어 성공·실패와 주석만 정한다(`src/depbee/actions.py`, 표준 라이브러리만 사용).
+탐지는 depbee CLI(`depbee scan --base-ref <PR base sha>`)가 하고, action은 그 보고서를 읽어 성공·실패와 주석만 정한다(`src/depbee/actions.py`, 표준 라이브러리만 사용).
 
 하는 일과 하지 않는 일은 다음과 같다.
 
@@ -110,7 +110,7 @@ action은 이 선택을 다음과 같이 고정한다. PR이나 runner에 남은
 4. `assets`가 `release`일 때만: Release에서 `model.txt`, `manifest.json`을 HTTPS로 받고(파일당 100 MiB, 300초 상한) 입력의 sha256과 비교한다. 다르면 실패한다. depbee도 모델을 열 때 `manifest.json`의 `model_sha256`과 `model.txt`를 다시 비교한다.
 5. `assets`가 `release`일 때만: `known-malicious-version` Release에서 `known-malicious-index.json`, `known-malicious-manifest.json`을 모델과 같은 curl 옵션(HTTPS만, 파일당 128 MiB, 300초 상한)으로 받아 `<실행 폴더>/known-malicious/index.json`, `manifest.json`에 두고, `index.json`을 `known-malicious-sha256`과 비교한다. 다르면 실패한다.
 6. `python -I -m depbee plan --base-ref`로 바뀐 항목 수를 세어 `max-changes`를 넘으면 실패한다.
-7. 캐시 복원, `python -I -m depbee scan <lockfile 폴더> --base-ref <base sha> --extract --cache-dir ... --format markdown --output report.json`, 캐시 저장. `assets`가 `release`이면 `--model-dir`, `--known-malicious-dir`이 붙는다. `assets`가 두 값 중 하나가 아니면 scan하지 않고 실패한다.
+7. 캐시 복원, `python -I -m depbee scan <lockfile 폴더> --base-ref <base sha> --cache-dir ... --format markdown --output report.json`, 캐시 저장. `assets`가 `release`이면 `--model-dir`, `--known-malicious-dir`이 붙는다. `assets`가 두 값 중 하나가 아니면 scan하지 않고 실패한다.
 8. `report.json`을 artifact `depbee-report`로 올린다.
 9. 판정: `actions.py report`가 보고서를 읽어 주석과 job summary를 쓰고 step의 성공·실패를 정한다.
 
@@ -213,14 +213,14 @@ CLI 종료 코드 0/1/2의 의미는 그대로다.
 - 판정 모듈을 직접 호출해 종료 코드를 확인한다(`docs/examples/result-contract/`의 예시 보고서, 자기 검사 판정). 실패를 기대하는 경우도 `continue-on-error` 없이 `if`로 종료 코드를 본다. 기지 악성 일치는 실패, ML 기준 이상·보류는 기본 성공이고 `fail-on`으로 실패, 보고서 없음·알 수 없는 `fail-on`·sha256 불일치는 실패다. 색인 이름이 없는 예시 보고서는 scan 보고서로 판정하면 실패하고 자기 검사로만 판정된다.
 - 입력 검사를 직접 호출한다. Release 입력이 없으면 `assets=bundled`, 다섯 개면 `identity`가 `model-sha256` 값이고, 일부만 준 경우·형식이 틀린 값·기준 커밋이 없는 경우는 실패한다.
 - 실제 변경을 만든다. 작업 폴더의 `examples/lodash-update/package-lock.json`을 `examples/lodash-updated/`의 lockfile(npm이 lodash 4.17.21로 올려 쓴 결과)로 바꾼다. Git에 있는 쪽은 4.17.20이므로 바뀐 항목이 하나다.
-- `pull_request` 실행은 `uses: ./`로 action을 그대로 실행한다. `[extract]` 설치(분석기의 고정 커밋을 로그인 없이 받음), PR 기준 커밋의 lockfile 읽기, 변경 수 확인, 캐시 복원, `depbee scan --extract`(registry에서 두 버전의 tarball을 받아 실행 없이 분석), 캐시 저장, artifact, 판정까지 action의 모든 단계가 돈다.
+- `pull_request` 실행은 `uses: ./`로 action을 그대로 실행한다. `[extract]` 설치(분석기의 고정 커밋을 로그인 없이 받음), PR 기준 커밋의 lockfile 읽기, 변경 수 확인, 캐시 복원, `depbee scan`(registry에서 두 버전의 tarball을 받아 실행 없이 분석), 캐시 저장, artifact, 판정까지 action의 모든 단계가 돈다.
 - `push` 실행에는 PR 기준 커밋이 없어 action이 scan할 수 없다. 같은 설치·scan·판정 명령을 HEAD를 기준으로 직접 실행하고, 그 보고서를 `report` 입력으로 넘겨 `uses: ./`의 입력 검사, summary, artifact 배선을 확인한다. `report`가 있으면 설치·다운로드·변경 수·캐시·scan 단계는 건너뛰고 Release 입력도 검사하지 않으며, summary에 자기 검사라고 적힌다.
 - 그 직접 실행의 scan은 통과하는 변경이므로 종료 코드 0이어야 하고, 다른 종료 코드면 단계가 실패한다. 보고서는 이 단계가 workspace 안에 새로 만든 폴더에 쓴다. 체크아웃에 들어 있던 파일이나 앞 명령이 남긴 파일이 이번 scan의 보고서로 판정되는 일이 없다. action 자신의 scan 단계는 종료 코드를 로그에만 남기고 보고서로 판정하는 원래 정책 그대로다.
 - 어느 쪽이든 마지막 단계(`.github/scripts/check_lodash_report.py`)가 action이 남긴 `report.json`을 확인한다. 전체가 통과(종료 코드 0)이고 항목은 lodash 4.17.20 → 4.17.21 하나이며, 비교 버전이 4.17.20, ML 판정이 기준 미만, 기지 악성이 미적중이어야 한다. `model_id`·모델 해시·색인 기준 시점·색인 해시는 저장소의 manifest와 같아야 하고, `provenance.model.manifest_sha256`은 저장소 manifest 파일의 SHA-256이어야 한다. `provenance.feature_extractor.commit`은 `pyproject.toml`이 고정한 커밋이어야 하고, `files_sha256`은 그 job에 설치된 분석기 파일에 대해 depbee가 계산한 값(`extractor._installed_identity`)과 같아야 한다. 두 값은 설치된 분석기가 그 커밋의 Git 설치 그대로일 때만 보고서에 들어간다.
 - 같은 job에서 러너의 Node.js 24.11.0과 npm 11.6.1로 임시 프로젝트의 `depbee update` 미리보기를 실행한다. 같은 스크립트로 미리보기 보고서도 검사하고, 변경이 한 건이며 `package.json`이 그대로이고 후보 lockfile의 SHA-256이 `examples/lodash-updated/package-lock.json`과 일치하는지 확인한다.
 - 이 확인 스크립트가 받아들이는 보고서와 거절하는 보고서(보류, 다른 모델·manifest·색인, 검증되지 않은 분석기, 빠지거나 형식이 틀린 digest)는 단위 테스트 `tests/test_ci_report_check.py`가 합성 보고서로 본다.
 - 판정 모듈의 단위 테스트는 `tests/test_actions.py`이다(적대적 패키지 이름 이스케이프, lockfile 줄 찾기, Release 입력의 전부·전무·부분·형식 오류, 두 모드의 기준 커밋 검사, 모델 ID와 색인 기준 시점이 없는 scan 보고서의 실패와 자기 검사 호환, summary의 code span 표시, 캐시 신원 계산, 경로 입력의 링크 workspace 경계(심볼릭 링크는 POSIX, junction은 Windows에서 돎), `verify` 여러 쌍, `action.yml` 단계 순서·조건·인자를 텍스트로 확인 포함).
-- scan과 판정을 이어서 보는 회귀 테스트는 `tests/test_known_malicious_wiring.py`에 있다. 합성 색인과 가짜 분석기·모델로 `depbee scan --extract`가 쓴 `report.json`을 기본 판정에 넘겨, ML 점수가 낮아도 기지 악성 일치 항목이 lockfile의 그 항목 줄에 `::error`로 실패하고 같은 점수의 일치 없는 변경은 통과함을 확인한다.
+- scan과 판정을 이어서 보는 회귀 테스트는 `tests/test_known_malicious_wiring.py`에 있다. 합성 색인과 가짜 분석기·모델로 `depbee scan`이 쓴 `report.json`을 기본 판정에 넘겨, ML 점수가 낮아도 기지 악성 일치 항목이 lockfile의 그 항목 줄에 `::error`로 실패하고 같은 점수의 일치 없는 변경은 통과함을 확인한다.
 
 ## CI 신뢰 경계
 

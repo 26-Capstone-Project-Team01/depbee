@@ -444,17 +444,19 @@ class TimeTests(CacheFixture):
                 code = main(["scan", str(self.project), "--base-lock", str(self.base), *args])
             return code, out.getvalue(), err.getvalue()
 
-        extract = ("--extract", "--model-dir", "m", "--cache-dir", str(self.cache_dir))
+        extract = ("--model-dir", "m", "--cache-dir", str(self.cache_dir))
         self.assertEqual(cli(*extract)[0], 0)
         code, out, _ = cli(*extract)
         self.assertEqual(code, 0)
         self.assertRegex(out, r"\n소요 시간: \d+\.\d{3}초\n")
         self.assertRegex(out, r"\n  분석 시간: \d+\.\d{3}초 \(캐시한 feature 사용\)\n")
-        code, out, _ = cli("--extract", "--model-dir", "m", "--no-cache", "--format", "json")
+        code, out, _ = cli("--model-dir", "m", "--no-cache", "--format", "json")
         report = json.loads(out)
         self.assertEqual((code, report["results"][0]["cache_hit"]), (0, False))
         self.assertIsInstance(report["elapsed_seconds"], float)
-        code, out, _ = cli()  # no extraction: no time lines
+        self.adapter()
+        code, out, _ = cli("--analysis", str(self.root / "analysis.json"))
+        self.assertEqual(code, 2)  # no model for the saved features
         self.assertNotIn("시간", out)
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stop:
             main(["check", "example@1.1.0", "--no-cache", "--cache-dir", "x"])
@@ -481,7 +483,7 @@ class ReportProvenanceTests(CacheFixture):
         untimed = ["analyzer_version", "detectors", "provenance", "results"]
         no_extractor = {**self.VERIFIED, "feature_extractor": None}
         for label, run, provenance, keys in (
-            ("scan --extract", lambda: self.scan(no_cache=True), self.VERIFIED, timed),
+            ("scan", lambda: self.scan(no_cache=True), self.VERIFIED, timed),
             ("check", lambda: check_package("example", "1.1.0", model_dir=Path("m"), no_cache=True),
              self.VERIFIED, timed),
             ("scan --analysis", lambda: scan_project(self.project, self.base, analysis=self.analysis(),
@@ -490,7 +492,7 @@ class ReportProvenanceTests(CacheFixture):
              no_extractor, untimed),
             ("scan, no analyzer or model", lambda: scan_project(self.project, self.base),
              {"model": None, "feature_extractor": None}, untimed),
-            ("scan --extract, no model", lambda: self.scan(model_dir=None),
+            ("scan, no model", lambda: self.scan(model_dir=None),
              {**self.VERIFIED, "model": None}, timed),
         ):  # fmt: skip
             with self.subTest(label):
@@ -531,7 +533,7 @@ class ReportProvenanceTests(CacheFixture):
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
                     code = main(["scan", str(self.project), "--base-lock", str(self.base),
-                                 "--extract", "--model-dir", "m", "--no-cache", "--format",
+                                 "--model-dir", "m", "--no-cache", "--format",
                                  "json"])  # fmt: skip
                 provenance = json.loads(out.getvalue())["provenance"]
                 self.assertEqual(code, 0)
@@ -576,7 +578,7 @@ class ReportProvenanceTests(CacheFixture):
     def test_cli_json_has_provenance_and_the_error_json_does_not(self):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = main(["scan", str(self.project), "--base-lock", str(self.base), "--extract",
+            code = main(["scan", str(self.project), "--base-lock", str(self.base),
                          "--model-dir", "m", "--no-cache", "--format", "json"])  # fmt: skip
         report = json.loads(out.getvalue())
         self.assertEqual((code, report["provenance"]), (0, self.VERIFIED))

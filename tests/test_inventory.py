@@ -506,7 +506,8 @@ class NothingInspectedTextTests(test_dashboard.DashboardFixture):
                 self.assertEqual((code, report["status"], report["exit_code"]), (0, "passed", 0))
 
     def test_a_changed_version_still_reads_as_before(self):
-        code, text = self.run_cli()
+        self.adapter()
+        code, text = self.run_cli("--analysis", str(self.root / "analysis.json"))
         self.assertNotIn("검사한 버전 없음", text)
         self.assertIn("바뀐 의존성 1개: 위험 0, 통과 0, 보류 1", text)
 

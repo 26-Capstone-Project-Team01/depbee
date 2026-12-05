@@ -161,7 +161,7 @@ jobs:
           (cd "$work" && python -I -m pip install --disable-pip-version-check --no-input \
             "$GITHUB_WORKSPACE[extract]")
           python -I -m depbee scan examples/lodash-update --base-ref "$(git rev-parse HEAD)" \
-            --extract --cache-dir "$work/cache" \
+            --cache-dir "$work/cache" \
             --format markdown --output "$out/report.json" > "$work/summary.md"
           GITHUB_STEP_SUMMARY="$work/gate.md" python -I src/depbee/actions.py \
             report "$out/report.json" --lockfile examples/lodash-update/package-lock.json \
