@@ -143,6 +143,8 @@ class InspectorTests(test_dashboard.DashboardFixture):
             self.assertEqual(self.selected(view, key)["package"], "inner")
 
     def test_runs_of_other_files_or_another_project_are_never_opened_or_read(self):
+        # The project header reads the branch using Git. Opening a report runs no other process.
+        self.enterContext(mock.patch("depbee.preinstall.current_branch", return_value="main"))
         twin = self.root / "twin"
         twin.mkdir()
         for name in ("package.json", "package-lock.json"):

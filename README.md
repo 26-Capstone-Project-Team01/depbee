@@ -45,6 +45,7 @@ depbee plan examples/lodash-updated --base-lock examples/lodash-update/package-l
 | --- | --- | --- | --- |
 | 정확한 버전 하나 검사 | `depbee check 이름@버전` | 실행하지 않고 복사할 CLI 명령을 보여 줌 | 읽지 않음 |
 | lockfile 변경 검사(Git HEAD 대비) | `depbee scan . --extract` | **lockfile 변경 검사(scan)** | 바꾸지 않음 |
+| pull 이후 설치할 의존성 변경 검사 | 대시보드 전용 | **설치 전 검사**. 현재 브랜치의 마지막 통과 기록과 비교 | 읽기 전용 |
 | 현재 lockfile 전체 버전의 기지 악성 대조 | 없음(대시보드 전용) | **lockfile 전체 버전 기지 악성 확인**. 중첩 포함 모든 설치 위치를 설치된 기지 악성 색인과만 대조하며 패키지 다운로드, npm, ML은 쓰지 않음. 결과는 프로젝트의 **기록** 화면에 남음 | 바꾸지 않음 |
 | 업데이트 검사(반영 전 미리보기, 기본) | `depbee update [이름...]` | **전체 업데이트 검사(update)**, **이 패키지 업데이트 검사**, **지정한 패키지 업데이트 검사(update)**. 대상을 확인한 뒤 시작 | 바꾸지 않음 |
 | 업데이트 반영 | `depbee update [이름...] --apply lockfile` 또는 `--apply install` | 업데이트 검사 결과 화면의 **고른 방식으로 프로젝트에 반영** | 바꿈 |
@@ -60,6 +61,8 @@ depbee plan examples/lodash-updated --base-lock examples/lodash-update/package-l
 종료 코드는 `0` 통과, `1` 위험, `2` 보류 또는 오류입니다. 결과를 파일에 남기려면 `depbee scan . --extract --format json --output report.json`을 사용합니다(`report.json`은 새 파일이어야 합니다). [명령별 옵션과 지원 범위](docs/usage.md#실행) · [반영 조건과 백업·복구](docs/usage.md#업데이트-반영-depbee-update---apply)
 
 ## 로컬 대시보드
+
+`git pull`을 받은 뒤 설치 여부를 결정하려면 대시보드에서 등록된 프로젝트를 열고 **설치 전 검사**를 선택합니다. 브랜치의 첫 검사는 현재 lockfile 전체를 대상으로 하며 시간이 걸릴 수 있습니다. 그 뒤에는 마지막으로 통과한 검사와 비교해 추가·변경·삭제된 설치 위치와 버전을 보여 줍니다. 거부되거나 검토가 필요한 변경은 다음 검사에도 남습니다. 검사 결과는 **기록**에서 다시 볼 수 있으며 설치 여부는 개발자가 결정합니다.
 
 ```powershell
 depbee dashboard                # 이 터미널에서 실행, Ctrl+C로 종료
