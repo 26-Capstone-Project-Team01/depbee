@@ -38,6 +38,33 @@ LOCKFILE_NAME = "package-lock.json"
 SAFETY_NOTE = "'통과'는 모델의 판정일 뿐 패키지가 안전하다는 보증이 아닙니다."
 # A score below this would read as 0 in three decimals.
 SMALL_SCORE = Decimal("0.001")
+# The job summary takes at most 1 MiB a step. Items listed at its top (the rest are in the CLI
+# table and report.json), characters of one report string there, and UTF-8 bytes of the CLI
+# Markdown kept below them.
+MAX_LISTED = 20
+MAX_TEXT = 256
+MAX_MARKDOWN_BYTES = 512 * 1024
+# cli.REASON_LABELS, copied because this file runs alone (tests/test_actions.py keeps them equal).
+REASON_LABELS = {
+    "analysis_missing": "분석 결과 없음",
+    "analysis_failed": "분석 실패",
+    "model_missing": "모델 없음",
+    "inference_failed": "추론 실패",
+    "out_of_training_scope": "학습 범위 밖 입력",
+    "no_baseline": "비교할 이전 stable 버전 없음",
+    "not_installed_in_head": "현재 lockfile에서 삭제됨",
+    "package_identity_changed": "같은 위치의 패키지 이름이 바뀜",
+    "workspace_or_non_registry_version": "workspace·링크 또는 registry 버전이 아님",
+    "unsupported_registry_source": "npm 공식 registry가 아닌 출처",
+    "missing_integrity": "lockfile에 integrity 없음",
+    "same_version_artifact_changed": "같은 버전인데 파일 출처·해시가 바뀜",
+    "detection_failed": "연결된 탐지기 실패",
+}
+# After the package name of a result that has no incoming version and is no removal.
+UNKNOWN_VERSION = "(설치될 버전 알 수 없음)"
+# What a passing item's known malicious slot says, by its status.
+KNOWN_PASS = {"not_hit": "기지 악성 기록 일치 없음", "not_run": "기지 악성 대조 안 함",
+              "failed": "기지 악성 확인 실패"}  # fmt: skip
 
 
 class ActionError(Exception):
@@ -53,8 +80,10 @@ def _md(value: object) -> str:
     """Report text as a Markdown code span, so that no HTML, link or emphasis in it is rendered
     (the CLI's rule: control characters escaped, a fence longer than any backtick run inside)."""
     text = _clean(value)
+    cut = len(text) > MAX_TEXT
+    text = text[:MAX_TEXT]
     fence = "`" * (max((len(run) for run in re.findall("`+", text)), default=0) + 1)
-    return f"{fence} {text} {fence}"
+    return f"{fence} {text} {fence}" + (f"(앞 {MAX_TEXT}자)" if cut else "")
 
 
 # The ML risk score as people read it. The CLI and the dashboard import these from here, the one
@@ -312,6 +341,8 @@ def decide(
     report's, from load_report) only words the score of an ML hit; it decides nothing.
     """
     annotations, counts = [], {"known": 0, "ml": 0, "pending": 0}
+    # (order, label, item line) of each result for the top of the summary: failures first.
+    items = []
     # A scan whose report names no model or no known malicious list checked nothing with them, so
     # it never passes. Only the self-test, which judges a given report, goes on without them.
     unnamed = [] if self_test else [name for name, value in assets.items() if value is None]
@@ -326,33 +357,100 @@ def decide(
         known = row["known_malicious"]["status"] == "hit"
         ml = row["ml"]["status"] == "hit"
         pending = row["status"] == "incomplete"
+        score = row.get("score")
+        number = isinstance(score, int | float) and not isinstance(score, bool)
+        # The old version names only a removal; any other row without an incoming version (a
+        # workspace link, for one) says so instead of naming the version it replaced.
+        version = row.get("after_version") or (
+            row.get("before_version") if row["status"] == "removed" else None
+        )
+        named = f"{row['package']}@{version}" if version else f"{row['package']}{UNKNOWN_VERSION}"
+        target = (
+            _md(f"{row['package']}@{version}") if version else _md(row["package"]) + UNKNOWN_VERSION
+        ) + f" (위치 {_md(row['location'])})"
         if not (known or ml or pending):
+            if row["status"] == "removed":
+                items.append((3, "삭제", f"{target}: 현재 lockfile에서 삭제되어 검사할 버전 없음"))
+                continue
+            said = [KNOWN_PASS.get(row["known_malicious"]["status"], "기지 악성 결과 없음")]
+            if row["ml"]["status"] == "not_hit" and number:
+                said.append(f"ML 위험 점수 {score_text(score, threshold)}(기준 미만)")
+            elif row["ml"]["status"] != "not_hit":
+                said.append("ML 미실행" if row["ml"]["status"] == "not_run" else "ML 실패")
+            items.append((2, "통과", f"{target}: {', '.join(said)}" + _rules_note(row)))
             continue
         counts["known"] += known
         counts["ml"] += ml
         counts["pending"] += pending
-        reasons = []
+        reasons, shown_reasons = [], []
         if known:
             matches = row["known_malicious"].get("matches") or []
-            ids = ", ".join(str(m.get("advisory_id")) for m in matches if isinstance(m, dict))
+            found = [m.get("advisory_id") for m in matches if isinstance(m, dict)]
+            ids = ", ".join(map(str, found))
             reasons.append("기지 악성 기록 일치" + (f"({ids})" if ids else ""))
+            spans = ", ".join(_md(advisory) for advisory in found[:3])
+            more = f" 외 {len(found) - 3}개" if len(found) > 3 else ""
+            shown_reasons.append("기지 악성 기록 일치" + (f"({spans}{more})" if spans else ""))
         if ml:
-            score = row.get("score")
-            number = isinstance(score, int | float) and not isinstance(score, bool)
             shown = f"({score_text(score, threshold)})" if number else ""
             reasons.append("ML 위험 점수 기준 이상" + shown)
+            shown_reasons.append(reasons[-1])
         if pending:
             reasons.append(f"보류({row.get('reason') or '이유 없음'}), 통과가 아님")
+            code = row.get("reason")
+            # Only a string can be one of our codes: an older report may hold any JSON value.
+            known_label = REASON_LABELS.get(code) if isinstance(code, str) else None
+            label = known_label or (_md(code) if code else "이유 없음")
+            shown_reasons.append(f"보류({label}), 통과가 아님")
         fails = known or (ml and "ml-hit" in fail_on) or (pending and "incomplete" in fail_on)
         failed |= fails
-        version = row.get("after_version") or row.get("before_version")
-        message = f"depbee: {row['package']}@{version} ({row['location']}): " + "; ".join(reasons)
+        message = f"depbee: {named} ({row['location']}): " + "; ".join(reasons)
         line = find_line(lines, row["location"])
         annotations.append(command("error" if fails else "warning", message, lockfile, line))
+        text = f"{target}: {'; '.join(shown_reasons)}" + _rules_note(row)
+        items.append((0, "실패", text) if fails else (1, "경고", text))
     verdict = "실패" if failed else ("경고" if any(counts.values()) else "통과")
     absent = "보고서에 없음" + ("" if self_test else ": 실패")
+    items.sort(key=lambda item: item[0])  # stable: lockfile order within each label
+    tally = {label: sum(item[1] == label for item in items) for label in ("실패", "경고", "통과")}
+    removed = len(items) - sum(tally.values())
+    # The top of the summary: what kind of run this was, why it failed without an item, then
+    # each item checked with its reason.
+    head = []
+    if self_test:
+        head.append(
+            "- 자기 검사(`report` 입력)입니다. "
+            "검사 없이 주어진 보고서만 판정했으므로 실제 검사 결과가 아닙니다."
+        )
+    if unnamed:
+        head.append(
+            f"- 실패 이유: 보고서에 {', '.join(f'`{name}`' for name in unnamed)} 값이 없어 "
+            "신뢰한 모델과 기지 악성 색인으로 검사했다는 근거가 없습니다."
+        )
+    nothing = len(items) == removed  # no incoming version: nothing was checked, not a pass
+    if not items:
+        head.append("- 검사한 버전 없음: lockfile에서 바뀐 의존성이 없습니다.")
+    elif nothing:
+        head.append(
+            f"- 검사한 버전 없음: 바뀐 의존성 {removed}개가 모두 삭제라 검사할 버전이 없습니다."
+        )
+    else:
+        # A held item was a target but its check did not finish: counted apart, never as done.
+        targets = len(items) - removed
+        finished = f"검사를 끝낸 버전 {targets - counts['pending']}개"
+        held = f", 보류 {counts['pending']}개는 끝내지 못함" if counts["pending"] else ""
+        counted = ", ".join(f"{label} {count}" for label, count in tally.items())
+        deleted = f", 삭제 {removed}개(검사할 버전 없음)" if removed else ""
+        head.append(f"- 검사 대상 버전 {targets}개 중 {finished}{held}. 결과: {counted}{deleted}")
+    head += [f"- {label}: {text}" for _, label, text in items[:MAX_LISTED]]
+    if len(items) > MAX_LISTED:
+        rest = len(items) - MAX_LISTED
+        head.append(f"- 나머지 {rest}개는 아래 depbee 검사 결과와 report.json에 있습니다.")
     summary = [
-        f"### depbee Actions 판정: {verdict}",
+        # With no incoming version a pass checked nothing: the headline says that first.
+        f"### depbee Actions 판정: {'검사한 버전 없음 (통과)' if nothing and not failed else verdict}",
+        "",
+        *head,
         "",
         *(
             f"- {label}(`{name}`): {absent if assets[name] is None else _md(assets[name])}"
@@ -368,12 +466,14 @@ def decide(
         "최상위 `exit_code`는 쓰지 않았습니다. 전체 보고서는 artifact `depbee-report`의 "
         "`report.json`입니다.",
     ]
-    if self_test:
-        summary.append(
-            "- 자기 검사(`report` 입력)입니다. "
-            "검사 없이 주어진 보고서만 판정했으므로 실제 검사 결과가 아닙니다."
-        )
     return failed, annotations, summary
+
+
+def _rules_note(row: dict) -> str:
+    """A static rule hit, which the CLI table also shows, said beside this gate's own words."""
+    rules = row.get("rules")
+    hit = isinstance(rules, dict) and rules.get("status") == "hit"
+    return "; 정적 규칙 적중(사람이 검토할 근거, 판정에 쓰지 않음)" if hit else ""
 
 
 def gate(
@@ -410,12 +510,27 @@ def gate(
         return 1
     for annotation in annotations:
         print(annotation)
-    if cli_markdown.strip():
-        summary.write(cli_markdown.rstrip("\n") + "\n\n")
-    else:  # the CLI Markdown already ends with the note
-        lines_out += ["", f"> {SAFETY_NOTE}"]
+    # This gate's verdict and items first, then the CLI's own Markdown, which ends with the note.
     summary.write("\n".join(lines_out) + "\n")
+    if cli_markdown.strip():
+        summary.write("\n" + _capped(cli_markdown.rstrip("\n")) + "\n")
+    else:
+        summary.write(f"\n> {SAFETY_NOTE}\n")
     return 1 if failed else 0
+
+
+def _capped(markdown: str) -> str:
+    """The CLI Markdown up to MAX_MARKDOWN_BYTES, cut only between lines (package data sits in
+    one-line code spans, so a cut never opens one), with a note and the safety note after a cut."""
+    kept, size = [], 0
+    for line in markdown.split("\n"):
+        size += len(line.encode("utf-8")) + 1
+        if size > MAX_MARKDOWN_BYTES:
+            return "\n".join([*kept, "", "> depbee 검사 결과가 길어 앞부분만 보였습니다. "
+                              "전체는 artifact `depbee-report`의 `report.json`입니다.", "",
+                              f"> {SAFETY_NOTE}"])  # fmt: skip
+        kept.append(line)
+    return markdown
 
 
 def _parser() -> argparse.ArgumentParser:

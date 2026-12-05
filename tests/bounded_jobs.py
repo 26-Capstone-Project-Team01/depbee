@@ -155,3 +155,30 @@ def real_extract(files, name, old, new, packument, work):
     )
     unpacked = sorted(p.relative_to(work).parts[1:] for p in Path(work).rglob("package.json"))
     return {"features": features, "new_json": new_json, "unpacked": unpacked, "rules": found}
+
+
+def noted(keys, value):
+    """Announce each stage key (analysis.bounded.note), then return value."""
+    offline()
+    from depbee.analysis import bounded
+
+    for key in keys:
+        bounded.note(key)
+    return value
+
+
+def noted_then_sleep(key, seconds):
+    offline()
+    from depbee.analysis import bounded
+
+    bounded.note(key)
+    time.sleep(seconds)
+    return "late"
+
+
+def noted_then_fail(key, message):
+    offline()
+    from depbee.analysis import bounded
+
+    bounded.note(key)
+    raise registry.RegistryError(message)

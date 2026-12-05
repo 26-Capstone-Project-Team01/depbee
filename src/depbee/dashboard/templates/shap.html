@@ -1,0 +1,26 @@
+{# The model's explanation (app._shap), included with shap set; nothing at all without one. The
+   top features each on a line: readable name, observed value, signed number and its direction in
+   words, then a bar from the centre line (right: the score goes up, left: down) that only
+   repeats them. Under it, in the same log-odds units, the base value, the rest and their total:
+   these are not the score, which is shown with its threshold above. #}
+{% if shap is not none %}
+<div class="shap">
+<h4>점수에 크게 작용한 특징 상위 {{ shap.bars|length }}개</h4>
+<p class="note">막대는 가운데 선(0)에서 오른쪽이 점수 상승, 왼쪽이 점수 하락입니다. 막대 길이는 이 {{ shap.bars|length }}개 가운데 가장 큰 값을 기준으로 맞춘 것입니다. 수치는 로그 오즈 단위의 기여도이며 위험 점수가 아닙니다.</p>
+<ol class="shap-list">
+{% for bar in shap.bars %}<li class="shap-row {{ bar.side }}">
+<span class="shap-name">{{ bar.feature }}</span>
+<span class="shap-value">관찰값 {{ bar.value }}</span>
+<svg class="shap-bar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="shap-track" width="100" height="10"/><rect class="shap-fill" x="{{ bar.x }}" width="{{ bar.width }}" height="10"/><line class="shap-mid" x1="50" x2="50" y1="0" y2="10"/></svg>
+<span class="shap-number"><b>{{ bar.contribution }}</b> {{ bar.toward }}</span>
+</li>
+{% endfor %}</ol>
+{% if shap.rest is not none %}
+<dl class="shap-rest">
+<div><dt>모델 기준값(로그 오즈, 판정 기준 점수와 다름)</dt><dd>{{ shap.rest.base }}</dd></div>
+<div><dt>나머지 특징 {{ shap.rest.count }}개 합</dt><dd>{{ shap.rest.sum }}</dd></div>
+<div><dt>로그 오즈 합계</dt><dd>{{ shap.rest.total }}{% if shap.rest.score is not none %} <span aria-hidden="true">→</span><span class="visually-hidden">, 이 합계에 해당하는</span> 저장된 점수 {{ shap.rest.score }}{% endif %}</dd></div>
+</dl>
+{% else %}<p class="note">나머지 특징 합과 모델 기준값은 이 보고서에 없습니다.</p>{% endif %}
+</div>
+{% endif %}

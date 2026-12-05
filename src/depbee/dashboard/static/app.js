@@ -200,6 +200,51 @@
   const progress = document.getElementById('check-progress');
   if (progress) setTimeout(watch, 1000 * (Number(progress.dataset.refresh) || 3));
 
+  /* A finished check's trace (templates/flow.html): the stages it recorded as run, drawn again
+     one by one in their run order and said to be a replay. Nothing is read or sent and nothing
+     changes; the pacing is the screen's, not the run's. Pending and skipped stages are not
+     replayed: they did not run. Not offered where motion is to be reduced, where the diagram as
+     it stands is all of it. The same button, or Escape, stops it. */
+  const replay = document.querySelector('.flow-replay');
+  if (replay && !calm.matches) {
+    const button = replay.querySelector('button');
+    const steps = replay.closest('.flow').querySelector('.flow-steps');
+    const ran = [...steps.children]
+      .filter((step) => !['pending', 'skipped'].includes(step.dataset.state));
+    let timer = null;
+    const end = (said) => {
+      clearTimeout(timer);
+      timer = null;
+      steps.classList.remove('replaying');
+      ran.forEach((step) => step.classList.remove('replay-seen', 'replay-now'));
+      button.setAttribute('aria-pressed', 'false');
+      if (said) say(said);
+    };
+    const show = (at) => {
+      ran.forEach((step) => step.classList.remove('replay-now'));
+      if (at >= ran.length) { end('기록된 흐름 다시 보기를 마쳤습니다.'); return; }
+      ran[at].classList.add('replay-seen', 'replay-now');
+      timer = setTimeout(() => show(at + 1), 700);
+    };
+    if (ran.length) {
+      replay.hidden = false;
+      button.setAttribute('aria-pressed', 'false');
+      button.addEventListener('click', () => {
+        if (timer !== null) { end('기록된 흐름 다시 보기를 멈췄습니다.'); return; }
+        steps.classList.add('replaying');
+        button.setAttribute('aria-pressed', 'true');
+        say('기록된 단계를 실행 순서대로 다시 그립니다. 실제 실행이 아닙니다.');
+        show(0);
+      });
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && timer !== null) end('기록된 흐름 다시 보기를 멈췄습니다.');
+      });
+      calm.addEventListener('change', () => {
+        if (calm.matches) { end(); replay.hidden = true; }
+      });
+    }
+  }
+
   /* A page the browser's back button brings back as it was left: nothing runs any more. */
   window.addEventListener('pageshow', (event) => { if (event.persisted) stop(); });
 })();

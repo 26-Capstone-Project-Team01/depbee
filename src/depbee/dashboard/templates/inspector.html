@@ -81,14 +81,7 @@
 {% if picked.get("threshold") is not none %}<dt>판정 기준 점수</dt><dd>{{ picked.threshold|plain }}</dd>{% endif %}
 <dt>모델</dt><dd>{{ picked.model_id if picked.get("model_id") is not none else "보고서에 기록 없음" }}</dd>
 </dl>
-{% if picked.explanation or picked.rest %}
-<h4>점수에 크게 작용한 특징(+ 위험 쪽, - 정상 쪽)</h4>
-<ul class="weights">
-{% for item in picked.explanation %}<li><span>{{ item.feature }} = {{ item.value }}</span> <b>{{ item.contribution }}</b> <svg class="bar" viewBox="0 0 100 8" width="120" height="10" aria-hidden="true"><rect class="{{ 'risk' if item.risk else 'normal' }}" width="{{ item.width }}" height="8"/></svg></li>
-{% endfor %}
-</ul>
-{% if picked.rest %}<p class="note">{{ picked.rest }}</p>{% endif %}
-{% endif %}
+{% with shap = picked.shap %}{% include "shap.html" %}{% endwith %}
 </section>
 <section class="signal" aria-labelledby="facts-title">
 {% if picked.evidence %}

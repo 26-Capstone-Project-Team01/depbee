@@ -21,7 +21,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .. import __version__
+from .. import __version__, flow
 from ..contracts import SCHEMA_VERSION, GuardError, digest, elapsed_since
 from . import bounded, cache, registry, rules
 from .artifact import validate
@@ -70,6 +70,12 @@ X1_FAILED = "경고: 코드 문맥(X1) 특징 추출 실패"
 #: The private key by which the extraction child reports a code_context failure to the parent; it
 #: is removed before the features reach a report, the cache or the model.
 _X1_ERROR = "_x1_error"
+# Stage details for a person watching (depbee.flow); never in a report.
+_TIME_LIMIT = "시간 제한 초과로 중단"
+_PRERELEASE = "prerelease는 분석 범위 밖"
+_NO_BASELINE = "registry 정보만 확인함, 비교할 이전 stable 버전이 없어 tarball은 받지 않음"
+_CACHED_SOURCE = "registry 정보는 확인함, tarball 대신 캐시한 특징 사용"
+_CACHED = "캐시한 결과 사용"
 #: Same definitions as depbee-analyzer's package_json extractor.
 INSTALL_SCRIPT_KEYS = ("preinstall", "install", "postinstall")
 DEPENDENCY_FIELDS = ("dependencies", "optionalDependencies")
@@ -210,6 +216,20 @@ class _RegistrySource:
         return dataclasses.replace(snapshot, source_dir=source)
 
 
+class _Announced:
+    """The new version's SnapshotSource for build_row, which reads the old snapshot, then the
+    new one, and only then runs the extractors: once the new snapshot is there, the sources are
+    acquired and extraction starts (bounded.note)."""
+
+    def __init__(self, source) -> None:
+        self._source = source
+
+    def get_snapshot(self, package: str, version: str, *, include_source: bool = False):
+        snapshot = self._source.get_snapshot(package, version, include_source=include_source)
+        bounded.note("extract")
+        return snapshot
+
+
 class FeatureExtractorBackend:
     """The calls into depbee-analyzer, kept apart so tests can run without network access.
 
@@ -282,8 +302,9 @@ class FeatureExtractorBackend:
         new_source = self._local_source(local, packument) if local else source
         # label is a dataset column; inference does not use it.
         row = self._build_row(
-            name, old, new, 0, self._extractors, old_source=source, new_source=new_source
-        )
+            name, old, new, 0, self._extractors, old_source=source,
+            new_source=_Announced(new_source),
+        )  # fmt: skip
         new_json = (
             new_source.get_snapshot(name, new).package_json if local else packument["versions"][new]
         )
@@ -295,6 +316,7 @@ class FeatureExtractorBackend:
         features = {**row.features, **self._x1_features(pair, read)}
         found = None
         if self.ruleset_version:
+            bounded.note("rules")
             found = _scan_rules(read, pair)
         return features, new_json, found
 
@@ -480,6 +502,7 @@ class ExtractorAnalyzer:
         for index, change in enumerate(changes, start=1):
             if self.progress:
                 self.progress(index, len(changes), change)
+            flow.package(index, len(changes), change)
             started = time.monotonic()
             with bounded.budget():  # one time budget per change (check: the service's)
                 result, cache_hit = self._analyze(change, package_input)
@@ -498,6 +521,7 @@ class ExtractorAnalyzer:
         try:
             return self._analyze_change(change, package_input)
         except (GuardError, OSError, *self.backend.errors) as exc:
+            flow.fail(_TIME_LIMIT if isinstance(exc, bounded.TimeLimitError) else None)
             return {"status": "failed", "error": str(exc) or type(exc).__name__}, False
 
     def packument(self, name: str) -> dict:
@@ -545,11 +569,14 @@ class ExtractorAnalyzer:
     def _analyze_change(self, change: dict, package_input: bool) -> tuple[dict, bool]:
         name, new = change["after"]["name"], change["after"]["version"]
         if not is_stable(new):
+            for key in flow.PACKAGE_KEYS:
+                flow.mark(key, "skipped", _PRERELEASE if key == "fetch" else None)
             return {
                 "status": "unsupported",
                 "reason": "out_of_training_scope",
                 "error": f"{new} is a prerelease; the model was trained on stable versions only",
             }, False
+        flow.begin("fetch")
         packument = self.packument(name)
         local = self.local_sources.get((name, new))
         if local is None:
@@ -577,6 +604,9 @@ class ExtractorAnalyzer:
 
         baseline = select_baseline(packument, new, known if self.known_malicious else None)
         if baseline is None:
+            flow.mark("fetch", "done", _NO_BASELINE)  # the metadata only: no tarball
+            flow.mark("extract", "skipped")
+            flow.mark("rules", "skipped")
             excluded = "".join(f"; {v} skipped as known malicious ({', '.join(ids)})"
                                for v, ids in skipped)  # fmt: skip
             return {
@@ -600,6 +630,12 @@ class ExtractorAnalyzer:
         x1_error = None
         if cache_hit:
             new_json = packument["versions"][new]
+            flow.mark("fetch", "cached", _CACHED_SOURCE)  # the metadata was still read
+            flow.mark("extract", "cached", _CACHED)
+            if self.rules:
+                flow.mark("rules", "cached", _CACHED)
+            else:
+                flow.mark("rules", "skipped")
         else:
             features, new_json, found = self.backend.extract(
                 name, baseline.version, new, packument, local
@@ -608,6 +644,14 @@ class ExtractorAnalyzer:
             x1_error = features.pop(_X1_ERROR, None)  # never in a report, the cache or the model
             if self.rules:
                 found = self._rule_result(found)
+            # The child announced extract and rules as it reached them (bounded.note); whatever
+            # it did not announce ended with it.
+            flow.mark("fetch", "done")
+            flow.mark("extract", "done")
+            if not self.rules:
+                flow.mark("rules", "skipped")
+            else:
+                flow.mark("rules", "failed" if "error" in found else "done")
         old_json = packument["versions"][baseline.version]
         evidence = self._evidence(
             change, baseline, local, old_json, new_json, features, package_input, skipped

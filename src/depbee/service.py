@@ -15,7 +15,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import __version__, bundled, config
+from . import __version__, bundled, config, flow
 from .analysis import bounded, cache
 from .analysis.artifact import ArtifactAnalyzer
 from .contracts import GuardError, elapsed_since, parse_json
@@ -180,6 +180,7 @@ def scan_project(
     # Intended error priority: option conflict before reading lockfiles, local sources after.
     if analysis and extract:
         raise GuardError("Use either an analysis file or extraction, not both")
+    flow.begin("lockfile")
     request = plan_project(project, base_lock, base_ref=base_ref)
     sources = _local_sources(local_sources or [], extract, local_root)
     predictor, detectors, source = _assets(model_dir, known_malicious_dir)
@@ -417,6 +418,7 @@ def check_package(
     # The metadata read and the analysis of the one change share its time budget.
     with bounded.budget():
         fetch_started = time.monotonic()
+        flow.begin("fetch")  # no lockfile: the stage before is passed over
         try:
             packument = analyzer.packument(name)
         except analyzer.backend.errors as exc:
@@ -509,6 +511,7 @@ def _preview(
                 (work / "package.json").write_bytes(package_bytes)
                 (work / "package-lock.json").write_bytes(lock_bytes)
                 base.write_bytes(lock_bytes)
+                flow.begin("lockfile", "npm으로 새 lockfile 계산(설치 스크립트 끔)")
                 npm_version = npm_cli.update_lock(work, names)
                 new_package = (work / "package.json").read_bytes()
                 new_lock = (work / "package-lock.json").read_bytes()

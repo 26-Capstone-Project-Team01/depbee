@@ -9,7 +9,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from . import __version__, config, terminal
+from . import __version__, config, flow, terminal
 from .actions import plain_number, score_raw, score_text
 from .analysis.extractor import X1_FEATURES
 from .contracts import GuardError
@@ -567,6 +567,26 @@ def _verdict(report: dict) -> str:
     return OVERALL_LABELS.get(report["status"], report["status"])
 
 
+def _subject(report: dict) -> str | None:
+    """The line under the verdict of a report with exactly one result: which update it is, the
+    package and its old -> new version, so that it reads at a glance. A package check (check)
+    has no lockfile version: its old one is the version it was compared with, if any. None for
+    any other count: more results are listed one by one below, never on this line."""
+    if len(report["results"]) != 1:
+        return None
+    row = report["results"][0]
+    name, after = _clean(row["package"]), row.get("after_version")
+    new = "삭제" if after is None else _clean(after)
+    if report.get("input_kind") == "package":
+        before = row.get("compared_version")
+        if before is None:
+            return f"대상: {name} {new}"
+    else:
+        before = row.get("before_version")
+    old = "새로 추가" if before is None else _clean(before)
+    return f"대상: {name} {old} → {new}"
+
+
 def _summary(results: list[dict], package_input: bool) -> str:
     counts = Counter(row["status"] for row in results)
     if not package_input and counts["removed"] == len(results):
@@ -792,6 +812,9 @@ def _print_text(report: dict) -> None:
         sys.stdout.reconfigure(errors="backslashreplace")
     package_input = report.get("input_kind") == "package"
     print(f"depbee 검사 결과: {_verdict(report)} (종료 코드 {report['exit_code']})")
+    subject = _subject(report)
+    if subject is not None:
+        print(subject)
     print(_summary(report["results"], package_input))
     for emphasized, rest in _notices(report):
         print(f"{emphasized} {rest}")
@@ -817,7 +840,10 @@ def _print_screen(report: dict, paint, preview: dict | None, code: int) -> None:
     package_input = report.get("input_kind") == "package"
     # No incoming version is not drawn as a pass: its chip has no tone.
     status = "none" if _nothing_inspected(report) else report["status"]
-    lines = ["", *terminal.report_head(paint, _verdict(report), status, code), ""]
+    lines = ["", *terminal.report_head(paint, _verdict(report), status, code)]
+    subject = _subject(report)
+    lines += ["", f"  {paint('strong', subject)}"] if subject is not None else []
+    lines.append("")
     counts = [_summary(report["results"], package_input)]
     if report.get("elapsed_seconds") is not None:
         counts.append(ELAPSED.format(seconds=report["elapsed_seconds"]))
@@ -891,7 +917,7 @@ def _row_lines(row: dict, report: dict, paint=terminal.plain) -> list[str]:
         lines += [f"    - {_clean(evidence)}" for evidence in row["evidence"]]
     rest = row.get("explanation_rest")
     if row.get("explanation") or rest:
-        lines.append("  판단에 크게 작용한 특징 (+ 위험 쪽, - 정상 쪽):")
+        lines.append("  판단에 크게 작용한 특징 (로그 오즈 기여도, + 점수 상승, - 점수 하락):")
         for item in row.get("explanation", []):
             sign = "+" if item["contribution"] > 0 else "-"
             name = item["feature"]
@@ -1491,62 +1517,91 @@ def main(argv: list[str] | None = None) -> int:
                 ), file=sys.stderr)  # fmt: skip
             return 0
         progress = None
-        # Extraction takes seconds per package; show progress unless stdout is JSON.
+        live = None
+        # Extraction takes seconds per package; show progress unless stdout is JSON. A person at
+        # the terminal sees one line of stages instead (stderr only, terminal.FlowLine).
         if args.format == "text" and (args.command in ("check", "update") or args.extract):
             if hasattr(sys.stderr, "reconfigure"):
                 sys.stderr.reconfigure(errors="backslashreplace")
-            progress = _progress
-        if args.command == "update":
-            if args.confirm_warnings and args.apply is None:
-                raise GuardError(f"{CONFIRM_OPTION} needs --apply")
-            options = {"model_dir": args.model_dir, "progress": progress,
-                       "cache_dir": args.cache_dir, "no_cache": args.no_cache,
-                       "known_malicious_dir": args.known_malicious_dir}  # fmt: skip
-            if args.apply is None:
-                result = preview_update(args.project, args.packages, **options)
+            if terminal.interactive(sys.stderr):
+                live = terminal.FlowLine(sys.stderr, _clean)
             else:
-                result = apply_update(args.project, args.packages, mode=args.apply,
-                                      confirm=args.confirm_warnings, **options)  # fmt: skip
-            report, apply = result["report"], result.get("apply")
-            failed = _emit(report, args, result["preview"], apply)
-            _record("update_preview", args, report, result["preview"], apply)
-            if failed is not None:  # the apply is printed and recorded; now the file's error
-                if hasattr(sys.stderr, "reconfigure"):
-                    sys.stderr.reconfigure(errors="backslashreplace")
-                print(OUTPUT_FAILED, file=sys.stderr)
-                raise failed
-            return report["exit_code"] if apply is None else _apply_exit(report, apply)
-        if args.command == "check":
-            name, version = _split_package(args.package)
-            report = check_package(
-                name,
-                version,
-                model_dir=args.model_dir,
-                progress=progress,
-                cache_dir=args.cache_dir,
-                no_cache=args.no_cache,
-                known_malicious_dir=args.known_malicious_dir,
-            )
-            _emit(report, args)
-            return report["exit_code"]
-        report = scan_project(
-            args.project,
-            args.base_lock,
-            base_ref=args.base_ref,
-            analysis=args.analysis,
-            extract=args.extract,
-            local_sources=args.local_source,
-            local_root=args.local_root,
+                progress = _progress
+        if live is None:
+            return _run(args, progress)
+        with flow.tracking(flow.Flow(live)) as followed:
+            try:
+                report_exit = _run(args, progress, live)
+            except BaseException:
+                followed.fail()  # the failed stage stays on the line
+                live.close(keep=True)
+                raise
+            live.close()
+            return report_exit
+    except (GuardError, OSError, ValueError, RecursionError) as exc:
+        error = {"status": "error", "exit_code": 2, "error": str(exc)}
+        print(json.dumps(error, ensure_ascii=True), file=sys.stderr)
+        return 2
+
+
+def _run(args: argparse.Namespace, progress, live=None) -> int:
+    """check, update and scan once the progress display is chosen; live: the stage line, taken
+    away before the result is written."""
+
+    def shown() -> None:
+        if live is not None:
+            live.close()
+
+    if args.command == "update":
+        if args.confirm_warnings and args.apply is None:
+            raise GuardError(f"{CONFIRM_OPTION} needs --apply")
+        options = {"model_dir": args.model_dir, "progress": progress,
+                   "cache_dir": args.cache_dir, "no_cache": args.no_cache,
+                   "known_malicious_dir": args.known_malicious_dir}  # fmt: skip
+        if args.apply is None:
+            result = preview_update(args.project, args.packages, **options)
+        else:
+            result = apply_update(args.project, args.packages, mode=args.apply,
+                                  confirm=args.confirm_warnings, **options)  # fmt: skip
+        report, apply = result["report"], result.get("apply")
+        shown()
+        failed = _emit(report, args, result["preview"], apply)
+        _record("update_preview", args, report, result["preview"], apply)
+        if failed is not None:  # the apply is printed and recorded; now the file's error
+            if hasattr(sys.stderr, "reconfigure"):
+                sys.stderr.reconfigure(errors="backslashreplace")
+            print(OUTPUT_FAILED, file=sys.stderr)
+            raise failed
+        return report["exit_code"] if apply is None else _apply_exit(report, apply)
+    if args.command == "check":
+        name, version = _split_package(args.package)
+        report = check_package(
+            name,
+            version,
             model_dir=args.model_dir,
             progress=progress,
             cache_dir=args.cache_dir,
             no_cache=args.no_cache,
             known_malicious_dir=args.known_malicious_dir,
         )
+        shown()
         _emit(report, args)
-        _record("scan", args, report)
         return report["exit_code"]
-    except (GuardError, OSError, ValueError, RecursionError) as exc:
-        error = {"status": "error", "exit_code": 2, "error": str(exc)}
-        print(json.dumps(error, ensure_ascii=True), file=sys.stderr)
-        return 2
+    report = scan_project(
+        args.project,
+        args.base_lock,
+        base_ref=args.base_ref,
+        analysis=args.analysis,
+        extract=args.extract,
+        local_sources=args.local_source,
+        local_root=args.local_root,
+        model_dir=args.model_dir,
+        progress=progress,
+        cache_dir=args.cache_dir,
+        no_cache=args.no_cache,
+        known_malicious_dir=args.known_malicious_dir,
+    )
+    shown()
+    _emit(report, args)
+    _record("scan", args, report)
+    return report["exit_code"]

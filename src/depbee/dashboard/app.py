@@ -64,7 +64,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 from starlette.routing import Route
 
-from .. import history, mcp, service, terminal
+from .. import flow, history, mcp, service, terminal
 from ..actions import plain_number, score_text
 from ..cli import (
     APPLY_REASON_LABELS,
@@ -316,6 +316,11 @@ CHECK_UNFINISHED = (
     "상태를 확인하세요."
 )
 PREVIEW_GONE_TITLE = "미리보기가 없습니다"
+SCAN_GONE_TITLE = "검사 화면이 없습니다"
+SCAN_GONE = (
+    "이 lockfile 변경 검사가 없습니다(오래되어 지워졌거나 대시보드를 다시 시작함). 기록 화면에서 "
+    "결과를 찾거나 검사를 다시 실행하세요."
+)
 PROJECT_MISSING = "등록한 프로젝트 폴더를 찾을 수 없습니다."
 PREVIEW_FAILED = "업데이트 검사를 끝내지 못했습니다(파일이나 데이터를 읽거나 쓰지 못함)."
 SCAN_TITLE = "lockfile 변경 검사 오류"  # error.html's heading for a scan (default: the update one)
@@ -878,7 +883,7 @@ def build_app(
             preview=None if preview is None else _preview_lines(preview, _clean),
             apply=None if applied is None else _apply_view(
                 applied["apply"], CONFIRMED_STORED, threshold=stored["report"].get("threshold")),
-            **_report(stored["report"]),
+            **flow_of(run_id), **_report(stored["report"]),
         )  # fmt: skip
 
     # Update checks of this process only, newest last, each under the id of its address. Every
@@ -895,7 +900,11 @@ def build_app(
     # Neither is ever read from the files as they are later (_scope uses the first for what
     # the update removes and the second for the rest). At most KEPT_PREVIEWS are kept; the one
     # that runs is the newest (busy), so it is never the one dropped.
+    # Each also holds its flow (depbee.flow), the stages the work reported so far. scans: the
+    # lockfile change scans sent with live=1, each under the id of its address, as previews but
+    # with state "done" holding report and run_id; at most KEPT_PREVIEWS.
     previews: OrderedDict[str, dict] = OrderedDict()
+    scans: OrderedDict[str, dict] = OrderedDict()
     busy = threading.Lock()  # one check, scan or apply at a time; pages stay open meanwhile
 
     def preview_page(request: Request, kept: dict, preview_id: str, status: int = 200,
@@ -917,6 +926,7 @@ def build_app(
             else None, lines=_preview_lines(result["preview"], _clean),
             blocked=[_apply_item(item, _clean, _text_label, threshold) for item in blocked],
             blocked_reason=APPLY_REASON_LABELS["known_malicious_hit"],
+            **_flow_context(kept),
             required=[_apply_item(item, _clean, _text_label, threshold) for item in required],
             changed=bool(result["report"]["results"]),
             npmrc=NPMRC_NO_INSTALL if result["preview"]["project_npmrc_ignored"] else None,
@@ -940,8 +950,33 @@ def build_app(
             carried="" if back is None else "?" + urlencode({"back": back}),
             analyzing=progress is not None, done=done, total=total, current=name,
             current_version=version, width=round(100 * done / total) if total else 0,
-            refresh=CHECK_REFRESH,
+            refresh=CHECK_REFRESH, job_kind="update", job_url=f"/previews/{preview_id}",
+            **_flow_context(kept),
         )  # fmt: skip
+
+    def scan_job_page(request: Request, kept: dict, scan_id: str, state: str) -> Response:
+        """The page of a scan sent with live=1 that is running or failed: check.html as for an
+        update check, with job_kind "scan" and the stages its work reported (flow)."""
+        found = _project(kept["project_id"])
+        context = _flow_context(kept)
+        # As an update check counts: the package the analyzer is on, index - 1 done before it.
+        target = context["flow_target"] or {}
+        done, total = (target.get("index") or 1) - 1, target.get("total")
+        return page(
+            request, "check.html", project=found, section="updates", preview_id=None,
+            state=state, names=[], created_at=kept["created_at"], error=kept.get("error"),
+            back=None, carried="", analyzing=bool(target), done=done, total=total,
+            current=target.get("name"), current_version=target.get("after_version"),
+            width=round(100 * done / total) if total else 0, refresh=CHECK_REFRESH,
+            job_kind="scan", job_url=f"/scans/{scan_id}", **context,
+        )  # fmt: skip
+
+    def flow_of(run_id: int) -> dict:
+        """The flow context of the live job of this process that recorded run_id, else none."""
+        for kept in [*previews.values(), *scans.values()]:
+            if kept.get("state") == "done" and kept.get("run_id") == run_id:
+                return _flow_context(kept)
+        return {"flow": None, "flow_target": None}
 
     def work(job: dict, path: Path, names: list[str], hold: history.Hold) -> None:
         """Run one update check to its end in its own thread and leave what came of it in job:
@@ -955,18 +990,41 @@ def build_app(
 
         try:
             try:
-                outcome = _run_preview(path, names, {**scan_options, "progress": progress})
+                with flow.tracking(job["flow"]):
+                    outcome = _run_preview(path, names, {**scan_options, "progress": progress})
             except Exception:  # nothing leaves a check running for ever
                 outcome = PREVIEW_FAILED
             if isinstance(outcome, str):
+                job["flow"].fail()  # before the state: a failed check shows where it stopped
                 job["error"] = outcome
                 job["state"] = "failed"
             else:
                 result, new_package, new_lock, run_id = outcome
+                job["flow"].finish()
                 job.update(result=result, new_package=new_package, new_lock=new_lock,
                            run_id=run_id, created_at=_now(),
                            declared_new=_lock_declared(new_lock))  # fmt: skip
                 job["state"] = "done"  # last: a reader of a done check finds all of it
+        finally:
+            finish(hold)
+
+    def scan_work(job: dict, path: Path, hold: history.Hold) -> None:
+        """Run one scan sent with live=1 to its end in its own thread (as work() does for an
+        update check), leaving its report and run id, or its error, in job."""
+        try:
+            try:
+                with flow.tracking(job["flow"]):
+                    outcome = _run_scan(path, scan_options)
+            except Exception:  # nothing leaves a scan running for ever
+                outcome = SCAN_FAILED
+            if isinstance(outcome, str):
+                job["flow"].fail()
+                job["error"] = outcome
+                job["state"] = "failed"
+            else:
+                job["flow"].finish()
+                job["report"], job["run_id"] = outcome
+                job["state"] = "done"
         finally:
             finish(hold)
 
@@ -1020,7 +1078,8 @@ def build_app(
             preview_id = secrets.token_urlsafe(16)
             job = {"project_id": found["id"], "generation": found["generation"], "names": names,
                    "created_at": _now(), "state": "running", "progress": None,
-                   "declared": _declared(found["path"], dependencies)}  # fmt: skip
+                   "declared": _declared(found["path"], dependencies),
+                   "flow": flow.Flow()}  # fmt: skip
             previews[preview_id] = job
             while len(previews) > KEPT_PREVIEWS:
                 previews.popitem(last=False)
@@ -1049,6 +1108,21 @@ def build_app(
             return _text(404, "등록된 프로젝트가 아닙니다.")
         if hold == "busy":
             return stopped(request, 409, BUSY_TITLE, BUSY, BUSY_NOTE, found)
+        if form.get("live", []) == ["1"]:  # the page's own button: follow it at its address
+            try:
+                scan_id = secrets.token_urlsafe(16)
+                scans[scan_id] = {"project_id": found["id"], "generation": found["generation"],
+                                  "created_at": _now(), "state": "running",
+                                  "flow": flow.Flow()}  # fmt: skip
+                while len(scans) > KEPT_PREVIEWS:
+                    scans.popitem(last=False)
+                threading.Thread(target=scan_work, args=(scans[scan_id], Path(found["path"]), hold),
+                                 name="depbee-scan").start()  # fmt: skip
+            except BaseException:  # no thread took the lock and the hold over
+                scans.pop(scan_id, None)
+                finish(hold)
+                raise
+            return RedirectResponse(f"/scans/{scan_id}", 303)
         try:
             outcome = await run_in_threadpool(_run_scan, Path(found["path"]), scan_options)
         finally:
@@ -1097,6 +1171,23 @@ def build_app(
         return page(request, "inventory.html", project=_project(stored["project_id"]),
                     section="history", inventory_id=inventory_id, not_recorded=None,
                     **_inventory_view(stored["summary"]))  # fmt: skip
+
+    def show_scan(request: Request) -> Response:
+        """A scan sent with live=1: its stages while it runs, its error, or once done its stored
+        run (or the result itself when it could not be recorded)."""
+        scan_id = request.path_params["scan_id"]
+        kept = scans.get(scan_id)
+        found = None if kept is None else _project(kept["project_id"])
+        if found is None or found["generation"] != kept["generation"]:
+            scans.pop(scan_id, None)
+            return stopped(request, 404, SCAN_GONE_TITLE, SCAN_GONE, None)
+        state = kept["state"]  # read once: the scan's thread may end it meanwhile
+        if state != "done":
+            return scan_job_page(request, kept, scan_id, state)
+        if kept["run_id"] is not None:
+            return RedirectResponse(f"/runs/{kept['run_id']}", 303)
+        return finished(request, "scanned.html", found, not_recorded=SCAN_NOT_RECORDED,
+                        **_flow_context(kept), **_report(kept["report"]))  # fmt: skip
 
     def show_preview(request: Request) -> Response:
         preview_id = request.path_params["preview_id"]
@@ -1217,6 +1308,7 @@ def build_app(
             Route("/projects/{project_id:int}/scans", scan, methods=["POST"]),
             Route("/projects/{project_id:int}/inventories", check_inventory, methods=["POST"]),
             Route("/inventories/{inventory_id:int}", show_inventory),
+            Route("/scans/{scan_id}", show_scan),
             Route("/previews/{preview_id}", show_preview),
             Route("/previews/{preview_id}/apply", apply, methods=["POST"]),
             Route("/runs/{run_id:int}", run),
@@ -2090,6 +2182,15 @@ def _run_row(run: dict) -> dict:
     }  # fmt: skip
 
 
+def _flow_context(kept: dict) -> dict:
+    """flow (the stages, depbee.flow.Flow.view) and flow_target (the latest package) of a kept
+    job, for its pages."""
+    followed = kept.get("flow")
+    if followed is None:
+        return {"flow": None, "flow_target": None}
+    return {"flow": followed.view(), "flow_target": followed.target()}
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
@@ -2407,7 +2508,49 @@ def _result(row: dict, report: dict) -> dict:
             for item in explanation
         ],
         "rest": _rest_line(row, report.get("threshold")) if row.get("explanation_rest") else None,
-    }
+        "shap": _shap(row, report),
+        "elapsed": None if row.get("elapsed_seconds") is None
+        else f"{row['elapsed_seconds']:.3f}초" + (" (캐시한 feature 사용)" if row.get("cache_hit") else ""),
+    }  # fmt: skip
+
+
+def _shap(row: dict, report: dict, top: int = 3) -> dict | None:
+    """The model's explanation as the report and the inspector draw it: the top features by
+    the size of their contribution, each a bar from a centre line (right: towards risk, left:
+    towards normal) with its readable name, its observed value and its signed number; then, in
+    the same log-odds units and apart from the score and threshold, the model's base value, the
+    sum of every other feature and their total. None without an explanation: nothing is drawn
+    rather than an empty or made-up chart."""
+    explanation = row.get("explanation") or []
+    if not explanation:
+        return None
+    ranked = sorted(explanation, key=lambda item: -abs(item["contribution"]))
+    shown, hidden = ranked[:top], ranked[top:]
+    scale = max(abs(item["contribution"]) for item in shown) or 1
+    bars = []
+    for item in shown:
+        value = item["contribution"]
+        width = round(50 * abs(value) / scale, 2)
+        bars.append({
+            "feature": _feature_label(item["feature"]),
+            "value": _feature_value(item["feature"], item["value"]),
+            "contribution": f"{value:+.2f}",
+            "side": "risk" if value > 0 else "normal" if value < 0 else "even",
+            "toward": "점수 상승" if value > 0 else "점수 하락" if value < 0 else "영향 없음",
+            "x": 50 if value >= 0 else round(50 - width, 2),
+            "width": width,
+        })  # fmt: skip
+    rest = row.get("explanation_rest")
+    if not rest:
+        return {"bars": bars, "rest": None}
+    others = rest["others_sum"] + sum(item["contribution"] for item in hidden)
+    total = sum(item["contribution"] for item in explanation) + rest["others_sum"]
+    return {"bars": bars, "rest": {
+        "count": rest["others_count"] + len(hidden), "sum": f"{others:+.2f}",
+        "base": f"{rest['base_value']:+.2f}", "total": f"{total + rest['base_value']:+.2f}",
+        # The stored score the total stands for, as the report words it: nothing is inferred.
+        "score": None if row.get("score") is None
+        else score_text(row["score"], report.get("threshold"))}}  # fmt: skip
 
 
 def _models() -> list[dict]:

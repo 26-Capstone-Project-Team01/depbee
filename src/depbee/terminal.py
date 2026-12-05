@@ -346,3 +346,60 @@ def next_steps(command: str, report: dict, apply: dict | None = None) -> list[st
         confirmation = CONFIRM_STEP.format(count=len(confirm)) if confirm else ""
         steps.append(BLOCKED_STEP if blocked else APPLY_STEP + confirmation)
     return steps
+
+
+# The words for a stage that is not running any more, on the flow line (depbee.flow states).
+FLOW_STATE_WORDS = {"done": "완료", "cached": "캐시 재사용", "skipped": "건너뜀", "failed": "실패"}
+FLOW_ALL = {"lockfile", "ml", "known", "gate"}  # stages over every change: no package shown
+
+
+class FlowLine:
+    """A flow listener (depbee.flow.Flow) for an interactive stderr: one line, written again in
+    place as the work reaches each stage: the package it is on with both versions, and the
+    stage. Nothing but what the work reported, no estimate and no clock. clean escapes package
+    text (cli._clean). close() takes the line away, or keeps it (a stop) with a line break."""
+
+    def __init__(self, stream, clean) -> None:
+        self.stream, self.clean, self.shown = stream, clean, 0
+
+    def __call__(self, flow) -> None:
+        self._draw(self.text(flow))
+
+    def text(self, flow) -> str:
+        view = flow.view()
+        active = next((stage for stage in view if stage["state"] == "active"), None)
+        if active is not None:
+            stage, now = active, f"{active['label']} 중"
+        else:
+            closed = [s for s in view if s["state"] in FLOW_STATE_WORDS]
+            if not closed:
+                return ""
+            stage = closed[-1]
+            now = f"{stage['label']} {FLOW_STATE_WORDS[stage['state']]}"
+        target = flow.target()
+        if target is None or stage["key"] in FLOW_ALL:
+            return now
+        before, after = target["before_version"], target["after_version"]
+        versions = self.clean(after if before is None else f"{before} -> {after}")
+        return f"[{target['index']}/{target['total']}] {self.clean(target['name'])} {versions} · {now}"
+
+    def _draw(self, text: str) -> None:
+        room = shutil.get_terminal_size().columns - 1  # never wrap, or \r cannot take it back
+        while _width(text) > room and text:
+            text = text[:-1]
+        try:
+            self.stream.write("\r" + text + " " * max(0, self.shown - _width(text)))
+            self.stream.flush()
+        except (OSError, ValueError):  # a display problem never stops the scan
+            return
+        self.shown = _width(text)
+
+    def close(self, keep: bool = False) -> None:
+        if not (keep or self.shown):
+            return
+        try:
+            self.stream.write("\n" if keep else "\r" + " " * self.shown + "\r")
+            self.stream.flush()
+        except (OSError, ValueError):
+            pass
+        self.shown = 0

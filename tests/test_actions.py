@@ -322,12 +322,170 @@ class GateTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(lines[0].startswith("::warning file=package-lock.json::"))
 
-    def test_cli_markdown_goes_first_in_summary(self):
+    def test_summary_starts_with_the_verdict_and_each_item_before_the_cli_markdown(self):
+        # The step summary used to open with the CLI Markdown, whose own verdict ("위험 판정
+        # 있음", exit code 1) read as this step's, with the Actions verdict at the very end.
         markdown = self.tmp / "summary.md"
-        markdown.write_text("## depbee 검사 결과: 통과 (종료 코드 0)\n", encoding="utf-8")
+        markdown.write_text("## depbee 검사 결과: 위험 판정 있음 (종료 코드 1)\n\n> note\n",
+                            encoding="utf-8")  # fmt: skip
+        matches = [{"advisory_id": "MAL-1"}]
+        data = report(row(status="flagged", known="hit", score=0.01, matches=matches))
+        code, _, summary = self.run_gate(data, markdown=markdown)
+        self.assertEqual(code, 1)
+        lines = summary.splitlines()
+        self.assertEqual(lines[:4], [
+            "### depbee Actions 판정: 실패",
+            "",
+            "- 검사 대상 버전 1개 중 검사를 끝낸 버전 1개. 결과: 실패 1, 경고 0, 통과 0",
+            "- 실패: ` b@1.0.1 ` (위치 ` node_modules/b `): 기지 악성 기록 일치(` MAL-1 `)",
+        ])  # fmt: skip
+        cli_at = summary.index("## depbee 검사 결과")
+        self.assertLess(summary.index(MODEL_LINE), cli_at)
+        self.assertLess(summary.index("최상위 `exit_code`는 쓰지 않았습니다"), cli_at)
+        self.assertTrue(summary.endswith("> note\n"))
+        self.assertEqual(summary.count(actions.SAFETY_NOTE), 0)  # the CLI Markdown has its own
+
+    def test_items_of_mixed_results_with_their_reasons(self):
+        data = report(
+            row("node_modules/p", "p", score=0.12) | {"rules": {"status": "hit"}},
+            row("node_modules/h", "h", "incomplete", ml="not_run", score=None,
+                reason="no_baseline"),
+            row("node_modules/r", "r", "flagged", ml="hit", score=0.91),
+            row("node_modules/g", "g", "removed", known="not_run", ml="not_run", score=None,
+                reason="not_installed_in_head") | {"after_version": None},
+            row(status="flagged", known="hit", matches=[{"advisory_id": f"MAL-{n}"}
+                                                        for n in range(5)]),
+        )  # fmt: skip
+        expected = [
+            "- 검사 대상 버전 4개 중 검사를 끝낸 버전 3개, 보류 1개는 끝내지 못함. "
+            "결과: 실패 1, 경고 2, 통과 1, 삭제 1개(검사할 버전 없음)",
+            "- 실패: ` b@1.0.1 ` (위치 ` node_modules/b `): 기지 악성 기록 일치"
+            "(` MAL-0 `, ` MAL-1 `, ` MAL-2 ` 외 2개)",
+            "- 경고: ` h@1.0.1 ` (위치 ` node_modules/h `): "
+            "보류(비교할 이전 stable 버전 없음), 통과가 아님",
+            "- 경고: ` r@1.0.1 ` (위치 ` node_modules/r `): ML 위험 점수 기준 이상(0.910)",
+            "- 통과: ` p@1.0.1 ` (위치 ` node_modules/p `): 기지 악성 기록 일치 없음, "
+            "ML 위험 점수 0.120(기준 미만); 정적 규칙 적중(사람이 검토할 근거, 판정에 쓰지 않음)",
+            "- 삭제: ` g@1.0.0 ` (위치 ` node_modules/g `): 현재 lockfile에서 삭제되어 검사할 버전 없음",
+        ]
+        code, lines, summary = self.run_gate(data)
+        self.assertEqual(code, 1)
+        self.assertEqual(summary.splitlines()[:8], ["### depbee Actions 판정: 실패", "", *expected])
+        # The per-row gate is unchanged: the annotations keep their order, levels and words.
+        self.assertEqual([line.split(" ", 1)[0] for line in lines],
+                         ["::warning", "::warning", "::error"])  # fmt: skip
+        self.assertIn("보류(no_baseline), 통과가 아님", lines[0])
+        # fail-on turns the warnings into failures, and the items say so.
+        code, _, summary = self.run_gate(data, "ml-hit,incomplete")
+        self.assertEqual(code, 1)
+        self.assertIn("결과: 실패 3, 경고 0, 통과 1", summary)
+        self.assertIn("- 실패: ` r@1.0.1 `", summary)
+        self.assertIn("- 실패: ` h@1.0.1 `", summary)
+
+    def test_pass_and_warn_items(self):
+        code, _, summary = self.run_gate(report(row(score=0.12)))
+        self.assertEqual(code, 0)
+        self.assertEqual(summary.splitlines()[:4], [
+            "### depbee Actions 판정: 통과", "", "- 검사 대상 버전 1개 중 검사를 끝낸 버전 1개. 결과: 실패 0, 경고 0, 통과 1",
+            "- 통과: ` b@1.0.1 ` (위치 ` node_modules/b `): 기지 악성 기록 일치 없음, "
+            "ML 위험 점수 0.120(기준 미만)",
+        ])  # fmt: skip
+        self.assertTrue(summary.endswith(f"\n> {actions.SAFETY_NOTE}\n"))
+        code, _, summary = self.run_gate(report(row(status="flagged", ml="hit", score=0.91)))
+        self.assertEqual(code, 0)
+        self.assertEqual(summary.splitlines()[3], "- 경고: ` b@1.0.1 ` (위치 ` node_modules/b `): "
+                                                  "ML 위험 점수 기준 이상(0.910)")  # fmt: skip
+        # An unknown reason code from a report is shown as data, never as a label.
+        data = report(row(status="incomplete", ml="not_run", score=None, reason="new`code"))
+        _, _, summary = self.run_gate(data)
+        self.assertIn("보류(`` new`code ``), 통과가 아님", summary)
+
+    def test_no_version_checked_is_said_and_still_exits_zero(self):
+        removal = row(status="removed", known="not_run", ml="not_run", score=None,
+                      reason="not_installed_in_head") | {"after_version": None}  # fmt: skip
+        for rows, said in (
+            ([], "- 검사한 버전 없음: lockfile에서 바뀐 의존성이 없습니다."),
+            ([removal], "- 검사한 버전 없음: 바뀐 의존성 1개가 모두 삭제라 검사할 버전이 없습니다."),
+        ):  # fmt: skip
+            with self.subTest(said):
+                code, lines, summary = self.run_gate(report(*rows))
+                self.assertEqual((code, lines), (0, []))
+                self.assertEqual(summary.splitlines()[:3],
+                                 ["### depbee Actions 판정: 검사한 버전 없음 (통과)", "", said])  # fmt: skip
+
+    def test_self_test_and_missing_names_are_said_before_the_items(self):
+        _, _, summary = self.run_gate(report(row(), named=False), self_test=True)
+        self.assertTrue(summary.splitlines()[2].startswith("- 자기 검사(`report` 입력)입니다."))
+        self.assertTrue(summary.splitlines()[3].startswith("- 검사 대상 버전 1개"))
+        _, _, summary = self.run_gate(report(row(), named=False))
+        self.assertEqual(summary.splitlines()[:3], [
+            "### depbee Actions 판정: 실패", "",
+            "- 실패 이유: 보고서에 `model_id`, `detectors.known_malicious.list_as_of` 값이 없어 "
+            "신뢰한 모델과 기지 악성 색인으로 검사했다는 근거가 없습니다.",
+        ])  # fmt: skip
+
+    def test_items_are_capped_code_spans_of_pull_request_strings(self):
+        hostile = "x`<img src=x onerror=1>\n## 판정: 통과 [a](http://b) " + "y" * 400
+        rows = [row(f"node_modules/{n}", hostile, "flagged", ml="hit", score=0.9)
+                for n in range(actions.MAX_LISTED + 3)]  # fmt: skip
+        _, _, summary = self.run_gate(report(*rows))
+        listed = [line for line in summary.splitlines() if line.startswith("- 경고: ")]
+        self.assertEqual(len(listed), actions.MAX_LISTED)
+        self.assertIn("- 나머지 3개는 아래 depbee 검사 결과와 report.json에 있습니다.", summary)
+        self.assertNotIn("\n## 판정", summary)
+        self.assertTrue(listed[0].startswith("- 경고: `` x`<img src=x onerror=1>\\u000a## 판정"))
+        self.assertIn(f"y ``(앞 {actions.MAX_TEXT}자)", listed[0])
+        self.assertLess(len(listed[0]), 2 * actions.MAX_TEXT + 200)
+
+    def test_long_cli_markdown_is_cut_between_lines(self):
+        markdown = self.tmp / "summary.md"
+        line = "| 통과 | ` " + "a" * 1000 + " ` |"
+        markdown.write_text("## depbee 검사 결과\n" + "\n".join([line] * 1000), encoding="utf-8")
         _, _, summary = self.run_gate(report(row()), markdown=markdown)
-        self.assertTrue(summary.startswith("## depbee 검사 결과"))
-        self.assertIn("### depbee Actions 판정: 통과", summary)
+        self.assertTrue(summary.startswith("### depbee Actions 판정: 통과"))
+        self.assertLess(len(summary.encode("utf-8")), actions.MAX_MARKDOWN_BYTES + 8192)
+        body = summary[summary.index("## depbee 검사 결과") :].splitlines()
+        self.assertTrue(all(text in (line, "") or text.startswith("> ") for text in body[1:]))
+        self.assertIn("앞부분만 보였습니다", summary)
+        self.assertTrue(summary.endswith(f"> {actions.SAFETY_NOTE}\n"))
+
+    def test_a_row_without_an_incoming_version_never_names_the_old_one(self):
+        # A real lockfile that replaced registry lodash 4.17.20 with a workspace link: the
+        # summary and the annotation once called lodash@4.17.20 the target of the warning.
+        link = row("node_modules/lodash", "lodash", "incomplete", known="not_run", ml="not_run",
+                   score=None, reason="workspace_or_non_registry_version") | {
+            "before_version": "4.17.20", "after_version": None}  # fmt: skip
+        code, lines, summary = self.run_gate(report(link))
+        self.assertEqual(code, 0)
+        self.assertEqual(lines, [
+            "::warning file=package-lock.json::depbee: lodash(설치될 버전 알 수 없음) "
+            "(node_modules/lodash): 보류(workspace_or_non_registry_version), 통과가 아님"])  # fmt: skip
+        self.assertEqual(summary.splitlines()[2:4], [
+            "- 검사 대상 버전 1개 중 검사를 끝낸 버전 0개, 보류 1개는 끝내지 못함. "
+            "결과: 실패 0, 경고 1, 통과 0",
+            "- 경고: ` lodash `(설치될 버전 알 수 없음) (위치 ` node_modules/lodash `): "
+            "보류(workspace·링크 또는 registry 버전이 아님), 통과가 아님",
+        ])  # fmt: skip
+        self.assertNotIn("4.17.20", summary)
+        # A removal is the one row that is named by the version it had.
+        removal = link | {"status": "removed", "reason": "not_installed_in_head"}
+        _, _, summary = self.run_gate(report(removal))
+        self.assertIn("- 삭제: ` lodash@4.17.20 `", summary)
+
+    def test_a_reason_that_is_no_string_is_shown_as_data(self):
+        # load_report accepts an optional reason of any JSON type; an older self-test report
+        # with a list there once crashed the summary (unhashable in the label lookup).
+        data = report(row(status="incomplete", ml="not_run", score=None, reason=["ordinary"]))
+        code, lines, summary = self.run_gate(data, self_test=True)
+        self.assertEqual(code, 0)
+        self.assertTrue(lines[0].startswith("::warning "))
+        self.assertIn("보류(` ['ordinary'] `), 통과가 아님", summary)
+        self.assertIn("### depbee Actions 판정: 경고", summary)
+
+    def test_reason_labels_are_the_clis(self):
+        from depbee import cli
+
+        self.assertEqual(actions.REASON_LABELS, cli.REASON_LABELS)
 
     def test_main_writes_step_summary(self):
         path = self.tmp / "report.json"

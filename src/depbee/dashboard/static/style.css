@@ -361,6 +361,10 @@ main { max-width: 104rem; padding: 1rem .75rem 1.5rem; }
 .head-title h1 { margin: 0; }
 .head-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .head-actions form { margin: 0; }
+.head-hint { flex-basis: 100%; max-width: 34rem; margin: 0; color: var(--muted); font-size: .8125rem; }
+.head-other { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; flex-basis: 100%; padding-top: .4rem; border-top: 1px dashed var(--line-2); }
+.head-other-label { color: var(--muted); font-size: .8125rem; font-weight: 700; }
+.head-other button { min-height: 2.75rem; padding-inline: .7rem; background: transparent; font-size: .8125rem; white-space: normal; text-align: left; }
 /* How many a view holds; the updates of a current check stand out in ink, not honey (honey is
    what is picked). */
 .view-count { display: inline-grid; place-items: center; min-width: 1.5rem; height: 1.25rem; margin-left: .4rem; padding: 0 .4rem; border-radius: 999px; background: var(--head); color: var(--muted); font: 700 .8125rem/1 var(--mono); font-variant-numeric: tabular-nums; }
@@ -766,3 +770,137 @@ ul.detectors { margin: .3rem 0 0; padding: 0; color: var(--muted); font-size: .8
 .score-chart .tick-label { text-anchor: end; }
 .score-chart .value { fill: var(--risk); font-weight: 700; }
 .chart-values .ident { color: var(--risk); font-family: var(--mono); font-weight: 700; overflow-wrap: anywhere; }
+
+/* Quick read (report.html .quick, preview.html .answer): the question, the gate's answer with its
+   mark and words, and why. The wash and the edge repeat the words; the words carry it alone. */
+.quick, .answer { border-left: 5px solid var(--tone); background: var(--ground); --ground: var(--head); --tone: var(--muted); }
+.quick.risk, .answer.risk { --ground: var(--risk-wash); --tone: var(--risk); }
+.quick.hold, .answer.hold { --ground: var(--hold-wash); --tone: var(--hold); }
+.quick.pass, .answer.pass { --ground: var(--pass-wash); --tone: var(--pass); }
+.quick { margin: 0; padding: .55rem .9rem .6rem; border-bottom: 1px solid var(--line); }
+.quick p { max-width: none; margin: 0; overflow-wrap: anywhere; }
+.quick-q { color: var(--muted); font-size: .8125rem; font-weight: 600; }
+.quick-a, .answer-a { display: flex; align-items: center; gap: .45rem; color: var(--ink); }
+.quick-a strong { font-size: 1.0625rem; }
+.quick-why { font-size: .9375rem; }
+.answer { max-width: 46rem; margin: 1rem 0; padding: .9rem 1.1rem 1rem; border-radius: 0 8px 8px 0; }
+.answer h2 { margin: 0; color: var(--muted); font-size: .9375rem; }
+.answer-a { margin: .35rem 0 .2rem; }
+.answer-a strong { font-size: clamp(1.375rem, 4vw, 1.875rem); letter-spacing: -.02em; }
+.answer-a .cell { width: 1.35rem; height: 1.55rem; }
+.answer-why { max-width: none; margin: 0; }
+.answer-moves { max-width: none; margin: .7rem 0 .6rem; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.answer-moves li { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; padding: .4rem 0; border-bottom: 1px solid var(--line); }
+.answer-moves .ident { font-weight: 700; overflow-wrap: anywhere; }
+.answer-moves .move { font-family: var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.answer > p:last-child { margin-bottom: 0; }
+
+/* The model's explanation (shap.html): name and observed value, a bar from the centre line, the
+   signed number and its direction in words. Both bars are solid from the centre line: the side
+   says up or down, and the words beside it say the same, so colour is never alone. */
+.shap h4 { margin: .9rem 0 .2rem; }
+.shap-list { max-width: none; margin: .5rem 0; padding: 0; list-style: none; }
+.shap-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(6rem, 9rem) auto; grid-template-areas: "name bar number" "value bar number"; align-items: center; gap: .1rem .7rem; padding: .45rem 0; border-top: 1px solid var(--line); }
+.shap-name { grid-area: name; font-weight: 700; overflow-wrap: anywhere; }
+.shap-value { grid-area: value; color: var(--muted); font-size: .8125rem; overflow-wrap: anywhere; }
+.shap-bar { grid-area: bar; width: 100%; height: .8rem; }
+.shap-track { fill: var(--head); }
+.shap-mid { stroke: var(--ink); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.shap-row.risk .shap-fill { fill: var(--risk); }
+.shap-row.normal .shap-fill { fill: var(--pass); }
+.shap-number { grid-area: number; font-size: .8125rem; white-space: nowrap; }
+.shap-number b { font: 700 .9375rem var(--mono); font-variant-numeric: tabular-nums; }
+.shap-row.risk .shap-number b { color: var(--risk); }
+.shap-row.normal .shap-number b { color: var(--pass); }
+.shap .shap-rest { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; max-width: none; margin: .4rem 0 0; padding-top: .45rem; border-top: 1px dashed var(--line-2); font-size: .8125rem; }
+.shap-rest div { display: flex; justify-content: space-between; align-items: baseline; gap: .2rem .6rem; flex-wrap: wrap; }
+.shap-rest dt { color: var(--muted); }
+.shap-rest dd { margin: 0; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+@media (max-width: 30rem) {
+  .shap-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name number" "value number" "bar bar"; }
+}
+
+/* The engine's trace of one check (flow.html): one diagram, the stages joined in their run order
+   by a connector (a row where there is room, a column on a narrow screen). Each tile has its own
+   drawn mark and says its state in a glyph and words; the fill, the edge and the connector only
+   repeat them. The connector into the active stage of a running page carries a beat. */
+.flow { max-width: 60rem; margin: 1rem 0; padding: .9rem 1.1rem 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--sheet); box-shadow: var(--shadow); }
+.flow h2 { margin: 0 0 .4rem; font-size: 1rem; }
+.flow-target { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .55rem; max-width: none; margin: 0 0 .2rem; overflow-wrap: anywhere; }
+.flow-target-label { color: var(--muted); font-size: .8125rem; font-weight: 700; }
+.flow-target strong { font-size: 1.125rem; }
+.flow-target .move { font: 700 1rem var(--mono); font-variant-numeric: tabular-nums; }
+.flow-steps { --gap: 1.1rem; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--gap); max-width: none; margin: .8rem 0 .2rem; padding: 0; list-style: none; }
+.flow-step { position: relative; display: grid; justify-items: center; align-content: start; gap: .25rem; min-width: 0; text-align: center; }
+/* The connector from this stage to the next: from the right edge of this mark to the left edge
+   of the next, through the gap. Solid once this stage is past, dashed while it is ahead. */
+.flow-step:not(:last-child)::after { content: ""; position: absolute; z-index: 0; top: 1.375rem; left: calc(50% + 1.3rem); width: calc(100% - 2.6rem + var(--gap)); height: 3px; background: var(--ink); }
+.flow-step.is-pending:not(:last-child)::after, .flow-step:has(+ .is-pending):not(.is-active)::after { background: repeating-linear-gradient(90deg, var(--line-2) 0 6px, transparent 6px 11px); }
+.flow-step.is-active:not(:last-child)::after { background: repeating-linear-gradient(90deg, var(--line-2) 0 6px, transparent 6px 11px); }
+.flow-mark { position: relative; z-index: 1; display: grid; place-items: center; width: 2.4rem; height: 2.75rem; background: var(--line-2); clip-path: var(--hex); }
+.flow-mark svg { width: 1.3rem; height: 1.3rem; fill: none; stroke: var(--ink); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.flow-label { font-weight: 700; font-size: .875rem; line-height: 1.3; overflow-wrap: anywhere; }
+.flow-state { color: var(--muted); font-size: .8125rem; overflow-wrap: anywhere; }
+.flow-glyph { font-family: var(--mono); font-weight: 800; }
+.flow-detail { color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; }
+.flow-step.is-done .flow-mark { background: var(--honey); }
+.flow-step.is-done .flow-mark svg { stroke: var(--on-honey); }
+.flow-step.is-active .flow-mark { width: 2.8rem; height: 3.2rem; margin-top: -.225rem; background: var(--ink); }
+.flow-step.is-active .flow-mark svg { stroke: var(--honey); }
+.flow-step.is-active .flow-label { text-decoration: underline 3px var(--honey); text-underline-offset: .25em; }
+.flow-step.is-active .flow-state { color: var(--ink); font-weight: 700; }
+.flow-step.is-pending .flow-mark { background: var(--head); }
+.flow-step.is-pending .flow-mark svg { stroke: var(--muted); }
+.flow-step.is-skipped .flow-mark { background: var(--head); }
+.flow-step.is-skipped .flow-mark svg { stroke: var(--muted); stroke-dasharray: 2 2.5; }
+.flow-step.is-skipped .flow-label { color: var(--muted); }
+.flow-step.is-cached .flow-mark { background: var(--honey-wash); box-shadow: inset 0 0 0 3px var(--honey); }
+.flow-step.is-failed .flow-mark { background: var(--risk); }
+.flow-step.is-failed .flow-mark svg { stroke: var(--glyph); }
+.flow-step.is-failed .flow-state { color: var(--risk); font-weight: 700; }
+/* A replay of the recorded order (app.js): the stage it is on stands out, the ones after it wait. */
+.flow-steps.replaying .flow-step { opacity: .45; }
+.flow-steps.replaying .flow-step.replay-seen { opacity: 1; }
+.flow-steps.replaying .flow-step.replay-now .flow-mark { outline: 3px solid var(--honey); outline-offset: 2px; clip-path: none; border-radius: 50%; }
+.flow-replay { margin-top: .6rem; }
+.flow-replay button[aria-pressed="true"] { border-color: var(--ink); background: var(--honey); color: var(--on-honey); }
+.flow-replay .note { margin: .3rem 0 0; }
+@keyframes flow-beat { to { background-position: 22px 0; } }
+@keyframes flow-pulse { 50% { transform: scale(.9); } }
+@media (prefers-reduced-motion: no-preference) {
+  .flow.live .flow-step:has(+ .is-active)::after { background: repeating-linear-gradient(90deg, var(--honey-strong) 0 11px, var(--ink) 11px 22px); animation: flow-beat .7s linear infinite; }
+  .flow.live .flow-step.is-active .flow-mark { animation: flow-pulse 1.4s ease-in-out infinite; }
+  .flow-steps.replaying .flow-step { transition: opacity .25s; }
+}
+@media (max-width: 40rem) {
+  .flow-steps { --gap: .55rem; grid-auto-flow: row; grid-auto-columns: auto; }
+  .flow-step { grid-template-columns: 3rem minmax(0, 1fr); grid-template-areas: "mark label" "mark state" "mark detail"; justify-items: start; align-items: center; column-gap: .65rem; row-gap: 0; min-height: 3.2rem; text-align: left; }
+  .flow-mark { grid-area: mark; justify-self: center; }
+  .flow-label { grid-area: label; }
+  .flow-state { grid-area: state; }
+  .flow-detail { grid-area: detail; }
+  .flow-step:not(:last-child)::after { top: 2.75rem; left: calc(1.5rem - 1.5px); width: 3px; height: calc(100% - 2.75rem + var(--gap)); }
+  .flow-step.is-pending:not(:last-child)::after, .flow-step:has(+ .is-pending):not(.is-active)::after, .flow-step.is-active:not(:last-child)::after { background: repeating-linear-gradient(180deg, var(--line-2) 0 6px, transparent 6px 11px); }
+}
+@media (max-width: 40rem) and (prefers-reduced-motion: no-preference) {
+  .flow.live .flow-step:has(+ .is-active)::after { background: repeating-linear-gradient(180deg, var(--honey-strong) 0 11px, var(--ink) 11px 22px); animation-name: flow-beat-down; }
+}
+@keyframes flow-beat-down { to { background-position: 0 22px; } }
+
+/* The preview's heading is the change itself; the time is secondary. */
+.subject-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .7rem; overflow-wrap: anywhere; }
+.subject-title .ident { font-size: clamp(1.625rem, 4vw, 2.25rem); letter-spacing: -.02em; }
+.subject-title .move { font: 700 clamp(1.25rem, 3vw, 1.625rem) var(--mono); font-variant-numeric: tabular-nums; }
+.subject-when { max-width: none; margin: .1rem 0 0; color: var(--muted); font-size: .875rem; }
+.answer-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .5rem; max-width: none; margin: .7rem 0 .6rem; }
+.answer-facts > div { padding: .5rem .65rem; border: 1px solid var(--line-2); border-radius: 6px; background: var(--sheet); }
+.answer-facts dt { color: var(--muted); font-size: .8125rem; font-weight: 700; }
+.answer-facts dd { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin: .2rem 0 0; overflow-wrap: anywhere; }
+.answer-facts .score { font: 700 1rem var(--mono); font-variant-numeric: tabular-nums; }
+@media (forced-colors: active) {
+  .flow-step.is-active, .flow-step.is-failed { border-color: CanvasText; }
+  .flow-mark { background: Canvas; outline: 1px solid CanvasText; clip-path: none; }
+  .flow-step:not(:last-child)::after { background: CanvasText !important; }
+  .flow-mark svg { stroke: CanvasText !important; }
+  .shap-fill { fill: CanvasText !important; }
+}
