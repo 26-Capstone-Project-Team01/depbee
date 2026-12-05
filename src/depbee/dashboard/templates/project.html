@@ -14,6 +14,7 @@
 {% set open_item = "item=" ~ picked.run_id ~ "." ~ picked.position ~ "&" if picked is not none else "" %}
 {% set shown = namespace(inspector=false) %}
 {% include "project_head.html" %}
+{% include "preinstall.html" %}
 <div class="bench">
 <section class="pane" aria-labelledby="packages-title">
 <div class="pane-head">

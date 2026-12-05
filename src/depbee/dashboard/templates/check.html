@@ -1,5 +1,6 @@
 {% extends "base.html" %}
-{% set scan = job_kind is defined and job_kind == "scan" %}{% set kind = "lockfile 변경 검사" if scan else "업데이트 검사" %}
+{% set branch = branch|default(none) %}
+{% set scan = job_kind is defined and job_kind == "scan" %}{% set kind = "설치 전 검사" if branch else "lockfile 변경 검사" if scan else "업데이트 검사" %}
 {% block title %}{{ kind }} {{ "진행" if state == "running" else "오류" }} - depbee{% endblock %}
 {# Without the script a running check's page is loaded again by the browser; with it the script
    reads this address and puts what it says into #check-progress in place (static/app.js). #}
@@ -24,7 +25,7 @@
 {% else %}
 <h1>{{ kind }} 오류</h1>
 {% endif %}
-<p class="check-asked">{% if scan %}검사 대상: 지금 package-lock.json과 Git HEAD의 차이(npm을 실행하지 않음){% else %}요청한 대상: {% if names %}{{ names|join(", ") }}{% else %}전체(이름 없이 npm update, lockfile의 직접·간접 의존성 모두){% endif %}{% endif %} <span class="note">시작 {{ created_at|when }}</span></p>
+<p class="check-asked">{% if branch %}<code>{{ branch }}</code> 브랜치에서 요청한 lockfile을 검사합니다.{% elif scan %}검사 대상: 지금 package-lock.json과 Git HEAD의 차이(npm을 실행하지 않음){% else %}요청한 대상: {% if names %}{{ names|join(", ") }}{% else %}전체(이름 없이 npm update, lockfile의 직접·간접 의존성 모두){% endif %}{% endif %} <span class="note">시작 {{ created_at|when }}</span></p>
 {% if state == "running" %}
 {# Once the engine has reported a stage, its trace is the page's one picture, first, and the count
    is a line under it; before that (every stage still pending, or no trace) the bee over the bar
@@ -75,7 +76,8 @@
 <p>프로젝트 파일은 바꾸지 않았고 이력에 기록하지 않았습니다.</p>
 {% if url is not none %}
 <div class="confirm-actions">
-{% if scan %}<form method="post" action="{{ url }}/scans">
+{% if branch %}<a class="action" href="{{ url }}">설치 전 검사 대상으로 돌아가기</a>
+{% elif scan %}<form method="post" action="{{ url }}/scans">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <button type="submit" name="live" value="1">lockfile 변경 검사 다시 실행(scan)</button>
 </form>

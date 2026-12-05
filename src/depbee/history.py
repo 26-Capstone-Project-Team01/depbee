@@ -41,7 +41,7 @@ USER_VERSION = 4
 # PRAGMA application_id ("DPBE"): marks the file as a depbee history; the version alone does not.
 APPLICATION_ID = 0x44504245
 TIMEOUT = 1.5  # seconds to wait for a lock; the CLI has already printed its report
-KINDS = ("scan", "update_preview")
+KINDS = ("scan", "update_preview", "preinstall")
 STATUSES = ("flagged", "not_flagged", "incomplete", "removed")
 RESULT_COLUMNS = (
     "change_id", "location", "package", "before_version", "after_version", "status", "score",
@@ -165,6 +165,19 @@ CREATE TABLE IF NOT EXISTS inventories (
 CREATE INDEX IF NOT EXISTS inventories_by_project ON inventories (project_id, id)
 """
 INVENTORY_COLUMNS = ("id", "project_id", "created_at", "depbee_version", "status", "list_as_of")
+BRANCH_CHECKS = """
+CREATE TABLE IF NOT EXISTS branch_checks (
+    project_id INTEGER NOT NULL REFERENCES projects (id),
+    generation INTEGER NOT NULL,
+    branch TEXT NOT NULL,
+    lock_sha256 TEXT,
+    entries TEXT,
+    decision TEXT NOT NULL,
+    baseline_run_id INTEGER REFERENCES runs (id),
+    run_id INTEGER NOT NULL REFERENCES runs (id),
+    PRIMARY KEY (project_id, generation, branch)
+)
+"""
 # In a query _read() runs: the condition that a projects row is registered, and its
 # generation. A file older than version 4 has neither column: every project in it is
 # registered, at generation 0.
@@ -479,10 +492,13 @@ def record(
     base_ref: str | None = None,
     base_lock: bool | None = None,
     apply: dict | None = None,
+    branch_check: dict | None = None,
 ) -> int | None:
     """Store one report for a registered project and return the run id.
 
-    kind: "scan" or "update_preview" (then preview is the update preview). base_ref, base_lock:
+    kind: "scan", "preinstall", or "update_preview" (then preview is the update preview).
+    branch_check: the branch and optional passing snapshot, committed with a preinstall run.
+    base_ref, base_lock:
     the scan's --base-ref value and whether --base-lock was given (None for update previews).
     apply: the apply document of service.apply_update for this update preview, stored in the
     same transaction as its run (applies table: the original hashes from the preview, the new
@@ -495,6 +511,8 @@ def record(
     """
     if kind not in KINDS:
         raise ValueError(f"Unknown history kind: {kind}")
+    if (kind == "preinstall") != (branch_check is not None):
+        raise ValueError("A preinstall run requires its branch check")
     if apply is not None and (kind != "update_preview" or preview is None):
         raise ValueError("An apply is recorded with its update preview")
     try:
@@ -552,7 +570,43 @@ def record(
                 connection.execute(INSERT_PREVIEW, (run_id, project_id, created_at, *columns))
             if apply is not None:
                 _insert_apply(connection, run_id, preview, apply)
+            if branch_check is not None:
+                connection.execute(BRANCH_CHECKS)
+                connection.execute(
+                    "INSERT INTO branch_checks (project_id, generation, branch, lock_sha256, "
+                    "entries, decision, baseline_run_id, run_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT(project_id, generation, branch) DO UPDATE SET "
+                    "lock_sha256 = coalesce(excluded.lock_sha256, branch_checks.lock_sha256), "
+                    "entries = coalesce(excluded.entries, branch_checks.entries), "
+                    "baseline_run_id = coalesce(excluded.baseline_run_id, branch_checks.baseline_run_id), "
+                    "decision = excluded.decision, run_id = excluded.run_id",
+                    (project_id, branch_check["generation"], branch_check["branch"],
+                     branch_check["lock_sha256"], _json(branch_check["entries"])
+                     if branch_check["entries"] is not None else None,
+                     report["branch_comparison"]["decision"],
+                     run_id if branch_check["entries"] is not None else None, run_id),
+                )
         return run_id
+
+
+def last_branch_check(project_id: int, generation: int, branch: str) -> dict | None:
+    """Latest report and last passing snapshot. Older histories acquire the table on first use."""
+    with _connect(db_path(), create=False, read_only=True) as connection:
+        _check(connection)
+        if not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='branch_checks'"
+        ).fetchone():
+            return None
+        connection.row_factory = sqlite3.Row
+        row = connection.execute(
+            "SELECT b.lock_sha256, b.entries, b.run_id, b.decision, r.created_at, "
+            "b.baseline_run_id, base.created_at AS baseline_at "
+            "FROM branch_checks b JOIN runs r ON r.id=b.run_id "
+            "LEFT JOIN runs base ON base.id=b.baseline_run_id "
+            "WHERE b.project_id=? AND b.generation=? AND b.branch=?",
+            (project_id, generation, branch),
+        ).fetchone()
+        return {**dict(row), "entries": json.loads(row["entries"] or "{}")} if row else None
 
 
 def _insert_apply(connection, run_id: int, preview: dict, apply: dict) -> int:
@@ -776,8 +830,7 @@ def count_runs(project_id: int) -> int:
 def list_runs(
     project_id: int, limit: int | None = None, kind: str | None = None, *, with_peak: bool = False
 ) -> list[dict]:
-    """A project's runs, newest first, without the stored documents; kind: only its scans or
-    only its update previews (KINDS).
+    """A project's runs, newest first, without the stored documents; kind filters by KINDS.
 
     Each run has the report's status, exit_code, model_id and model_sha256 as stored, and
     counts per item status ({flagged, not_flagged, incomplete, removed}) for trends, and of its

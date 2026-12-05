@@ -202,6 +202,10 @@ def build_request(
         base = parse_json(read_base_lock(project, ref), f"{ref}:{head_lock}")
     before, base_hash = _snapshot(base)
     after, head_hash = _snapshot(read_json(head_lock))
+    return compare_entries(before, base_hash, after, head_hash)
+
+
+def compare_entries(before: dict, base_hash: str, after: dict, head_hash: str) -> dict:
     changes = []
     for location in sorted(before.keys() | after.keys()):
         old, new = before.get(location), after.get(location)

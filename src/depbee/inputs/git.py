@@ -314,6 +314,14 @@ def _detail(stderr: bytes) -> str:
     return f": {text[:300]}" if text else ""
 
 
+def current_branch(project: Path) -> str:
+    code, out, _ = _git(project, "symbolic-ref", "--quiet", "HEAD")
+    ref = out.rstrip(b"\r\n")
+    if code or not ref.startswith(b"refs/heads/"):
+        raise GuardError("설치 전 검사는 로컬 Git 브랜치를 체크아웃한 프로젝트에서 사용할 수 있습니다.")
+    return ref.removeprefix(b"refs/heads/").decode("utf-8")
+
+
 def read_base_lock(project: Path, ref: str) -> bytes:
     """Raw bytes of project/package-lock.json as committed in ref (any commit-ish)."""
     if not ref or ref.startswith("-"):
