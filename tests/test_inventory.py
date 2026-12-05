@@ -12,6 +12,7 @@ import json
 import sqlite3
 import unittest
 from collections import Counter
+from datetime import UTC
 from unittest import mock
 
 import test_dashboard  # the module: its test classes, imported by name, would run again here
@@ -240,11 +241,12 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
         listed = restarted.get(f"/projects/{project_id}/history").text
         self.assertIn(f'href="{address}"', listed)
         self.assertIn('기록<span class="view-count">1</span>', listed)  # the check is counted
-        html = restarted.get(address).text
+        with mock.patch.object(dashboard_app, "ZONE", UTC):  # times show in the host zone
+            html = restarted.get(address).text
         for shown in ("기지 악성 일치 있음", "MAL-EXAMPLE-0101", "MAL-EXAMPLE-0102",
                       "node_modules/other/node_modules/example", "설치 위치 <b>7</b>",
                       "서로 다른 버전 3개", "npm 공식 registry가 아닌 출처: 2개",
-                      "2026-11-01 00:00 UTC"):  # fmt: skip
+                      "2026-11-01 00:00 +00:00"):  # fmt: skip
             self.assertIn(shown, html)
         self.assertNotIn("MAL-EXAMPLE-0103", html)
         self.page(address)  # the page rules: one script, own links only

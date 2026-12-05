@@ -29,6 +29,7 @@ import types
 import unittest
 import venv
 from collections import Counter
+from datetime import timedelta, timezone
 from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
@@ -440,22 +441,34 @@ class PageTests(DashboardFixture):
         self.assertFalse(crosses((21, 0), (21, 30), box))  # beside it
         self.assertFalse(crosses((0, 30), (9, 0), box))  # ends before it
 
-    def test_journal_keeps_old_peak_scores_and_groups_runs_by_utc_date(self):
+    def test_unrepresentable_local_time_preserves_the_stored_timestamp(self):
+        stored = "9999-12-31T23:59:59Z"
+        with mock.patch.object(self.app, "ZONE", timezone(timedelta(hours=9))):
+            self.assertEqual(self.app._when(stored), stored)
+
+    def test_journal_keeps_old_peak_scores_and_groups_runs_by_local_date(self):
         report = self.scan_with(0.27)
         ids = [self.record(report) for _ in range(13)]
         with contextlib.closing(sqlite3.connect(self.db)) as db:
-            db.execute("UPDATE runs SET created_at = '2026-11-30T23:40:00Z'")
+            db.execute("UPDATE runs SET created_at = '2026-12-01T01:40:00Z'")
             db.execute("UPDATE runs SET created_at = '2026-12-02T00:30:00+09:00' WHERE id = ?",
                        (ids[-1],))
             # Legacy and out-of-range values have no numeric peak. Stored zero does.
             for run_id, score in zip(ids[:3], ("unknown", 1.2, 0), strict=True):
                 db.execute("UPDATE results SET score = ? WHERE run_id = ?", (score, run_id))
             db.commit()
-        html = self.page("/projects/1/history")
-        journal = html.split('<section class="history-journal"', 1)[1].split("</section>", 1)[0]
-        self.assertEqual(re.findall(r'<h3 class="journal-date">([^<]+)</h3>', journal),
-                         ["2026-12-01", "2026-11-30"])
-        self.assertIn("15:30 UTC", journal)
+        # The same stored UTC times fall on other dates east and west of UTC.
+        for hours, dates, times in (
+            (9, ["2026-12-02", "2026-12-01"], ("00:30 +09:00", "10:40 +09:00")),
+            (-5, ["2026-12-01", "2026-11-30"], ("10:30 -05:00", "20:40 -05:00")),
+        ):
+            with mock.patch.object(self.app, "ZONE", timezone(timedelta(hours=hours))):
+                html = self.page("/projects/1/history")
+            journal = html.split('<section class="history-journal"', 1)[1].split("</section>", 1)[0]
+            self.assertEqual(re.findall(r'<h3 class="journal-date">([^<]+)</h3>', journal), dates)
+            for time_text in times:
+                self.assertIn(time_text, journal)
+            self.assertNotIn("UTC", journal)
         self.assertEqual([int(i) for i in re.findall(r'href="/runs/(\d+)"', journal)], ids[::-1])
         entries = re.findall(r'<li>\s*<div class="journal-heading".*?</li>', journal, re.S)
         self.assertIn("점수 없음", entries[-1])
@@ -1201,7 +1214,7 @@ class CandidateTests(DashboardFixture):
         self.assertIn("지금의 package.json과 package-lock.json으로 실행한 전체 업데이트 검사의 결과입니다. "
                       "바뀐 의존성 1개: 위험 1, 통과 0, 보류 0.", updates)  # fmt: skip
         self.assertRegex(updates, rf'미리보기한 실행: <a href="/runs/{run}">#{run}</a> '
-                                  r"\(\d{4}-\d\d-\d\d \d\d:\d\d UTC, 전체\)</p>")  # fmt: skip
+                                  r"\(\d{4}-\d\d-\d\d \d\d:\d\d [+-]\d\d:\d\d, 전체\)</p>")  # fmt: skip
         for text in (
             '<th scope="row">example<span class="row-tags"> 직접 의존성</span>'
             '<span class="where">node_modules/example</span></th>',
@@ -1244,7 +1257,9 @@ class CandidateTests(DashboardFixture):
         self.check(self.nothing(), targets=None, changed_count=0)  # later: nothing would change
         html = self.page(self.packages)
         self.assertEqual(set(self.cells(html).values()), {'<span class="quiet">후보 없음</span>'})
-        self.assertRegex(html, r"\d\d:\d\d UTC의 전체 업데이트 검사에서 바뀌는 항목이 없었습니다.")
+        self.assertRegex(
+            html, r"\d\d:\d\d [+-]\d\d:\d\d의 전체 업데이트 검사에서 바뀌는 항목이 없었습니다."
+        )
         updates = self.page(self.updates)
         self.assertIn("전체 업데이트 검사의 결과입니다. 바뀌는 항목이 없었습니다.", updates)
         self.assertNotIn('class="stack candidates"', updates)
@@ -1307,7 +1322,7 @@ class CandidateTests(DashboardFixture):
         self.write(self.head, self.new)  # what the apply wrote
         updates = self.page(self.updates)
         self.assertRegex(updates, rf'실행 <a href="/runs/{run}">#{run}</a>의 업데이트를 '
-                                  r"[^<]* UTC에 반영했습니다. 반영한 뒤의 파일로는 아직")  # fmt: skip
+                                  r"[^<]* [+-]\d\d:\d\d에 반영했습니다. 반영한 뒤의 파일로는 아직")  # fmt: skip
         self.assertNotIn("그 결과는 현재 후보로 보지 않습니다.", updates)
         refused = history.record("update_preview", self.project, self.report, self.made_now(
             package_lock_sha256="3" * 64), apply=applied_document("refused", "project_changed"))  # fmt: skip
@@ -1374,7 +1389,9 @@ class CandidateTests(DashboardFixture):
         for _ in range(12):  # checked there: nothing would change
             self.check(self.nothing(), targets=None, changed_count=0)
         html = self.page(self.packages)
-        self.assertRegex(html, r"\d\d:\d\d UTC의 전체 업데이트 검사에서 바뀌는 항목이 없었습니다.")
+        self.assertRegex(
+            html, r"\d\d:\d\d [+-]\d\d:\d\d의 전체 업데이트 검사에서 바뀌는 항목이 없었습니다."
+        )
         self.assertNotIn("1.2.0", "".join(self.cells(html).values()))
         self.head.write_bytes(original)  # the same bytes as when the first check ran
         self.assertIn("후보 버전 1.2.0,", self.cells()["node_modules/example"])
@@ -3049,7 +3066,7 @@ class HeldPreviewTests(ScreenFixture):
         preview_id = self.preview_id("example")
         (run,) = history.list_runs(self.project_id)
         html = self.page(self.updates)
-        self.assertRegex(html, rf'<li><a href="/previews/{preview_id}">[^<]* UTC 미리보기 검토·반영'
+        self.assertRegex(html, rf'<li><a href="/previews/{preview_id}">[^<]* [+-]\d\d:\d\d 미리보기 검토·반영'
                                rf'</a> \(실행 #{run["id"]}\)')  # fmt: skip
         self.assertIn("<li>대상: example</li>", html)
         self.assertNotIn("반영을 시도하면 거부됩니다", html)
@@ -3073,7 +3090,7 @@ class HeldPreviewTests(ScreenFixture):
             preview_id = self.preview_id()
         html = self.page(self.updates)
         self.assertRegex(
-            html, rf'<a href="/previews/{preview_id}">[^<]* UTC 미리보기 검토·반영</a>\n'
+            html, rf'<a href="/previews/{preview_id}">[^<]* [+-]\d\d:\d\d 미리보기 검토·반영</a>\n'
         )
         self.assertIn("<li>대상: package.json 범위 안의 전체 의존성</li>", html)
         self.assertNotIn("/runs/", html)
@@ -3212,7 +3229,7 @@ class PreviewOpensTests(ScreenFixture):
                       "화면으로</a></p>", gate)  # fmt: skip
         updates = self.page(f"{self.packages}/updates")
         self.assertIn('<h2 id="previews-title">검토·반영할 미리보기</h2>', updates)
-        self.assertRegex(updates, rf'<li><a href="/previews/{preview_id}">[^<]* UTC 미리보기 '
+        self.assertRegex(updates, rf'<li><a href="/previews/{preview_id}">[^<]* [+-]\d\d:\d\d 미리보기 '
                                   r"검토·반영</a>")  # fmt: skip
         self.assertIn("열기만 해서는 아무것도 바꾸지 않습니다.", updates)
         self.page(f"/previews/{preview_id}")  # still held
