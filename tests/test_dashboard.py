@@ -2123,13 +2123,12 @@ class RegistrationTests(DashboardFixture):
             for absent in ('name="path"', 'type="file"', "webkitdirectory", "multipart",
                            'action="/projects"', "직접 입력", "절대 경로"):  # fmt: skip
                 self.assertNotIn(absent, html)
-        # Project management names the two things a project's pages run, and their CLI commands.
         projects = pages[1]
-        self.assertIn('등록한 뒤 프로젝트 화면에서 "전체 업데이트 검사(update)"나 "lockfile 변경 '
-                      '검사(scan)"를 실행합니다.', projects)  # fmt: skip
-        self.assertIn('기록된 실행이 없습니다. 프로젝트 화면에서 "전체 업데이트 검사(update)"나',
-                      projects)  # fmt: skip
-        self.assertIn("CLI로 실행한 depbee update·depbee scan도 기록됩니다.", projects)
+        self.assertIn("package-lock.json이 있는 npm 프로젝트 폴더를 선택하세요.", projects)
+        self.assertIn('href="/projects/1"', projects)
+        self.assertIn("패키지 목록", projects)
+        self.assertIn('action="/projects/1/previews"', pages[2])
+        self.assertIn('action="/projects/1/scans"', pages[2])
 
     def test_refused_folders(self):
         problem = self.app._registration_problem
@@ -2824,7 +2823,11 @@ class CheckFlowTests(ScreenFixture):
         updates = self.page(self.updates)
         self.assertIn('<th scope="row">example<span class="row-tags"> 직접 의존성</span>', updates)
         self.assertIn('<th scope="row">inner<span class="row-tags"> 간접 의존성</span>', updates)
-        self.assertIn('<strong>example</strong> <span class="row-tags">직접 의존성</span>', updates)
+        (run,) = history.list_runs(self.project_id)
+        selected = f'{self.updates}?item={run["id"]}.0'
+        self.assertIn(f'href="{selected}#candidate-evidence"', updates)
+        self.assertIn('<strong>example</strong> <span class="row-tags">직접 의존성</span>',
+                      self.page(selected))  # fmt: skip
         # Everything asked for: the changes by kind.
         self.changes({"node_modules/example": ("1.1.0", "1.2.0"),
                       "node_modules/other": ("1.0.0", "1.0.1"), inner: ("2.0.0", None)})  # fmt: skip
