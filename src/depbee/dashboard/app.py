@@ -393,13 +393,24 @@ def _finalize(value):
     return _clean(value) if isinstance(value, str) else value
 
 
+# The zone times are shown in: None is the host's local zone (with its DST); tests set a fixed one.
+ZONE = None
+
+
 def _when(value: object) -> object:
-    """A stored UTC time (ISO 8601 with Z) as "2026-11-21 09:30 UTC"; anything else as it is."""
+    """A stored time with an offset (UTC, ISO 8601 with Z) in ZONE as "2026-11-21 18:30 +09:00";
+    anything else as it is."""
     try:
         stamp = datetime.fromisoformat(value)
     except (TypeError, ValueError):
         return value
-    return value if stamp.tzinfo is None else stamp.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    if stamp.tzinfo is None:
+        return value
+    try:
+        local = stamp.astimezone(ZONE)
+    except (OSError, OverflowError, ValueError):
+        return value
+    return f"{local:%Y-%m-%d %H:%M} {local.isoformat(timespec='minutes')[16:]}"
 
 
 ENV = jinja2.Environment(
