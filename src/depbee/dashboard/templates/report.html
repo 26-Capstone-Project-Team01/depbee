@@ -6,18 +6,11 @@
    malicious one first, the only one that is a risk), then what was checked. Each comparison row shows its verdict, the package and the versions on one line (a removal is the stored status,
    and a version the report does not have is never read as new or removed), then the two sides. #}
 {% set known = results|selectattr("known_hit")|list %}
-{% set branch_comparison = branch_comparison|default(none) %}
-{% if branch_comparison %}
-<p><strong>설치 전 검사 · {{ {"refused":"설치 거부", "review":"설치 전 검토 필요", "passed":"검사 통과", "empty":"설치할 변경 없음"}[branch_comparison.decision] }}</strong>
- · <code>{{ branch_comparison.branch }}</code> · {{ "현재 lockfile 전체가 검사 대상입니다." if branch_comparison.first else "마지막으로 통과한 검사와 비교했습니다." }}
-{{ "이 lockfile을 다음 검사의 비교 기준으로 저장했습니다." if branch_comparison.advanced else "다음 검사에서도 이 변경을 다시 확인합니다." }}</p>
-<p class="note">설치를 진행할지는 이 결과를 보고 터미널에서 결정하세요.</p>
-{% endif %}
 <div class="summary">
 <div class="band">
 <h2 class="band-title">검사 결과: <span class="verdict {{ overall_cell }}"><span class="cell {{ overall_cell }}" aria-hidden="true"></span>{{ overall_label }}</span></h2>
 <ul class="band-counts">
-<li class="n-all">{{ "검사한 패키지" if package_input else "검사 대상" if branch_comparison and branch_comparison.first else "바뀐 의존성" }} <b>{{ counts.all }}</b></li>
+<li class="n-all">{{ "검사한 패키지" if package_input else "바뀐 의존성" }} <b>{{ counts.all }}</b></li>
 <li class="n-risk">위험 <b>{{ counts.risk }}</b></li>
 <li class="n-hold">보류 <b>{{ counts.hold }}</b></li>
 <li class="n-pass">통과 <b>{{ counts.pass }}</b></li>
@@ -39,7 +32,7 @@
 </ul>
 {% for emphasized, rest in notices %}<p class="warning{% if known and loop.first %} risk{% endif %}"><strong>{{ emphasized }}</strong> {{ rest }}</p>
 {% endfor %}
-<p class="note">범위: {% if package_input %}lockfile 없이 registry 정보로 이 버전 하나만{% elif branch_comparison and branch_comparison.first %}현재 lockfile에 기록된 의존성을{% else %}lockfile에서 바뀐 의존성만{% endif %} 검사했습니다. 프로젝트 전체의 안전성 평가가 아닙니다.</p>
+<p class="note">범위: {% if package_input %}lockfile 없이 registry 정보로 이 버전 하나만{% else %}lockfile에서 바뀐 의존성만{% endif %} 검사했습니다. 프로젝트 전체의 안전성 평가가 아닙니다.</p>
 </div>
 {% if results %}<div class="report-ledger">{% endif %}
 {% for row in results %}
