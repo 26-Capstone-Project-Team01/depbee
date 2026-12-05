@@ -265,7 +265,7 @@ body.start { display: grid; grid-template-columns: minmax(0, 1fr); place-items: 
 
 /* The shell. Narrow: a bar with the brand, the open project and the pages outside a project;
    the other projects are on the overview and the project management page. */
-.masthead { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; padding: .4rem .75rem; border-bottom: 1px solid var(--rail-line); background: var(--rail-bg); color: var(--rail-ink); --ground: var(--rail-bg); }
+.masthead { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; padding: .4rem .75rem; border-bottom: 1px solid var(--rail-line); background: var(--rail-bg); color: var(--rail-ink); --ground: var(--rail-bg); }
 .masthead a { text-decoration: none; }
 .brand { display: inline-flex; align-items: center; gap: .55rem; min-height: 2.75rem; }
 .wordmark { font-size: 1.25rem; font-weight: 800; letter-spacing: -.03em; }
@@ -290,7 +290,7 @@ body.start { display: grid; grid-template-columns: minmax(0, 1fr); place-items: 
 
 /* The rail's icons: the way home, the theme and the question mark. Each is a target a finger can
    hit around a sign drawn in the rail's ink, and has its name in words (base.html). */
-.home svg, .theme svg { display: block; width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.aux svg, .rail-toggle svg, .theme svg { display: block; width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .aux .home { gap: .45rem; }
 /* The rail's foot: the theme and the question mark. On the bar it is always the right end of a
    row, so that the bubble, which opens leftwards from it, stays inside the page: the end of the
@@ -340,8 +340,14 @@ body.start { display: grid; grid-template-columns: minmax(0, 1fr); place-items: 
 .aux a[aria-current] { background: var(--honey); color: var(--on-honey); }
 .aux { display: flex; flex-wrap: wrap; gap: .25rem; }
 .aux a { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.75rem; padding: .3rem .5rem; font-size: .8125rem; font-weight: 600; }
-/* Project management is where a project is added: a drawn plus, the link's name stays its text. */
-.aux .manage::before { content: ""; width: .7rem; height: .7rem; background: linear-gradient(currentColor, currentColor) 50% / 100% 2px no-repeat, linear-gradient(currentColor, currentColor) 50% / 2px 100% no-repeat; }
+.rail-toggle { position: absolute; top: .35rem; right: .4rem; display: inline-grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0; border: 0; background: transparent; color: var(--rail-ink); }
+.rail-toggle[hidden] { display: none; }
+.rail-toggle:hover { background: var(--rail-current); color: var(--rail-ink); }
+body.rail-folded .masthead :is(.aux,.tabs,.rail-foot) { display: none; }
+.rail-folded .rail-toggle svg { transform: rotate(180deg); }
+@media (max-width: 79.99rem) {
+  .masthead:has(.rail-toggle:not([hidden])) { padding-right: 3.5rem; }
+}
 @media (max-width: 45.99rem) {
   .masthead { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .15rem .5rem; }
   .masthead .brand { grid-row: 1; justify-self: start; }
@@ -361,10 +367,6 @@ main { max-width: 104rem; padding: 1rem .75rem 1.5rem; }
 .head-title h1 { margin: 0; }
 .head-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .head-actions form { margin: 0; }
-.head-hint { flex-basis: 100%; max-width: 34rem; margin: 0; color: var(--muted); font-size: .8125rem; }
-.head-other { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; flex-basis: 100%; padding-top: .4rem; border-top: 1px dashed var(--line-2); }
-.head-other-label { color: var(--muted); font-size: .8125rem; font-weight: 700; }
-.head-other button { min-height: 2.75rem; padding-inline: .7rem; background: transparent; font-size: .8125rem; white-space: normal; text-align: left; }
 /* How many a view holds; the updates of a current check stand out in ink, not honey (honey is
    what is picked). */
 .view-count { display: inline-grid; place-items: center; min-width: 1.5rem; height: 1.25rem; margin-left: .4rem; padding: 0 .4rem; border-radius: 999px; background: var(--head); color: var(--muted); font: 700 .8125rem/1 var(--mono); font-variant-numeric: tabular-nums; }
@@ -372,15 +374,14 @@ main { max-width: 104rem; padding: 1rem .75rem 1.5rem; }
 .path, .where { color: var(--muted); font-family: var(--mono); font-size: .8125rem; overflow-wrap: anywhere; }
 .path { margin: 0; }
 .where { display: block; font-weight: 400; }
-.views { display: flex; flex-wrap: wrap; gap: 0 1.5rem; margin-top: .9rem; border-bottom: 1px solid var(--line-2); }
+.views { display: flex; flex-wrap: wrap; gap: 0 clamp(.25rem, 2vw, 1.5rem); margin-top: .9rem; border-bottom: 1px solid var(--line-2); }
 .views a { display: inline-flex; flex: 1; align-items: center; justify-content: center; min-height: 2.75rem; margin-bottom: -1px; padding: .4rem .25rem; border-bottom: 3px solid transparent; font-weight: 600; text-decoration: none; }
 .views a:hover { border-bottom-color: var(--line-2); }
 .views a[aria-current] { border-bottom-color: var(--honey); font-weight: 800; }
-.trail ol { display: flex; flex-wrap: wrap; gap: .1rem .5rem; max-width: none; margin: 0 0 .5rem; padding: 0; color: var(--muted); font-size: .875rem; list-style: none; }
+.trail ol { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .5rem; max-width: none; margin: 0 0 .5rem; padding: 0; color: var(--muted); font-size: .875rem; list-style: none; }
 .trail li + li::before { content: "/"; margin-right: .5rem; }
 /* A long name breaks inside its own step: it never pushes the page sideways. */
-.trail li { min-width: 0; overflow-wrap: anywhere; }
-.trail a { display: inline-block; padding-block: .35rem; }
+.trail li, .trail a { display: inline-flex; align-items: center; min-height: 2.75rem; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 
 /* A view's list and what stands above it: the search, the candidates-only filter beside it,
    and the line that says what is known of the candidates. */
@@ -411,10 +412,12 @@ main { max-width: 104rem; padding: 1rem .75rem 1.5rem; }
 .search-box::after { content: ""; position: absolute; top: 50%; left: 1.35rem; width: .4rem; height: 2px; margin-top: .25rem; background: var(--muted); transform: rotate(45deg); pointer-events: none; }
 .state { max-width: none; margin: .75rem 0 0; padding: .55rem .8rem; border-left: 3px solid var(--ink); background: var(--head); font-size: .9375rem; }
 .filter-summary { font-size: .875rem; }
-.dep-basis { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem; max-width: none; margin: .35rem 0 0; }
-.dep-basis .help { flex: none; margin: -.65rem -.5rem -.65rem 0; }
 .reading { max-width: none; }
 .reading .note { max-width: 46rem; }
+
+@media (max-width: 45.99rem) {
+  .views { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
 
 /* Tables are ledgers on paper: a heavy rule on top, a quiet head, hairlines between rows. */
 table { width: 100%; margin: .75rem 0; border: 1px solid var(--line); border-radius: 8px; border-collapse: separate; border-spacing: 0; background: var(--sheet); box-shadow: var(--shadow); font-size: .9375rem; line-height: 1.45; --ground: var(--sheet); }
@@ -485,7 +488,6 @@ ul.detectors { margin: .3rem 0 0; padding: 0; color: var(--muted); font-size: .8
 #candidate-evidence { scroll-margin-top: 7.5rem; }
 #picked { scroll-margin-top: 6rem; }
 .inspector { display: block; margin: .25rem 0 .75rem; padding: .85rem 1rem 1rem; border: 1px solid var(--line-2); border-top: 3px solid var(--honey); background: var(--sheet); font: .9375rem/1.6 var(--sans); --ground: var(--sheet); }
-.inspector.idle { border-top-color: var(--line-2); }
 .inspector h2 { margin: 0; color: var(--muted); font-size: .8125rem; font-weight: 600; }
 .subject { margin: .15rem 0 0; }
 .subject strong { display: block; font: 700 1.125rem/1.35 var(--mono); overflow-wrap: anywhere; }
@@ -500,42 +502,17 @@ ul.detectors { margin: .3rem 0 0; padding: 0; color: var(--muted); font-size: .8
 .decision { display: flex; align-items: center; gap: .5rem; margin: 0; color: var(--tone); font-size: 1.375rem; font-weight: 800; line-height: 1.3; letter-spacing: -.02em; }
 .decision .cell { width: 1.25rem; height: 1.44rem; }
 .why { margin: .3rem 0 0; }
-.inspector .detectors dd .cell { margin-right: .3rem; vertical-align: -.2em; }
-.inspector .detectors .score { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-.gauge { display: block; width: 100%; height: .5rem; margin-top: .15rem; overflow: visible; }
-.gauge .track { fill: var(--line); }
-.gauge .fill { fill: var(--muted); }
-.gauge .fill.over { fill: var(--risk); }
-.gauge .tick { stroke: var(--ink); stroke-width: 2px; vector-effect: non-scaling-stroke; }
-/* What the pages run, each with its CLI command, in the inspector before a candidate. */
-.ops { padding-left: 1.1rem; font-size: .875rem; }
 /* The way to the page where the candidate's preview is reviewed and applied. */
 .inspect-apply { margin: .4rem 0 0; }
 .inspect-apply .action { width: 100%; border-color: var(--honey); background: var(--honey); color: var(--on-honey); white-space: normal; }
 .inspect-apply .action:hover { border-color: var(--honey-strong); background: var(--honey-strong); }
-.inspect-nav { margin: .35rem 0 0; }
-.inspect-nav a { display: inline-flex; align-items: center; min-height: 2.75rem; font-weight: 700; }
-.signal { margin-top: .9rem; padding-top: .7rem; border-top: 1px solid var(--line); }
-.signal h3, .idle h3 { margin: 0 0 .3rem; }
-.signal h3 { color: var(--muted); font-size: .875rem; font-weight: 600; }
-.signal h4 { color: var(--muted); font-size: .8125rem; }
-.signal ul { margin: .2rem 0; padding-left: 1.1rem; }
-.signal .note { margin: .25rem 0 0; }
 .pairs, .result dl { display: grid; grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr); gap: .25rem .9rem; margin: 0; }
-/* A score is read digit by digit: the short form and the stored value are both set in mono. */
-.signal .pairs dd { font-family: var(--mono); font-size: .875rem; font-variant-numeric: tabular-nums; }
-.signal .pairs dd .verdict, .signal .pairs dd strong { font-family: var(--sans); }
 .weights { padding: 0; list-style: none; }
 .weights li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 .6rem; padding: .25rem 0; }
 .weights b { font-family: var(--mono); font-size: .875rem; }
 .weights svg { grid-column: 1 / -1; }
 .bar rect.risk { fill: var(--risk); }
 .bar rect.normal { fill: var(--muted); }
-.inspect-actions { display: grid; gap: .5rem; margin: 1rem 0 .4rem; padding: 0; list-style: none; }
-.inspect-actions .action, .inspect-actions button { justify-content: flex-start; width: 100%; }
-.legend { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .5rem .8rem; align-items: start; }
-.legend dd { font-size: .875rem; }
-
 /* The updates view: what can be run, the previews still open, then the candidates. */
 /* The updates view's action line: the named check folded until opened, and its help. */
 .action-line { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem .75rem; margin: 0 0 .75rem; }
@@ -564,14 +541,11 @@ ul.detectors { margin: .3rem 0 0; padding: 0; color: var(--muted); font-size: .8
 .add .primary::before { content: ""; flex: none; width: 1.3rem; height: 1.05rem; background: currentColor; clip-path: polygon(0 0, 40% 0, 52% 18%, 100% 18%, 100% 100%, 0 100%); }
 .add .primary[aria-busy=true]::before { width: 1rem; height: 1rem; background: none; clip-path: none; }
 .projects { display: grid; gap: .75rem; max-width: none; margin: .75rem 0 0; padding: 0; list-style: none; }
-.projects li { padding: .9rem 1.1rem 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--sheet); box-shadow: var(--shadow); --ground: var(--sheet); }
+.projects > li { padding: .9rem 1.1rem 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--sheet); box-shadow: var(--shadow); --ground: var(--sheet); }
 .projects h3 { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .55rem; margin: 0; }
 .projects details { max-width: none; }
-.latest { display: flex; flex-wrap: wrap; gap: .4rem 1.5rem; max-width: none; margin: .6rem 0; }
-.latest dt { font-size: .8125rem; }
-.latest dd { font-weight: 700; }
 .project-links { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; max-width: none; margin: .7rem 0 0; }
-.project-links .note { margin-left: auto; }
+.project-links .note { margin-right: auto; }
 /* Taking a project off the list stands apart from the ways into it, at the card's end: a quiet
    link to the page that asks first (unregister.html), where the button is in the risk colour. */
 .project-links .unregister { display: inline-flex; align-items: center; min-height: 2.75rem; padding-inline: .4rem; color: var(--muted); font-size: .875rem; font-weight: 600; }
@@ -587,16 +561,21 @@ ul.detectors { margin: .3rem 0 0; padding: 0; color: var(--muted); font-size: .8
 .unregister-actions button:hover { border-color: var(--risk); background: var(--risk-wash); }
 
 /* The model page: what decides a verdict first, then what identifies the model. */
-.model-sheet { max-width: 58rem; padding: 1rem 1.1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--sheet); box-shadow: var(--shadow); }
-.model-sheet h2 { font-family: var(--mono); }
-.model-sheet .identity { display: grid; grid-template-columns: minmax(8rem, 28%) minmax(0, 1fr); gap: 0; max-width: none; }
-.identity dt, .identity dd { padding: .65rem .25rem; border-top: 1px solid var(--line); margin: 0; }
+.model-sheet { max-width: 60rem; padding: clamp(1rem, 3vw, 1.75rem); border: 1px solid var(--line); border-radius: 10px; background: var(--sheet); box-shadow: var(--shadow); }
+.model-sheet h2 { margin: 0 0 1rem; font: 700 clamp(1.1rem, 2vw, 1.5rem)/1.4 var(--mono); }
+.model-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); max-width: none; gap: .5rem; }
+.model-metrics > div { padding: .8rem 1rem; border-radius: 6px; background: var(--surface); }
+.model-metrics dt { font-size: .8125rem; }
+.model-metrics dd { margin-top: .3rem; font: 650 1rem/1.45 var(--mono); }
+.model-source { max-width: none; margin: 1rem 0 0; padding-top: .25rem; border-top: 1px solid var(--line); }
+.model-source summary { width: 100%; }
+.model-sheet .identity { display: grid; grid-template-columns: minmax(6rem, 24%) minmax(0, 1fr); max-width: none; margin-bottom: 0; }
+.identity dt, .identity dd { padding: .6rem .25rem; border-top: 1px solid var(--line); margin: 0; }
+.model-source dt { font-size: .875rem; }
 .guide-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1rem; max-width: 66rem; margin-top: 1.5rem; }
 .guide-cards section { margin: 0; padding: 1.15rem 1.25rem; border: 1px solid var(--line); border-radius: .65rem; background: var(--sheet); }
 .guide-cards h2 { margin-bottom: .7rem; }
 .guide-cards p:last-child { margin-bottom: 0; }
-.console-note { margin-top: 2rem; padding-top: .9rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .8125rem; }
-.console-note p { margin: .15rem 0; }
 .guide-link { text-decoration: none; }
 .guide-link[aria-current] { box-shadow: inset 0 -2px var(--honey); }
 
@@ -674,10 +653,6 @@ ul.detectors { margin: .3rem 0 0; padding: 0; color: var(--muted); font-size: .8
     min-width: 44px;
     min-height: 44px;
   }
-  .inspect-body, .inspect-nav .when-open, .inspect-nav .when-wide { display: none; }
-  #candidate-evidence:target .inspect-body, .idle .inspect-body { display: block; }
-  #candidate-evidence:target .when-open { display: inline-flex; }
-  #candidate-evidence:target .when-closed { display: none; }
 }
 @media (min-width: 46rem) {
   main { padding: clamp(1.5rem, 2.8vw, 3rem); }
@@ -722,10 +697,10 @@ ul.detectors { margin: .3rem 0 0; padding: 0; color: var(--muted); font-size: .8
   #candidate-evidence, #picked { scroll-margin-top: 35vh; }
   #candidate-evidence:focus-visible { outline: 0; box-shadow: none; }
   .inspector { position: fixed; top: 0; right: 0; bottom: 0; z-index: 2; width: var(--inspect); margin: 0; padding: 1.1rem 1.25rem 2rem; overflow-y: auto; overscroll-behavior: contain; border-width: 3px 0 0 1px; }
-  .inspect-nav .when-open, .inspect-nav .when-closed { display: none; }
 }
 @media (min-width: 64rem) and (max-width: 79.99rem) {
-  body.split .masthead { padding-right: calc(var(--inspect) + .75rem); }
+  body.split .masthead { padding-right: calc(var(--inspect) + 3.5rem); }
+  body.split .rail-toggle { right: calc(var(--inspect) + .4rem); }
 }
 /* Widest: the bar becomes the rail, with every project listed under the brand. */
 @media (min-width: 80rem) {
@@ -734,7 +709,7 @@ ul.detectors { margin: .3rem 0 0; padding: 0; color: var(--muted); font-size: .8
      focus stops above it (scroll-padding). */
   .masthead { position: sticky; top: 0; flex-flow: column nowrap; align-items: stretch; gap: 0; height: 100vh; padding: 1.1rem .75rem 0; overflow-y: auto; border-right: 1px solid var(--rail-line); border-bottom: 0; scroll-padding-block: 1rem 4.75rem; }
   .brand, .aux { flex: none; }
-  .brand { flex-wrap: wrap; gap: .1rem .6rem; padding: .5rem .5rem 1.4rem; }
+  .brand { flex-wrap: wrap; gap: .1rem .6rem; padding: .5rem 2.5rem 1.9rem .5rem; }
   /* Written before the projects, drawn after them: the bottom left of the page. */
   .rail-foot { position: sticky; bottom: 0; order: 1; margin: auto 0 0; padding: .5rem 0 .75rem; background: var(--rail-bg); }
   .wordmark { font: 800 1.75rem/1.25 var(--mono); letter-spacing: -.07em; }
@@ -745,9 +720,13 @@ ul.detectors { margin: .3rem 0 0; padding: 0; color: var(--muted); font-size: .8
   .tabs li { display: block; }
   .tab { padding: .45rem .6rem .5rem .8rem; }
   .tab[aria-current] { box-shadow: inset 4px 0 0 var(--honey); }
-  .aux { flex-direction: column; margin: 0 0 .9rem; padding-bottom: .9rem; border-bottom: 1px solid var(--rail-line); }
+  .aux { flex-direction: column; margin: 0 0 1.25rem; padding-bottom: 1.25rem; border-bottom: 1px solid var(--rail-line); }
   .aux a { justify-content: flex-start; padding-left: .8rem; }
   main { grid-column: 2; }
+  body.rail-folded { grid-template-columns: 3.5rem minmax(0, 1fr); }
+  .rail-folded .masthead .brand { display: none; }
+  .rail-toggle { top: 1.25rem; }
+
 }
 @media (prefers-reduced-motion: no-preference) {
   html { scroll-behavior: smooth; }
@@ -863,8 +842,7 @@ ul.detectors { margin: .3rem 0 0; padding: 0; color: var(--muted); font-size: .8
 .flow-steps.replaying .flow-step.replay-seen { opacity: 1; }
 .flow-steps.replaying .flow-step.replay-now .flow-mark { outline: 3px solid var(--honey); outline-offset: 2px; clip-path: none; border-radius: 50%; }
 .flow-replay { margin-top: .6rem; }
-.flow-replay button[aria-pressed="true"] { border-color: var(--ink); background: var(--honey); color: var(--on-honey); }
-.flow-replay .note { margin: .3rem 0 0; }
+.flow:has(.replaying) .replay { border-color: var(--ink); background: var(--honey); color: var(--on-honey); }
 @keyframes flow-beat { to { background-position: 22px 0; } }
 @keyframes flow-pulse { 50% { transform: scale(.9); } }
 @media (prefers-reduced-motion: no-preference) {

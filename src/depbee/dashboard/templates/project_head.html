@@ -1,13 +1,3 @@
-{# The head of a project's three views, on one line: its name with the state of its newest run
-   and its folder (cut to its last folders, whole on hover), and on the right the two things to
-   do, each named with its CLI command: check the update of everything (depbee update), which
-   is confirmed first (confirm.html) and ends on the page where it is reviewed and applied,
-   or scan the lockfile's uncommitted change
-   (depbee scan), and match every installed version against the known malicious index alone
-   (no CLI command; its results are in the history view). Under it the links between the views, each with how many it holds (app._head:
-   lockfile entries, current candidates, stored runs). A preview sent from the packages view
-   says what that view showed (back, app._back: kept and picked are that view's), so that the
-   preview's page can lead back to it. #}
 {% set url = "/projects/" ~ project.id %}
 <header class="project-head">
 <div class="head-line">
@@ -22,18 +12,10 @@
 {% if section == "packages" %}<input type="hidden" name="back" value="{{ kept }}{% if picked is not none %}item={{ picked.run_id }}.{{ picked.position }}{% endif %}">
 {% endif %}<button class="primary" type="submit" name="packages" value="">{{ "전체 업데이트 다시 검사(update)" if head.full else "전체 업데이트 검사(update)" }}</button>
 </form>
-<p class="head-hint" id="preview-hint">먼저 미리 검사합니다. 반영은 결과 화면에서 따로 고르며, 그 전까지 프로젝트 파일은 그대로입니다.</p>
-{# The two other checks: the lockfile's change against Git HEAD and the index-only match of every
-   installed version. Present and named as before, but quieter than the update preview. #}
-<div class="head-other" role="group" aria-labelledby="head-other-label">
-<span class="head-other-label" id="head-other-label">다른 검사</span>
+
 <form method="post" action="{{ url }}/scans">
 <input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" name="live" value="1" data-busy-label="lockfile 변경 검사 중…">lockfile 변경 검사(scan)</button>
 </form>
-<form method="post" action="{{ url }}/inventories">
-<input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" data-busy-label="lockfile 전체 버전 확인 중…">lockfile 전체 버전 기지 악성 확인</button>
-</form>
-</div>
 </div>
 {% endif %}
 </div>
@@ -41,8 +23,8 @@
 <p class="error">프로젝트 폴더를 찾을 수 없습니다. 폴더를 원래 위치로 되돌리면 다시 읽습니다. 옮긴 폴더는 <a href="/?manage=1">프로젝트 관리</a>에서 새로 등록하세요. 지난 실행과 반영 기록은 <a href="{{ url }}/history">기록</a>에 그대로 있습니다.</p>
 {% endif %}
 <nav class="views" aria-label="{{ project.name }} 화면">
-{% for key, path, label in (("packages", "", "패키지"), ("updates", "/updates", "업데이트"), ("history", "/history", "기록")) %}
-{% set count = head[key] %}
+{% for key, path, label in (("packages", "", "패키지"), ("registry", "/registry", "레지스트리 후보"), ("updates", "/updates", "검사 결과"), ("history", "/history", "기록")) %}
+{% set count = head.get(key) %}
 <a href="{{ url }}{{ path }}"{% if section == key %} aria-current="page"{% endif %}>{{ label }}{% if count is not none %}<span class="view-count{% if key == "updates" and count %} hot{% endif %}">{{ count }}</span>{% endif %}</a>
 {% endfor %}
 </nav>

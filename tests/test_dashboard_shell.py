@@ -84,23 +84,24 @@ class RailTests(ShellFixture):
                             ("/projects/1", None)):
             with self.subTest(url=url):
                 html = self.page(url)
-                menu = html.split('<nav class="aux" aria-label="관리와 정보">')[1].split("</nav>")[0]
+                menu = html.split('<nav id="workspace-nav" class="aux" aria-label="관리와 정보">')[1].split("</nav>")[0]
                 self.assertIn('워크스페이스', menu)
                 self.assertEqual(re.findall(r'<a [^>]*href="([^"]+)"', menu),
                                  ["/", "/?manage=1", "/model"])
                 self.assertIn("</svg>현황판</a>", menu)
+                for label in ("프로젝트 관리", "모델 정보"):
+                    self.assertIn(f"</svg>{label}</a>", menu)
+                self.assertIn('aria-expanded="true" aria-controls="workspace-nav project-nav rail-tools"', html)
                 current = re.findall(r'href="([^"]+)" aria-current="page"', menu)
                 self.assertEqual(current, [active] if active else [])
-                self.assertIn('<nav class="tabs" aria-label="프로젝트">', html)
+                self.assertIn('<nav id="project-nav" class="tabs" aria-label="프로젝트">', html)
                 self.assertIn('<a class="help guide-link" href="/help"', html)
 
-    def test_safety_notes_are_visible_and_help_groups_them_by_context(self):
+    def test_safety_notes_are_available_in_the_help_page(self):
         for url in ("/", "/?manage=1", "/model", "/projects/1", "/projects/1/updates",
                     "/projects/1/history", f"/runs/{self.scan}", "/projects/1/unregister"):
             with self.subTest(url=url):
-                note = unescape(self.page(url).split('<div class="console-note">')[1].split("</div>")[0])
-                self.assertIn(SAFETY_NOTE, note)
-                self.assertIn(ACCESS, note)
+                self.assertNotIn('class="console-note"', self.page(url))
         help_page = self.page("/help")
         self.assertEqual(re.findall(r"<section><h2>([^<]+)</h2>", help_page),
                          ["판정", "점수와 후보", "로컬 접속"])
@@ -135,7 +136,7 @@ class UnregisterTests(ShellFixture):
         self.assertNotIn('method="post" action="/projects/1/unregister"', outside)
         html = self.page(f"/projects/{self.project_id}/unregister")
         self.assertIn("<title>프로젝트 등록 해제 - depbee</title>", html)
-        self.assertIn(' aria-current="page">프로젝트 관리</a>', html)
+        self.assertIn('href="/?manage=1" aria-current="page"', html)
         main = html.split('<main id="main">', 1)[1].split("</main>", 1)[0]
         # Which project: its name and its whole path, and not the other one.
         self.assertIn("project 등록을 해제할까요?</h2>", main)
@@ -218,7 +219,7 @@ class UnregisterTests(ShellFixture):
         response = self.unregister()
         self.assertEqual(response.status_code, 200)
         self.assertIn('<p class="done" role="status">project 프로젝트의 등록을', response.text)
-        self.assertIn("등록한 프로젝트가 없습니다.", response.text)
+        self.assertNotIn('class="projects"', response.text)
         self.assertIn('<form method="post" action="/projects/pick">', response.text)
         self.assertNotIn("/unregister", response.text)
         for url in ("/", "/?manage=1"):  # the start page again: one button
@@ -231,7 +232,7 @@ class UnregisterTests(ShellFixture):
     def test_a_project_whose_folder_is_gone_is_unregistered_too(self):
         (self.other / "package-lock.json").unlink()
         self.other.rmdir()
-        self.assertIn('더 쓰지 않는 프로젝트는 아래 "등록 해제"로', unescape(self.page("/?manage=1")))
+        self.assertIn(f'href="/projects/{self.other_id}/unregister"', self.page("/?manage=1"))
         html = self.page(f"/projects/{self.other_id}/unregister")
         self.assertIn('<span class="cell gone" aria-hidden="true"></span>other 등록을', html)
         files = self.outside()
@@ -316,7 +317,7 @@ class UnregisterTests(ShellFixture):
                          (303, f"/projects/{self.project_id}"))  # fmt: skip
         self.assertEqual(self.listed(), [self.project_id, self.other_id])  # its old place
         for run_id in (self.scan, self.applied_run):
-            self.assertIn(f'href="/runs/{run_id}">#{run_id}</a>',
+            self.assertIn(f'class="journal-card" href="/runs/{run_id}"',
                           self.page("/projects/1/history"))  # fmt: skip
             self.page(f"/runs/{run_id}")
         self.assertIsNotNone(history.record("scan", self.project, self.report))

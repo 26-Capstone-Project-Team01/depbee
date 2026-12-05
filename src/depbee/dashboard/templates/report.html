@@ -24,20 +24,39 @@
 {% if not package_input and counts.removed == counts.all %}<p class="note"><strong>새로 검사한 버전 없음:</strong> {% if counts.all %}삭제만 있어 새로 들어오는 버전이 없습니다.{% else %}바뀐 의존성이 없어 검사할 것이 없습니다.{% endif %}</p>
 {% endif %}
 {% if not_recorded is defined and not_recorded %}<p class="warning">{{ not_recorded }}</p>{% endif %}
+<details class="report-meta"><summary>검사 범위와 사용한 모델</summary>
 <ul class="meta">
 {% if model_id %}<li>모델: {{ model_id }}, 판정 기준 점수 {{ threshold|plain }}</li>{% else %}<li>모델: 기록 없음</li>{% endif %}
 {% for line in setup %}<li>{{ line }}</li>
 {% endfor %}
 <li>종료 코드 {{ exit_code }}</li>
 </ul>
+<p class="note">{% if package_input %}registry에 등록된 패키지 버전 하나를 검사했습니다.{% else %}이 결과는 lockfile에서 바뀐 의존성에 대한 검사입니다.{% endif %}</p>
+</details>
 {% for emphasized, rest in notices %}<p class="warning{% if known and loop.first %} risk{% endif %}"><strong>{{ emphasized }}</strong> {{ rest }}</p>
 {% endfor %}
-<p class="note">범위: {% if package_input %}lockfile 없이 registry 정보로 이 버전 하나만{% else %}lockfile에서 바뀐 의존성만{% endif %} 검사했습니다. 프로젝트 전체의 안전성 평가가 아닙니다.</p>
 </div>
 {% if results %}<div class="report-ledger">{% endif %}
 {% for row in results %}
 <section class="result {{ row.status }}{% if row.known_hit %} known{% endif %}" id="r{{ row.position }}">
 <h3 class="result-title"><span class="verdict {{ row.cell }}">{% if row.status != "removed" %}<span class="cell {{ row.cell }}" aria-hidden="true"></span>{% endif %}{{ row.label }}</span> <span class="ident">{{ row.package }}</span> <span class="move">{% if row.status == "removed" %}{% if row.before is not none %}{{ row.before }} <span aria-hidden="true">→</span><span class="visually-hidden">에서</span> {% endif %}삭제{% elif not package_input and row.before is not none and row.after is not none %}{{ row.before }} <span aria-hidden="true">→</span><span class="visually-hidden">에서</span> {{ row.after }}{% elif row.version is not none %}{{ row.version }}{% else %}버전 기록 없음{% endif %}</span></h3>
+<dl class="report-signals" aria-label="탐지 결과">
+{% for label, signal in (("기지 악성", row.known), ("정적 규칙", row.rules), ("ML", row.ml)) %}
+<div class="report-signal {{ signal.cell or 'pass' }}"><dt>{{ label }}</dt>
+<dd><strong>{{ signal.headline }}</strong>
+{% if label == "ML" and row.score_raw is not none %}<small>위험 점수 {{ row.score }}</small>{% endif %}
+</dd></div>
+{% endfor %}
+</dl>
+{% if row.matched_rules %}<div class="rule-matches">
+<h4>적중한 규칙</h4>
+<ul class="matched-rules">
+{% for check in row.matched_rules %}<li><details class="rule-help">
+<summary aria-describedby="rule-{{ row.position }}-{{ loop.index }}"><code>{{ check.rule_id }}</code><span class="rule-help-icon" aria-hidden="true">?</span><span class="visually-hidden"> 규칙 설명</span></summary>
+<p id="rule-{{ row.position }}-{{ loop.index }}">{{ check.help }}</p>
+</details></li>{% endfor %}
+</ul></div>
+{% endif %}
 {# Quick read before the evidence: the question this result answers, the update gate's answer for it
    alone (app._decision) with its mark and words, and why in one line. #}
 {% if not (answered is defined and answered and results|length == 1) %}<div class="quick {{ row.decision.cell }}">
@@ -45,6 +64,7 @@
 <p class="quick-a"><span class="cell {{ row.decision.cell }}" aria-hidden="true"></span><strong>{{ row.decision.label }}</strong></p>
 <p class="quick-why">이유: {{ row.decision.why }}</p>
 </div>{% endif %}
+<details class="report-detail"><summary>패키지 상세 근거</summary>
 <div class="evidence">
 <div class="found">
 <p class="side">확인된 사실</p>
@@ -57,12 +77,24 @@
 {% if row.elapsed is not none %}<dt>분석 시간</dt><dd>{{ row.elapsed }}</dd>{% endif %}
 {% if row.npm is not none %}<dt>npm 페이지</dt><dd><a href="{{ row.npm }}" rel="noreferrer noopener">{{ row.npm }}</a></dd>{% endif %}
 </dl>
-{% if row.detectors %}
-<h4>탐지기</h4>
+{% if row.known.lines or row.known.headline != row.known.status %}
+<h4>기지 악성 대조 근거</h4>
+{% if row.known.headline != row.known.status %}<p>{{ row.known.status }}</p>{% endif %}
+{% if row.known.lines %}<ul>{% for line in row.known.lines %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
+{% endif %}
+{% if row.matched_rules or row.rule_failures or row.rules.headline != row.rules.status or row.rules.note %}
+<h4>규칙 검사 근거</h4>
+{% if row.rules.headline != row.rules.status %}<p>{{ row.rules.status }}</p>{% endif %}
+{% for check in row.matched_rules %}
+<strong class="ident">{{ check.rule_id }}</strong>{% if check.rule_version %} <small>{{ check.rule_version }}</small>{% endif %}
 <ul>
-{% for line, subs in row.detectors %}<li>{{ line }}{% if subs %}<ul>{% for sub in subs %}<li>{{ sub }}</li>{% endfor %}</ul>{% endif %}</li>
-{% endfor %}
+{% for item in check.evidence %}<li>{{ item }}</li>{% endfor %}
+{% for loc in check.locations %}<li class="ident">{{ loc.file }}{% if loc.line is not none %}:{{ loc.line }}{% endif %}</li>{% endfor %}
+{% if check.detail %}<li>{{ check.detail }}</li>{% endif %}
 </ul>
+{% endfor %}
+{% if row.rule_failures %}<p>판정하지 못한 이유</p><ul>{% for failure in row.rule_failures %}<li>{{ failure }}</li>{% endfor %}</ul>{% endif %}
+{% if row.rules.note %}<p class="note">{{ row.rules.note }}</p>{% endif %}
 {% endif %}
 {% if row.evidence %}
 <h4>추출된 사실</h4>
@@ -87,6 +119,7 @@
 {% with shap = row.shap %}{% include "shap.html" %}{% endwith %}
 </div>
 </div>
+</details>
 </section>
 {% endfor %}
 {% if results %}</div>{% endif %}

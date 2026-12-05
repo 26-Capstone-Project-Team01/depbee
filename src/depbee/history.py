@@ -512,7 +512,6 @@ def record(
         kind, created_at, __version__, _text(base_ref), base_lock, _text(report.get("status")),
         report.get("exit_code"), _text(report.get("model_id")), _text(model.get("model_sha256")),
         *(counts[status] for status in STATUSES), _json(report),
-        None if preview is None else _json(preview),
     )  # fmt: skip
     columns = _preview_columns(preview) if kind == "update_preview" else None
     # The first seven columns are result keys; the last three the detector slots' statuses.
@@ -535,10 +534,17 @@ def record(
             if found is None:
                 return None
             (project_id,) = found
+            stored_preview = preview
+            if kind == "update_preview" and preview and "installed_known" in preview:
+                stored_preview = preview.copy()
+                summary = stored_preview.pop("installed_known")
+                stored_preview["installed_known_id"] = _insert_inventory(
+                    connection, project_id, created_at, {**summary, "source": "update_preview"}
+                )
             run_id = connection.execute(
                 f"INSERT INTO runs (project_id, {', '.join(RUN_COLUMNS[2:])}, report, preview) "
                 f"VALUES (?, {', '.join('?' * (len(RUN_COLUMNS) - 2))}, ?, ?)",
-                (project_id, *run),
+                (project_id, *run, _json(stored_preview) if stored_preview is not None else None),
             ).lastrowid
             connection.executemany(
                 f"INSERT INTO results (run_id, position, {', '.join(RESULT_COLUMNS)}) "
@@ -631,7 +637,6 @@ def record_inventory(project_id: int, generation: int, summary: dict) -> int | N
         return None
     if not path.exists():
         return None
-    detector = summary.get("detector") or {}
     with _connect(path, create=False) as connection:
         _check(connection)
         with _write(connection):
@@ -642,14 +647,19 @@ def record_inventory(project_id: int, generation: int, summary: dict) -> int | N
             ).fetchone()  # fmt: skip
             if found is None:
                 return None
-            for statement in INVENTORIES.split(";"):
-                connection.execute(statement)
-            return connection.execute(
-                "INSERT INTO inventories (project_id, created_at, depbee_version, status, "
-                "list_as_of, summary) VALUES (?, ?, ?, ?, ?, ?)",
-                (project_id, _now(), __version__, _text(summary.get("status")),
-                 _text(detector.get("list_as_of")), _json(summary)),
-            ).lastrowid  # fmt: skip
+            return _insert_inventory(connection, project_id, _now(), summary)
+
+
+def _insert_inventory(connection, project_id: int, created_at: str, summary: dict) -> int:
+    detector = summary.get("detector") or {}
+    for statement in INVENTORIES.split(";"):
+        connection.execute(statement)
+    return connection.execute(
+        "INSERT INTO inventories (project_id, created_at, depbee_version, status, "
+        "list_as_of, summary) VALUES (?, ?, ?, ?, ?, ?)",
+        (project_id, created_at, __version__, _text(summary.get("status")),
+         _text(detector.get("list_as_of")), _json(summary)),
+    ).lastrowid  # fmt: skip
 
 
 # What a list of checks reads of each: its columns and the counts out of its stored summary
@@ -694,8 +704,10 @@ def _object(text: str | None) -> dict:
 
 
 def list_inventories(project_id: int) -> list[dict]:
-    """A project's installed-version checks, newest first, with their counts (no summary)."""
-    return _inventories("project_id = ?", (project_id,))
+    """Standalone checks in the journal. Integrated checks appear on their update run."""
+    return _inventories(
+        "project_id = ? AND json_extract(summary, '$.source') IS NOT 'update_preview'", (project_id,)
+    )
 
 
 # A check that settles whether the lockfile installs a known malicious version: a match, a miss

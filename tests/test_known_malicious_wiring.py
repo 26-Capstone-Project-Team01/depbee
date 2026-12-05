@@ -392,6 +392,7 @@ class DashboardPreviewTests(ScreenFixture):
         ((_, names, options),) = self.previewed
         self.assertEqual(names, ["example"])
         self.assertTrue(callable(options.pop("progress")))  # the analyzer's report, for its page
+        self.assertTrue(callable(options.pop("on_installed")))
         self.assertEqual(options, {"model_dir": None, "cache_dir": None, "no_cache": False,
                                    "known_malicious_dir": Path("km")})  # fmt: skip
 

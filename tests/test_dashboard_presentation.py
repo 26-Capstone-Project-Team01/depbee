@@ -10,7 +10,8 @@ environment, so the escaping and the strict undefined of the pages hold here too
 import re
 import unittest
 
-from test_dashboard import NO_WEB, WEB, ScreenFixture, main_of
+from test_dashboard import NO_WEB, WEB, DashboardFixture, ScreenFixture, main_of
+from test_detectors import ADVISORY, KnownList, Rules, rule
 
 ROW = {
     "package": "example", "status": "not_flagged", "score": 0.04,
@@ -102,7 +103,7 @@ class FlowTests(unittest.TestCase):
                            r'<span class="flow-glyph" aria-hidden="true">([^<]+)</span> ([^<]+)</span>',
                            html, re.S)  # fmt: skip
         self.assertEqual([(s[0], bool(s[1]), s[3], s[4]) for s in steps], [
-            ("done", False, "✓", "끝남, 0.250초"), ("cached", False, "=", "캐시 사용"),
+            ("done", False, "✓", "완료, 0.250초"), ("cached", False, "=", "캐시 사용"),
             ("active", True, "→", "진행 중"), ("skipped", False, "–", "건너뜀"),
             ("failed", False, "×", "실패, 1.500초"), ("pending", False, "…", "대기"),
         ])  # fmt: skip
@@ -126,20 +127,60 @@ class FlowTests(unittest.TestCase):
         # Shown by the script only (app.js), so without it nothing offers a replay.
         self.assertIn('<div class="flow-replay" hidden>', done)
         self.assertIn('<button type="button" class="replay"', done)
-        self.assertIn("실제 실행이나 소요 시간이 아닙니다", done)
-        self.assertIn("다시 검사하지 않고, 네트워크를 쓰지 않으며, 아무것도 바꾸지 않습니다.", done)
+        self.assertIn(">검사 기록 재생</button>", done)
+        self.assertNotIn("flow-replay-note", done)
 
     def test_an_earlier_package_failure_stays_said_after_the_last_one_succeeds(self):
         last_ok = [{**step, "state": "done"} for step in FLOW]
         target = {"name": "b", "before_version": "1.0.0", "after_version": "1.0.1", "index": 2,
                   "total": 2, "outcomes": {"done": 1, "cached": 0, "skipped": 0, "failed": 1}}  # fmt: skip
         html = self.template.render(flow=last_ok, flow_target=target)
-        self.assertIn('지금까지 패키지별 결과: <span class="is-done">끝남 1개</span> '
+        self.assertIn('지금까지 패키지별 결과: <span class="is-done">완료 1개</span> '
                       '<span class="is-failed"><strong>실패 1개</strong></span>', html)  # fmt: skip
         # A target kept before outcomes existed, or one with no count in it, adds no line.
         for legacy in ({k: v for k, v in target.items() if k != "outcomes"},
                        {**target, "outcomes": None}, {**target, "outcomes": {"failed": "x"}}):
             self.assertNotIn("flow-outcomes", self.template.render(flow=last_ok, flow_target=legacy))
+
+
+class ReportSignalTests(DashboardFixture):
+    def test_matched_rules_describe_the_recorded_ruleset_and_preserve_partial_failure(self):
+        rule_id = "R_diff_obfuscation"
+        latest = "2026-12-03.6-final-review-experimental"
+        for version in (latest, "older-version"):
+            with self.subTest(version=version):
+                checks = [
+                    rule("hit", rule_id, rule_version=version, evidence=["저장된 규칙 근거"]),
+                    rule("failed", "FAILED_ID", detail="일부 파일을 읽지 못했습니다."),
+                    rule("not_hit", "MISSED_ID"),
+                ]
+                report = self.scan_with(0.1, known_malicious=KnownList((ADVISORY,)), rules=Rules(checks))
+                html = self.page(f"/runs/{self.record(report)}")
+                cards = html.split('<dl class="report-signals"', 1)[1].split("</dl>", 1)[0]
+                self.assertEqual(re.findall(r"<dt>(.*?)</dt>\s*<dd><strong>(.*?)</strong>", cards),
+                                 [("기지 악성", "일치"), ("정적 규칙", "적중, 실패 1개"), ("ML", "미적중")])
+                matches = html.split('<ul class="matched-rules">', 1)[1].split("</ul>", 1)[0]
+                self.assertIn(f'<summary aria-describedby="rule-0-1"><code>{rule_id}</code>', matches)
+                self.assertIn("디코딩한 결과" if version == latest else "저장된 규칙 근거", matches)
+                self.assertIn("일부 파일을 읽지 못했습니다.", html)
+                self.assertIn("반영 거부", html)
+                for omitted in ("FAILED_ID", "MISSED_ID"):
+                    self.assertNotIn(omitted, html)
+
+    def test_missing_ml_in_a_detector_report_does_not_inherit_the_index_hit(self):
+        report = self.scan_with(0.1, known_malicious=KnownList((ADVISORY,)))
+        del report["results"][0]["ml"]
+        html = self.page(f"/runs/{self.record(report)}")
+        self.assertRegex(html, r"<dt>ML</dt>\s*<dd><strong>확인 안 됨</strong>")
+        self.assertIn("위험 점수 0.100", html)
+        self.assertNotIn("기준 이상", html)
+
+    def test_an_unrecorded_result_distinguishes_a_connected_and_disconnected_detector(self):
+        report = self.scan_with(0.1, known_malicious=KnownList())
+        report["results"][0].update(known_malicious=None, rules=None)
+        html = self.page(f"/runs/{self.record(report)}")
+        self.assertRegex(html, r"<dt>기지 악성</dt>\s*<dd><strong>확인 안 됨</strong>")
+        self.assertRegex(html, r"<dt>정적 규칙</dt>\s*<dd><strong>연결 안 됨\(미실행\)</strong>")
 
 
 @unittest.skipUnless(WEB, NO_WEB)

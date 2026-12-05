@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% block title %}{{ project.name }} 업데이트 - depbee{% endblock %}
-{% block shell %}{% if project.found %} class="split"{% endif %}{% endblock %}
+{% block title %}{{ project.name }} 검사 결과 - depbee{% endblock %}
+{% block shell %}{% if selected %} class="split"{% endif %}{% endblock %}
 {% block main %}
 {% set url = "/projects/" ~ project.id %}
 {# selected: the candidate the view opens (app._selected), one of state.rows. #}
@@ -9,9 +9,6 @@
 {% set shown = namespace(inspector=false) %}
 {% include "project_head.html" %}
 <div class="bench">
-{# The preview of named packages, folded until opened; the head has the preview of everything
-   and the scan. What each of them runs, and the check they do not run, is behind the question
-   mark, each with its CLI command. #}
 <div class="action-line">
 {% if project.found %}
 <details class="named">
@@ -26,23 +23,18 @@
 </form>
 </details>
 {% else %}<p>프로젝트 폴더를 찾을 수 없어 업데이트를 검사할 수 없습니다. lockfile 변경도 검사할 수 없습니다.</p>{% endif %}
-<button type="button" class="help" popovertarget="help-run" aria-label="이 화면이 실행하는 것과 같은 CLI 명령"><span aria-hidden="true">?</span></button>
 </div>
-<div class="help-pop" id="help-run" popover><p>업데이트 검사(update)는 프로젝트 폴더에서 실행하는 <code>depbee update</code>와 같습니다. 임시 사본에서 설치 스크립트를 끈 채 package.json 범위 안의 업데이트를 계산하고 바뀌는 버전을 검사합니다. 패키지를 지정하면 <code>depbee update 이름</code>처럼 그 직접 의존성만 대상으로 삼고, 그것이 필요로 하는 간접 의존성은 npm이 함께 다시 계산합니다. 시작하기 전에 npm에 넘길 대상을 확인하는 창이 먼저 열리고, 확인하면 진행 화면으로 이동합니다. 한 번에 한 요청만 실행하며, 프로젝트 파일은 바꾸지 않습니다. 검사가 끝나면 진행 화면이 결과 화면이 되고, 거기서 변경을 검토한 뒤 반영을 따로 고릅니다. 반영은 <code>depbee update --apply lockfile</code>(lockfile 반영)이나 <code>depbee update --apply install</code>(설치까지)과 같습니다.</p><p>lockfile 변경 검사(scan)는 <code>depbee scan . --extract</code>와 같이 지금 package-lock.json과 Git HEAD의 차이를 검사합니다. 프로젝트 파일은 그대로 두며, 모델이 없으면 ML 판정을 보류합니다.</p><p>패키지 한 버전만 검사하는 check는 대시보드에서 실행하지 않습니다. 터미널에서 <code>depbee check 이름@버전</code>(예: <code>depbee check lodash@4.17.21</code>)을 실행합니다. lockfile 없이 그 버전 하나만 읽어 검사하며 프로젝트 파일과 이력을 바꾸지 않습니다.</p></div>
 {# A check of this project that runs now (app.build_app's underway): the way back to its page. #}
 {% if underway %}<p class="state">업데이트 검사가 실행 중입니다({{ underway.names if underway.names else "전체" }}, 시작 {{ underway.created_at|when }}). <a href="/previews/{{ underway.id }}">진행 상황 보기</a></p>
 {% endif %}
 {% if previews %}
 <section class="held" aria-labelledby="previews-title">
-<div class="titled"><h2 id="previews-title">검토·반영할 미리보기</h2> <button type="button" class="help" popovertarget="help-held" aria-label="미리보기가 남아 있는 동안"><span aria-hidden="true">?</span></button></div>
-<p>미리보기를 열어 변경을 검토하고 lockfile 반영이나 설치까지를 고릅니다. 열기만 해서는 아무것도 바꾸지 않습니다.</p>
-<div class="help-pop" id="help-held" popover><p>미리보기는 이 대시보드 프로세스 메모리에만 있어 대시보드를 끄면 사라집니다.</p></div>
+<h2 id="previews-title">검토·반영할 미리보기</h2>
 <ul class="previews">
 {% for kept in previews %}
 <li><a href="/previews/{{ kept.id }}">{{ kept.created_at|when }} 미리보기 검토·반영</a>{% if kept.run_id is not none %} (실행 #{{ kept.run_id }}){% endif %}
-<ul>
-{% for line in kept.lines %}<li>{{ line }}</li>
-{% endfor %}</ul>
+
+<ul>{% for line in kept.lines %}<li>{{ line }}</li>{% endfor %}</ul>
 {% if not kept.current %}<p class="warning">이 미리보기 뒤에 package.json이나 package-lock.json이 바뀌어 반영을 시도하면 거부됩니다. 업데이트 검사를 다시 실행하세요.</p>{% endif %}
 </li>
 {% endfor %}
@@ -50,7 +42,7 @@
 </section>
 {% endif %}
 <section class="pane" aria-labelledby="candidates-title">
-<h2 id="candidates-title">업데이트 후보</h2>
+<h2 id="candidates-title">업데이트 검사 결과</h2>
 {% if state.checks %}
 {# Only a check of everything is evidence that nothing else would change. #}
 {% if state.full %}
@@ -90,8 +82,6 @@
 </tbody>
 </table>
 {% endfor %}
-<p class="note">묶음은 반영 여부, 칸의 판정은 저장된 판정입니다. <button type="button" class="help" popovertarget="help-candidates" aria-label="묶음과 칸 읽는 법"><span aria-hidden="true">?</span></button></p>
-<div class="help-pop" id="help-candidates" popover><p>묶음은 업데이트 반영 기준을 후보 하나에 적용한 결과(반영 거부, 확인 필요, 반영 가능)이고, 반영할 수 있는 삭제 항목은 따로 묶습니다. 칸의 판정은 보고서에 저장된 판정이라 같은 "확인 필요"에서도 ML 기준 이상(위험)과 보류가 구별됩니다. 패키지 이름 옆의 "직접 의존성"은 package.json에 선언한 패키지, "간접 의존성"은 선언하지 않았지만 다른 패키지가 필요로 해서 설치되는 패키지입니다(예: mime-types를 선언하면 mime-db가 간접 의존성으로 따라옵니다. 둘 다 node_modules 바로 아래에 놓일 수 있습니다). 탐지기별 상태, 추출된 사실, 보고서와 npm 페이지는 근거 열기의 검사 근거에 있습니다. 릴리스 노트와 변경 내역 원문은 depbee가 수집하지 않으므로 npm 페이지에서 직접 확인합니다.</p></div>
 {% endif %}
 {% elif not state.readable %}
 <p class="empty">package.json이나 package-lock.json을 읽을 수 없어 지금 파일의 업데이트 후보를 알 수 없습니다.</p>
@@ -100,11 +90,8 @@
 {% elif state.last %}
 <p class="empty">지금 파일로 실행한 업데이트 검사가 없습니다. 마지막 검사(실행 <a href="/runs/{{ state.last.id }}">#{{ state.last.id }}</a>, {{ state.last.created_at|when }}) 뒤에 package.json이나 package-lock.json이 바뀌어, 그 결과는 현재 후보로 보지 않습니다.</p>
 {% else %}
-<p class="empty">아직 업데이트 검사를 실행하지 않았습니다. 위에서 업데이트 검사를 실행하면 대상을 확인한 뒤 검사하고, 끝나면 변경을 검토하고 반영하는 화면이 열립니다. 후보 버전과 검사 근거는 여기에도 나옵니다.</p>
+<p class="empty">아직 업데이트 검사를 실행하지 않았습니다. 검사를 실행하면 변경할 버전과 반영 여부를 확인할 수 있습니다.</p>
 {% endif %}
 </section>
-{% if project.found and not shown.inspector %}
-{% include "inspector.html" %}
-{% endif %}
 </div>
 {% endblock %}

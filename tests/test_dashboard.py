@@ -46,7 +46,7 @@ from test_workflow import Fixture, package
 
 from depbee import dashboard, history, service
 from depbee.analysis.extractor import _with_this_python
-from depbee.cli import SAFETY_NOTE, _clean, main
+from depbee.cli import _clean, main
 from depbee.contracts import GuardError
 from depbee.dashboard import picker
 
@@ -215,11 +215,12 @@ class PageTests(DashboardFixture):
             self.page("/model"),
         )
         for text in (projects, project, model):
-            self.assertIn(SAFETY_NOTE.replace("'", "&#39;"), text)  # autoescaped
+            self.assertNotIn('class="console-note"', text)
         self.assertIn(str(self.project.resolve()), projects)
-        self.assertIn("최근 6개 실행", projects)
+        self.assertNotIn("최근 6개 실행", projects)
         self.assertIn("example-model-001", model)
-        self.assertIn("학습 데이터 버전과 공격 유형별 탐지율은", model)
+        self.assertNotIn("학습 데이터 버전과 공격 유형별 탐지율은", model)
+        self.assertIn("<summary>모델 출처와 분석기</summary>", model)
         self.assertIn("0123456789abcdef" * 4, model)  # provenance model_sha256, as stored
         self.assertIn("text/css", self.get("/static/style.css").headers["content-type"])
 
@@ -470,7 +471,9 @@ class PageTests(DashboardFixture):
                 self.assertIn(time_text, journal)
             self.assertNotIn("UTC", journal)
         self.assertEqual([int(i) for i in re.findall(r'href="/runs/(\d+)"', journal)], ids[::-1])
-        entries = re.findall(r'<li>\s*<div class="journal-heading".*?</li>', journal, re.S)
+        entries = re.findall(r'<li><a class="journal-card".*?</a></li>', journal, re.S)
+        self.assertEqual(len(entries), len(ids))
+        self.assertNotIn("판정 기준 점수", journal)
         self.assertIn("점수 없음", entries[-1])
         self.assertIn("점수 없음", entries[-2])
         self.assertIn('<span class="score">0</span>', entries[-3])
@@ -485,7 +488,7 @@ class PageTests(DashboardFixture):
         html = self.page("/projects/1/history")
         journal = html.split('<section class="history-journal"', 1)[1].split("</section>", 1)[0]
         for run, score in zip(old, ("0.49999", "0.50001"), strict=True):
-            entry = journal.split(f'href="/runs/{run}">#{run}</a>', 1)[1].split("</li>", 1)[0]
+            entry = journal.split(f'href="/runs/{run}"', 1)[1].split("</a></li>", 1)[0]
             self.assertIn(f'<span class="score">{score}</span>', entry)
 
     def test_the_history_view_draws_the_chart_and_dates_the_journal(self):
@@ -501,8 +504,8 @@ class PageTests(DashboardFixture):
             html, r'<svg class="score-chart" viewBox="0 0 440 160" role="img" aria-label="[^"]+">'
         )
         self.assertLess(
-            html.index('class="score-chart"'),
             html.index('<section class="history-journal"'),
+            html.index('class="score-chart"'),
         )
         self.assertNotIn("<meter", html)
         # Never drawn smaller than its own size: a narrow page scrolls it inside its box.
@@ -553,22 +556,23 @@ class PageTests(DashboardFixture):
         self.assertIn("<li>대상: example</li>", text)
         self.assertIn("npm 11.6.1, package.json 변경 없음, lockfile에서 바뀐 항목 1개", text)
         self.assertIn("미리보기만 했고 프로젝트 파일은 아무것도 바꾸지 않았습니다.", text)
-        self.assertIn("업데이트 검사(update)", self.page("/"))
+        self.assertIn(f'href="/runs/{run}"', self.page("/"))
 
     def test_older_report_and_rule_failures(self):
         text = self.page(f"/runs/{self.record(older(self.scan_with(0.9)))}")
-        for line in ("기지 악성 목록: 확인 안 됨", "규칙: 확인 안 됨", "<li>기지 악성: 확인 안 됨</li>",
-                     "<dd>0.900 (기준 이상, 참고값)</dd>"):  # fmt: skip
+        for line in ("기지 악성 목록: 확인 안 됨", "규칙: 확인 안 됨", "<strong>확인 안 됨</strong>",
+                     "<strong>적중 (참고값)</strong>", "<dd>0.900 (기준 이상, 참고값)</dd>"):  # fmt: skip
             self.assertIn(line, text)
         self.assertNotIn("미적중", text)
         model = self.page("/model")
-        self.assertIn("이 보고서에는 provenance가 없어", model)
-        for field in ("model_sha256", "manifest_sha256"):
-            self.assertIn(f"<dt>{field}</dt><dd>보고서에 기록 없음</dd>", model)
+        for field in ("모델 SHA-256", "매니페스트 SHA-256"):
+            self.assertIn(f"<dt>{field}</dt><dd>기록 없음</dd>", model)
         rules = Rules((rule("hit"), rule("failed", "R2", detail="t")))
         text = self.page(f"/runs/{self.record(self.scan_with(0.1, rules=rules))}")
         self.assertIn("<dd>연결된 탐지기 실패</dd>", text)
-        self.assertIn("<li>규칙: 적중, 실패 1개<ul>", text)
+        self.assertIn("<strong>적중, 실패 1개</strong>", text)
+        self.assertIn("<p>판정하지 못한 이유</p><ul><li>t</li>", text)
+        self.assertNotIn("R2", text)
 
     def test_project_without_folder_or_lockfile(self):
         history.register_project(self.project)
@@ -648,7 +652,7 @@ class PageTests(DashboardFixture):
         })  # fmt: skip
         self.assertIn(("real-name", "직접 의존성 일반", "alias", "node_modules/alias", "5.0.0"),
                       [row[:5] for row in package_rows(html)])  # fmt: skip
-        self.assertIn("dependencies·devDependencies·optionalDependencies·peerDependencies", html)
+        self.assertIn("의존성 종류 설명", html)
         self.assertNotIn("npm:real-name@5", html)
         nested = self.page("/projects/1?scope=nested")
         self.assertEqual({row[1] for row in package_rows(nested)}, {"간접 의존성"})
@@ -679,9 +683,9 @@ class PageTests(DashboardFixture):
                  *(p for p in static.glob("*") if p.is_file())]  # fmt: skip
         self.assertEqual(sorted(p.name for p in files), [
             "app.js", "applied.html", "apply_lines.html", "base.html", "check.css",
-            "check.html", "confirm.html", "counts.html", "dep_split.html", "error.html", "flow.html", "foot.html", "help.html", "history.html", "inspector.html", "inventory.html", "model.html",
+            "check.html", "confirm.html", "counts.html", "dep_split.html", "error.html", "flow.html", "foot.html", "help.html", "history.html", "inspector.html", "installed_known.html", "inventory.html", "model.html",
             "overview.css", "overview.html", "preview.html", "project.html",
-            "project_head.html", "projects.html", "report.html", "run.html", "scanned.html",
+            "project_head.html", "projects.html", "registry_candidates.html", "report.html", "run.html", "scanned.html",
             "score_history.html", "shap.html", "start.html", "style.css", "trail.html", "unregister.html",
             "unregister_sheet.html", "updates.html", "workbench.css"])  # fmt: skip
         for path in files:
@@ -758,8 +762,8 @@ class ConsoleTests(DashboardFixture):
         (self.root / "gone" / "package-lock.json").unlink()
         (self.root / "gone").rmdir()
         html = self.page("/model")
-        self.assertLess(html.index('<nav class="aux" aria-label="관리와 정보">'),
-                        html.index('<nav class="tabs" aria-label="프로젝트">'))  # fmt: skip
+        self.assertLess(html.index('<nav id="workspace-nav" class="aux" aria-label="관리와 정보">'),
+                        html.index('<nav id="project-nav" class="tabs" aria-label="프로젝트">'))  # fmt: skip
         self.assertIn('<p class="rail-title">프로젝트 5개 · 조치 필요 3</p>', html)
         order = [
             int(i)
@@ -867,18 +871,18 @@ class ConsoleTests(DashboardFixture):
         self.assertTrue(icon.text.startswith("<svg "))
         # The pages outside a project keep the console.
         model = self.page("/model")
-        self.assertIn("이 화면은 이 PC의 127.0.0.1에서만 열립니다.", model)
+        self.assertIn('href="/help"', model)
         self.assertIn('<a class="skip" href="#main">본문으로 건너뛰기</a>', model)
         self.assertIn('<main id="main">', model)
         self.assertNotIn('<a class="tab" ', model)
-        self.assertIn('<a href="/model" aria-current="page">모델 정보</a>', model)
+        self.assertIn('<a href="/model" aria-current="page"><svg', model)
         self.assertNotIn(' aria-current="page">프로젝트 관리', model)
         # With a project the first page is the overview, and project management the place
         # where the next one is added, by the dialog alone.
         history.register_project(self.project)
         self.assertIn("<title>프로젝트 현황판 - depbee</title>", self.page("/"))
         manage = self.page("/?manage=1")
-        self.assertIn('<a class="tab manage" href="/?manage=1" aria-current="page">프로젝트 관리</a>',
+        self.assertIn('<a class="tab manage" href="/?manage=1" aria-current="page"><svg',
                       manage)  # fmt: skip
         self.assertIn('<form method="post" action="/projects/pick">', manage)
         self.assertNotIn('action="/projects"', manage)
@@ -966,7 +970,7 @@ class ConsoleTests(DashboardFixture):
             self.assertEqual('name="back"' in check[1], view == "", view)
             self.assertIn(f'<form method="post" action="/projects/{project}/scans">', head)
             self.assertIn('data-busy-label="lockfile 변경 검사 중…">lockfile 변경 검사(scan)</button>', head)
-            for label, count in (("패키지", entries), ("업데이트", 0), ("기록", 1)):
+            for label, count in (("패키지", entries), ("검사 결과", 0), ("기록", 1)):
                 self.assertIn(f'{label}<span class="view-count">{count}</span></a>', head, view)
             # The packages view holds no second check button of its own.
             self.assertEqual(html.count('id="preview-project"'), 1, view)
@@ -1005,12 +1009,13 @@ class ConsoleTests(DashboardFixture):
     def test_each_view_of_a_project_names_it_and_links_the_others(self):
         project = history.register_project(self.project)
         path = str(self.project.resolve())
-        views = {"": "패키지", "/updates": "업데이트", "/history": "기록"}
+        views = {"": "패키지", "/updates": "검사 결과", "/history": "기록"}
         for view, label in views.items():
             html = self.page(f"/projects/{project}{view}")
             self.assertIn(f"<title>project {label} - depbee</title>", html)
             self.assertEqual(project_head(html), ("project", self.app._short_path(path), path))
             self.assertIn('<nav class="views" aria-label="project 화면">', html)
+            self.assertIn(f'href="/projects/{project}/registry">레지스트리 후보</a>', html)
             for other, text in views.items():
                 current = ' aria-current="page"' if other == view else ""
                 self.assertIn(
@@ -1041,10 +1046,10 @@ class ConsoleTests(DashboardFixture):
             # No button but the rail's theme one and the question marks of the explanations.
             self.assertEqual(
                 html.count("<button"),
-                html.count('<button type="submit" name="theme"') + html.count('class="help"'),
+                html.count('<button type="submit" name="theme"') + html.count('class="help"') + html.count('class="rail-toggle"'),
             )
-        self.assertIn(f'<a href="/runs/{run}">#{run}</a>', html)  # the history view
-        self.assertIn("찾을 수 없음. 폴더를 원래 위치로", self.page("/?manage=1"))
+        self.assertIn(f'<a class="journal-card" href="/runs/{run}"', html)  # the history view
+        self.assertIn("프로젝트 폴더를 찾을 수 없습니다", self.page("/?manage=1"))
 
 
 def lock(example="1.1.0"):
@@ -1086,59 +1091,15 @@ class CandidateTests(DashboardFixture):
     def nothing(self):
         return {**self.report, "results": []}
 
-    def test_explanations_wait_behind_a_question_mark_and_safety_sentences_stay_in_view(self):
-        unchecked = self.page(self.packages)
-        self.check()  # a current candidate: the inspector beside the list
-        pages = {"unchecked": unchecked, "packages": self.page(self.packages),
-                 "updates": self.page(self.updates), "history": self.page(f"{self.packages}/history")}  # fmt: skip
-        # What a verdict does not promise is the bubble of the rail's question mark, on every
-        # page (test_dashboard_shell); the sentences below are about one page's own content.
-        shown = {
-            "unchecked": ("검사 전은 후보 0개와 다릅니다",),
-            "packages": ("이 화면에서는 반영하지 않습니다.",),
-            "updates": (), "history": (),
-        }  # fmt: skip
-        for name, html in pages.items():
-            popovers = re.findall(
-                r'<div class="help-pop" id="([\w-]+)" popover>(.*?)</div>', html, re.S
-            )
-            ids = re.findall(r'\sid="([^"]+)"', html)
-            self.assertEqual(len(ids), len(set(ids)), name)
-            targets = re.findall(r'<button type="button" class="help" popovertarget="([\w-]+)" '
-                                 r'aria-label="[^"]+">', html)  # fmt: skip
-            self.assertEqual(sorted(targets), sorted(pop for pop, _ in popovers), name)
-            self.assertEqual(html.count("popovertarget="), len(targets), name)
-            outside = re.sub(
-                r'<div class="help-pop" id="[\w-]+" popover>.*?</div>', "", html, flags=re.S
-            )
-            # Below 64rem the picked candidate's evidence is folded until it is opened.
-            outside = re.sub(r'(<aside class="inspector" [^>]*>.*?)<div class="inspect-body">.*?</aside>',
-                             r"\1</aside>", outside, flags=re.S)  # fmt: skip
-            visible = " ".join(unescape(re.sub(r"<[^>]+>", " ", outside)).split())
-            for sentence in shown[name]:
-                self.assertIn(" ".join(sentence.split()), visible, name)
-            # Every safety sentence a page holds at all is in view, never behind a question mark.
-            for sentence in ("실행하지 않은 것은 통과가 아닙니다.", "점수가 없는 것은 0점이 아닙니다.",
-                             "이 화면에서는 반영하지 않습니다.", "검사 전은 후보 0개와 다릅니다"):  # fmt: skip
-                if sentence in unescape(html):
-                    self.assertIn(sentence, visible, name)
-        self.assertIn("실행하지 않은 것은 통과가 아닙니다.", unescape(pages["packages"]))
-        # The stylesheet never hides a popover itself: a browser without them shows it in place.
-        css = (Path(self.app.__file__).parent / "static" / "style.css").read_text("utf-8")
-        self.assertEqual(re.findall(r"\[popover\](?!:popover-open)[^{,]*[{,]", css), [])
-        # A question mark takes its whole 44px: nothing next to it lies over its lower part.
-        rule = re.search(r"^\.help \{([^}]*)\}", css, re.M).group(1)
-        self.assertNotRegex(rule, r"margin[^;]*-")
-
-    def test_how_long_a_check_takes_is_behind_a_question_mark(self):
-        unchecked = self.page(self.packages)
-        self.assertNotIn('후보 옆의 "근거"', unchecked)
-        self.assertIn("보고서에서 전체 근거 보기", unchecked)
-        self.assertIn("검사 전은 후보 0개와 다릅니다.", unchecked)
-        self.assertRegex(unchecked, r'(?s)<div class="help-pop" id="[\w-]+" popover>'
-                                    r"(?:(?!</div>).)*검사는 대상을 확인한 뒤에 시작하고")  # fmt: skip
-        # The buttons each page names are the ones its head has.
-        self.assertNotIn("업데이트 후보 확인", self.page(f"{self.packages}/history"))
+    def test_dependency_help_is_available_next_to_the_package_heading(self):
+        html = self.page(self.packages)
+        self.assertIn('popovertarget="help-reading" aria-label="의존성 종류 설명"', html)
+        self.assertIn('aria-describedby="help-reading"', html)
+        panel = re.search(r'<div class="help-pop" id="help-reading" popover>(.*?)</div>', html, re.S)[1]
+        self.assertIn("<strong>직접 의존성</strong>", panel)
+        self.assertIn("<strong>간접 의존성</strong>", panel)
+        self.assertNotIn("검사 근거", panel)
+        self.assertNotIn('class="inspector idle"', html)
 
     def test_a_gone_folder_without_a_run_names_no_button(self):
         moved = self.project.with_name(self.project.name + "-moved")
@@ -1156,7 +1117,7 @@ class CandidateTests(DashboardFixture):
     def test_the_updates_tab_counts_the_current_candidates_and_stands_out(self):
         self.check()
         for view in (self.packages, self.updates, f"{self.packages}/history"):
-            self.assertIn('업데이트<span class="view-count hot">1</span></a>', self.page(view))
+            self.assertIn('검사 결과<span class="view-count hot">1</span></a>', self.page(view))
 
     def cells(self, html=None):
         """{location: the candidate cell} of the packages table."""
@@ -1225,10 +1186,6 @@ class CandidateTests(DashboardFixture):
             '<td>1.1.0 <span aria-hidden="true">→</span><span class="visually-hidden">에서</span>'
             " 1.2.0</td>",
             "<td>0.900 (기준 이상)</td>",
-            "<li>synthetic evidence</li>",  # in the inspector, open on the first candidate
-            f'href="/runs/{run}#r0">보고서에서 전체 근거 보기',
-            'href="https://www.npmjs.com/package/example" rel="noreferrer noopener">',
-            "릴리스 노트와 변경 내역 원문은 depbee가 수집하지 않으므로",
         ):  # fmt: skip
             self.assertIn(text, updates)
         self.assertIn('<section class="result flagged" id="r0">', self.page(f"/runs/{run}"))
@@ -1237,8 +1194,9 @@ class CandidateTests(DashboardFixture):
             self.assertIn(f'href="{view}?item={run}.0#candidate-evidence"', html)
             self.assertEqual(html.count('id="candidate-evidence" tabindex="-1"'), 1)
             panel = html.split('<aside class="inspector"', 1)[1].split("</aside>", 1)[0]
-            self.assertIn("node_modules/example", panel)
-            self.assertIn("synthetic evidence", panel)
+            self.assertIn("<strong>example</strong>", panel)
+            self.assertIn(f'href="/runs/{run}#r0"', panel)
+            self.assertNotIn("synthetic evidence", panel)
 
     def test_a_check_of_named_packages_covers_only_them(self):
         first = self.check(targets=["example"])
@@ -1347,7 +1305,7 @@ class CandidateTests(DashboardFixture):
                       '반영 가능</span><span class="visually-hidden">: other, node_modules/other, '
                       "후보 버전 삭제, 검사 근거 열기</span>", cells["node_modules/other"])  # fmt: skip
         panel = self.page(f"{self.packages}?item={run}.1").split('<aside class="inspector"', 1)[1]
-        self.assertIn("<dt>ML 점수</dt><dd><b>해당 없음(삭제)</b></dd>", panel)
+        self.assertIn("<dt>후보 버전</dt><dd>삭제</dd>", panel)
         self.assertNotIn("0점이 아닙니다", panel)
         updates = self.page(self.updates)
         self.assertIn('<td><span class="quiet">새로 추가</span> <span aria-hidden="true">→</span>'
@@ -1560,10 +1518,10 @@ class CandidateTests(DashboardFixture):
         html = self.page(self.packages)
         self.assertEqual(tabs(html), [
             (f'a href="{url}" aria-current="true"', "전체", "3"),
-            ('span class="filter-off"', "후보", "0"),
+            ('span class="filter-off"', "검사한 후보", "0"),
             (f'a href="{url}?show=unchecked"', "검사 전", "3"),
             ('span class="filter-off"', "후보 없음", "0")])  # fmt: skip
-        self.assertIn("검사 전은 후보 0개와 다릅니다.", html)
+        self.assertIn("아직 업데이트 검사를 실행하지 않았습니다.", html)
         # A tab the address names that holds nothing, and the old filter, list everything.
         for address in ("?show=candidates", "?only=1", "?only=0"):
             self.assertEqual(
@@ -1572,20 +1530,20 @@ class CandidateTests(DashboardFixture):
         run = self.check(targets=None)  # a check of everything: example has a candidate
         # The counts are of what the search and the kind leave, and each tab keeps both and
         # the open candidate.
-        html = self.page(f"{self.packages}?q=e&scope=direct")
+        html = self.page(f"{self.packages}?q=e&scope=direct&item={run}.0")
         item = f"&amp;item={run}.0"
         self.assertEqual(tabs(html), [
             (f'a href="{url}?q=e&amp;scope=direct{item}" aria-current="true"', "전체", "2"),
-            (f'a href="{url}?q=e&amp;scope=direct&amp;show=candidates{item}"', "후보", "1"),
+            (f'a href="{url}?q=e&amp;scope=direct&amp;show=candidates{item}"', "검사한 후보", "1"),
             ('span class="filter-off"', "검사 전", "0"),
             (f'a href="{url}?q=e&amp;scope=direct&amp;show=none{item}"', "후보 없음", "1")])  # fmt: skip
         self.assertEqual(listed(html), ["example", "other"])
         self.assertNotIn('name="show"', html)
         self.assertIn(f'검색 결과 <strong>2개</strong>. <a href="{url}">필터 초기화</a>', html)
         # A tab narrows the list; a new search keeps the tab, and a pick keeps all three.
-        on = self.page(f"{self.packages}?q=e&scope=direct&show=candidates")
+        on = self.page(f"{self.packages}?q=e&scope=direct&show=candidates&item={run}.0")
         self.assertIn(
-            f'<a href="{url}?q=e&amp;scope=direct&amp;show=candidates{item}" aria-current="true">후보',
+            f'<a href="{url}?q=e&amp;scope=direct&amp;show=candidates{item}" aria-current="true">검사한 후보',
             on,
         )
         self.assertIn('<input type="hidden" name="show" value="candidates">', on)
@@ -1627,7 +1585,6 @@ class CandidateTests(DashboardFixture):
                     f"후보 버전 {shown}, 검사 근거 열기</span>", packages
                 )  # the candidate
                 self.assertIn(f'<th scope="row">{shown}<span class="row-tags">', updates)
-                self.assertIn(f"<li>{shown}</li>", updates)
                 self.assertIn(f", {shown})", updates)  # the check's target
 
 
@@ -1994,7 +1951,7 @@ class SecurityTests(DashboardFixture):
             url = out.getvalue().splitlines()[0]
             self.assertTrue(url.endswith("/"))
         self.assertIn("프로젝트 등록", self.page("/?manage=1"))
-        self.assertIn('<a class="tab manage" href="/?manage=1">프로젝트 관리</a>',
+        self.assertIn('<a class="tab manage" href="/?manage=1"><svg',
                       self.page(f"/projects/{project_id}"))  # fmt: skip
 
     def test_start_address_falls_back_to_project_list_on_unreadable_history(self):
@@ -2424,6 +2381,26 @@ class ScreenFixture(DashboardFixture):
 
 
 class UpdateCheckTests(ScreenFixture):
+    def test_completed_installed_check_survives_npm_preview_failure(self):
+        def failed(project, names, **options):
+            options["on_installed"]({"status": "incomplete", "counts": {}})
+            raise GuardError("npm failed")
+
+        self.preview_files.side_effect = failed
+        response = self.ended(self.started("example"))
+        record = history.list_inventories(self.project_id)[0]
+        self.assertEqual(record["status"], "incomplete")
+        self.assertIn(f'/inventories/{record["id"]}', response.text)
+        self.assertIn("현재 lockfile과 기지 악성 색인을 대조하지 못했습니다.", response.text)
+        self.assertIn("확인 당시 lockfile과 기지 악성 색인을 대조하지 못했습니다.",
+                      self.page(f'/inventories/{record["id"]}'))  # fmt: skip
+        journal = self.page(f"/projects/{self.project_id}/history")
+        card = journal.split(f'href="/inventories/{record["id"]}"', 1)[1].split("</a></li>", 1)[0]
+        self.assertIn("대조하지 못함", card)
+        self.assertIn("대조한 위치 수를 확인할 수 없습니다.", card)
+        self.assertNotIn("확인 못 함 0", card)
+        self.assertEqual(history.count_runs(self.project_id), 0)
+
     def test_a_check_is_recorded_kept_in_memory_and_shown(self):
         from starlette.testclient import TestClient
 
@@ -2438,6 +2415,7 @@ class UpdateCheckTests(ScreenFixture):
         self.assertEqual(project, Path(str(self.project.resolve())))  # the registered path
         self.assertEqual(names, ["example", "other", "third"])
         self.assertTrue(callable(options.pop("progress")))  # the analyzer's report, for its page
+        self.assertTrue(callable(options.pop("on_installed")))
         self.assertEqual(options, {"model_dir": Path("m"), "cache_dir": Path("c"),
                                    "no_cache": False})  # fmt: skip
         (run,) = history.list_runs(self.project_id)
@@ -3075,8 +3053,8 @@ class HeldPreviewTests(ScreenFixture):
         self.assertIn("<li>대상: example</li>", html)
         self.assertNotIn("반영을 시도하면 거부됩니다", html)
         # The recorded check is the current candidate, linked to its report.
-        self.assertIn(f'href="/runs/{run["id"]}#r0"', html)
-        self.assertIn(f'href="/runs/{run["id"]}#r0"', self.page(f"/projects/{self.project_id}"))
+        self.assertIn(f'item={run["id"]}.0#candidate-evidence', html)
+        self.assertIn(f'item={run["id"]}.0#candidate-evidence', self.page(f"/projects/{self.project_id}"))
         self.assertNotIn(preview_id, self.page(f"/projects/{other_id}/updates"))
         # Files changed after the preview: it stays listed, said to be refused if applied.
         before = self.head.read_bytes()
@@ -3113,7 +3091,6 @@ class PreviewOpensTests(ScreenFixture):
     # words of what it runs, with the CLI command it stands for where it runs one.
     ACTING = {
         "lockfile 변경 검사(scan)": "lockfile 변경 검사 중…",
-        "lockfile 전체 버전 기지 악성 확인": "lockfile 전체 버전 확인 중…",
         "고른 방식으로 프로젝트에 반영": "반영 중…",
         "프로젝트 폴더 선택": "폴더 선택 창을 확인하세요…",
         "프로젝트 추가": "폴더 선택 창을 확인하세요…",
@@ -3146,7 +3123,7 @@ class PreviewOpensTests(ScreenFixture):
 
     def top(self, html):
         """The part of the inspector that is in view at every width."""
-        return html.split('<div class="inspect-top">', 1)[1].split('<div class="inspect-body">')[0]
+        return html.split('<div class="inspect-top">', 1)[1].split('</aside>', 1)[0]
 
     def another_run(self):
         """A client of another run of the dashboard on the same history: it holds no preview."""
@@ -3235,7 +3212,7 @@ class PreviewOpensTests(ScreenFixture):
         self.assertIn('<h2 id="previews-title">검토·반영할 미리보기</h2>', updates)
         self.assertRegex(updates, rf'<li><a href="/previews/{preview_id}">[^<]* [+-]\d\d:\d\d 미리보기 '
                                   r"검토·반영</a>")  # fmt: skip
-        self.assertIn("열기만 해서는 아무것도 바꾸지 않습니다.", updates)
+        self.assertNotIn('/apply"', updates)
         self.page(f"/previews/{preview_id}")  # still held
         self.assertEqual(self.apply_preview.call_count, 0)
         self.assertEqual(history.list_applies(self.project_id), [])
@@ -3311,7 +3288,10 @@ class PreviewOpensTests(ScreenFixture):
         html = self.page(self.way_out(self.page(self.send(f"q=ex&scope=direct&item={run}.0")))[1])
         self.assertIn('value="ex" placeholder="패키지 검색">', html)
         self.assertIn('<input type="hidden" name="scope" value="direct">', html)
-        self.assertIn('<a class="pick" id="picked" aria-current="true"', html)
+        # The saved item belongs to the previous preview. The new run has its own key.
+        self.assertNotIn('class="inspector"', html)
+        latest = history.list_runs(self.project_id, 1)[0]["id"]
+        self.assertIn(f"item={latest}.0#candidate-evidence", html)
         self.assertEqual(self.apply_preview.call_count, 0)
         self.assertEqual(history.list_applies(self.project_id), [])
 
@@ -3320,7 +3300,7 @@ class PreviewOpensTests(ScreenFixture):
         self.preview_id()
         run = history.list_runs(self.project_id, 1)[0]["id"]
         # From the packages view the candidate's link says what the view shows.
-        html = self.page(f"{self.packages}?q=oth&scope=direct")
+        html = self.page(f"{self.packages}?q=oth&scope=direct&item={run}.1")
         link = unescape(re.search(r'<p class="inspect-apply"><a class="action" href="([^"]+)">',
                                   html)[1])  # fmt: skip
         self.assertEqual(parse_qs(urlsplit(link).query),
@@ -3333,7 +3313,7 @@ class PreviewOpensTests(ScreenFixture):
         self.assertIn('value="oth" placeholder="패키지 검색">', back)
         # From the updates view it carries nothing, and the way out is that view.
         link = re.search(r'<p class="inspect-apply"><a class="action" href="([^"]+)">',
-                         self.page(f"{self.packages}/updates"))[1]  # fmt: skip
+                         self.page(f"{self.packages}/updates?item={run}.1"))[1]  # fmt: skip
         self.assertNotIn("?", link)
         self.assertEqual(self.way_out(self.page(link))[1],
                          f"{self.packages}/updates")  # fmt: skip
@@ -3342,26 +3322,25 @@ class PreviewOpensTests(ScreenFixture):
     def test_a_candidate_links_the_preview_it_came_from_while_it_is_held(self):
         self.returns("example", "other")
         preview_id = self.preview_id()
+        key = str(history.list_runs(self.project_id, 1)[0]["id"]) + ".0"
         link = f'<p class="inspect-apply"><a class="action" href="/previews/{preview_id}'
         again = "반영하려면 업데이트 검사를 다시 실행합니다."
         missing = "이 후보를 반영하려면 위에서 업데이트 검사를 다시 실행합니다."
         for view in ("", "/updates"):
-            html = self.page(self.packages + view)
+            html = self.page(self.packages + view + "?item=" + key)
             top = self.top(html)
             # In view without opening the evidence: that nothing is applied here, and where.
-            self.assertIn("이 화면에서는 반영하지 않습니다.", top)
+            self.assertNotIn('/apply"', top)
             self.assertIn(link, top)
             self.assertIn(">이 후보의 미리보기 검토·반영</a></p>", top)
             self.assertNotIn(again, top)
             self.assertEqual(html.count(f'href="/previews/{preview_id}'),
                              2 if view else 1, view)  # fmt: skip
             self.assertNotIn(missing, html)
-        self.assertIn("후보를 고르면 반영 여부와 검사 근거를 이 화면에서 보고, 그 후보의 미리보기에서 "
-                      "반영합니다.", self.page(self.packages))  # fmt: skip
         # Another run of the dashboard has the candidates (the history) and no preview: the
         # views say that a preview is run again, and the packages view has its button.
         client = self.another_run()
-        packages = client.get(self.packages).text
+        packages = client.get(self.packages, params={"item": key}).text
         self.assertIn(">example</strong>", packages)
         self.assertNotIn("/previews/" + preview_id, packages)
         self.assertNotIn("inspect-apply", packages)
@@ -3378,72 +3357,20 @@ class PreviewOpensTests(ScreenFixture):
         self.assertIn("반영을 시도하면 거부됩니다. 업데이트 검사를 다시 실행하세요.", html)
         self.assertNotIn("inspect-apply", html)
 
-    def test_the_check_of_one_version_is_a_cli_line_and_never_run(self):
+    def test_idle_views_and_selected_candidate_offer_only_dashboard_actions(self):
         checked = self.patch_service("check_package", mock.Mock())
-        # Before any preview, a newly registered project: both views say in view (outside the
-        # question marks) what they run and that the check is the CLI's, with a package of this
-        # project as the example: the first lockfile entry that has a line a shell takes.
-        entries = lock()["packages"]
-        self.write(self.head, {"lockfileVersion": 3, "packages": {
-            "": entries[""], "node_modules/it's": package("9.9.9"),
-            **{place: entry for place, entry in entries.items() if place}}})  # fmt: skip
-        for view in ("", "/updates"):
-            html = self.page(self.packages + view)
-            idle = re.search(r'<aside class="inspector idle".*?</aside>', html, re.S)[0]
-            self.assertNotIn("help-pop", idle)
-            self.assertIn("<strong>패키지 한 버전 검사(check)</strong>: 대시보드에서는 실행하지 않고 "
-                          "CLI에서만 실행합니다.", idle)  # fmt: skip
-            self.assertEqual(re.findall(r"<code>([^<]*)</code>", idle), [
-                "depbee update", "depbee update 이름", "depbee scan . --extract",
-                "depbee check example@1.1.0"])  # fmt: skip
-            self.assertIn('직접 의존성 하나는 패키지 목록 그 행의 "이 패키지 업데이트 검사"', unescape(idle))
-        self.assertIsNone(self.app._check_example([]))
-        self.write(self.head, {"lockfileVersion": 3, "packages": {"": {}}})
-        self.assertIn("예: <code>depbee check 이름@버전</code></li>", self.page(self.packages))
-        self.write(self.head, lock())
-        # A candidate's own line is in the part of the inspector that is always in view.
+        for url in (self.packages, f"{self.packages}/updates"):
+            self.assertNotIn('class="inspector idle"', self.page(url))
         self.returns("example")
         self.preview_id()
-        for view in ("", "/updates"):
-            html = self.page(self.packages + view)
-            self.assertIn('<p class="note">이 버전만 검사(check)는 CLI에서만 실행합니다: '
-                          "<code>depbee check example@1.1.0</code></p>", self.top(html))  # fmt: skip
-        # What each thing the pages run is in the CLI, and the one they do not run.
-        popover = re.search(r'<div class="help-pop" id="help-run" popover>(.*?)</div>', html, re.S)[1]
-        self.assertEqual(re.findall(r"<code>([^<]*)</code>", popover), [
-            "depbee update", "depbee update 이름", "depbee update --apply lockfile",
-            "depbee update --apply install", "depbee scan . --extract", "depbee check 이름@버전",
-            "depbee check lodash@4.17.21"])  # fmt: skip
-        self.assertIn("check는 대시보드에서 실행하지 않습니다.", popover)
-        self.assertEqual(checked.call_count, 0)
-        # The line is shown only when it is one that depbee check takes and a shell reads as
-        # the two words it shows.
-        command = self.app.check_command
-        self.assertEqual(command("lodash", "4.17.21"), "depbee check lodash@4.17.21")
-        self.assertEqual(command("@scope/na.me_x", "1.0.0-rc.1"),
-                         "depbee check @scope/na.me_x@1.0.0-rc.1")  # fmt: skip
-        for name, version in (("lodash", None), ("lodash", "1.0.0+build"), ("lodash", "^1.0.0"),
-                              ("lodash", "1.0.0 && calc"), ("lodash", "01.0.0"), (None, "1.0.0"),
-                              ("a b", "1.0.0"), ("$(calc)", "1.0.0"), ("it's", "1.0.0"),
-                              ("a;b", "1.0.0"), ("-x", "1.0.0"), ("~x", "1.0.0"), ("a*", "1.0.0"),
-                              ("(a)", "1.0.0"), ("a!", "1.0.0"), ("x" * 215, "1.0.0"),
-                              ("../x", "1.0.0"), ("", "1.0.0")):  # fmt: skip
-            with self.subTest(name=name, version=version):
-                self.assertIsNone(command(name, version))
-        # A removal has no version to check, and a name a shell would read gets no line.
-        self.report = {**self.report, "results": [
-            {**self.row, "status": "removed", "after_version": None, "score": None},
-            {**self.row, "package": "it's", "location": "node_modules/other"}]}  # fmt: skip
-        self.preview_id()
-        for item in (0, 1):
-            run = history.list_runs(self.project_id, 1)[0]["id"]
-            html = self.page(f"{self.packages}/updates?item={run}.{item}")
-            self.assertNotIn("depbee check", self.top(html))
-            self.assertNotIn("<code>depbee check it", html)
+        for url in (self.packages, f"{self.packages}/updates"):
+            self.assertNotIn("depbee check", self.page(url))
+        checked.assert_not_called()
 
     def test_buttons_say_what_they_run_and_no_page_calls_an_update_a_check(self):
         self.returns("example")
         preview_id = self.preview_id("example")  # a named one: other stays without a preview
+        preview_run = history.list_runs(self.project_id, 1)[0]["id"]
         scan = history.record("scan", self.project, self.report)
         packages = self.page(self.packages)
         pages = {
@@ -3452,7 +3379,7 @@ class PreviewOpensTests(ScreenFixture):
             "preview": self.page(f"/previews/{preview_id}"), "manage": self.page("/?manage=1"),
             "overview": self.page("/"), "model": self.page("/model"),
             "run": self.page(f"/runs/{scan}"),
-            "restarted": self.another_run().get(self.packages).text,
+            "restarted": self.another_run().get(self.packages, params={"item": f"{preview_run}.0"}).text,
         }  # fmt: skip
         found = {}
         for name, html in pages.items():
@@ -3471,7 +3398,7 @@ class PreviewOpensTests(ScreenFixture):
                 if name == "manage" and label == "project 등록 해제":
                     self.assertIn(button, html.split('<dialog class="remove-modal"', 1)[1].split("</dialog>", 1)[0])
                     continue
-                self.assertRegex(button, r'>검색</button>|name="theme"|class="help"|class="replay"', name)
+                self.assertRegex(button, r'>검색</button>|name="theme"|class="help"|class="replay"|class="rail-toggle"', name)
             visible = unescape(re.sub(r"<[^>]+>", " ", html))
             for word in ("검사만", "후보 확인", "업데이트 확인", "패키지 확인", "후보 다시 확인",
                          "확인했습니다", "확인한 실행", "직접 입력", "미리보기 열기"):  # fmt: skip
@@ -3482,8 +3409,8 @@ class PreviewOpensTests(ScreenFixture):
         self.assertEqual(found["고른 방식으로 프로젝트에 반영"], {"preview"})
         # The packages view words a row that no preview covers as that, never as unchecked.
         tabs = packages.split('<nav class="filter-tabs"', 1)[1].split("</nav>", 1)[0]
-        self.assertEqual(re.findall(r">(전체|후보|검사 전|후보 없음|미확인) <", tabs),
-                         ["전체", "후보", "검사 전", "후보 없음"])  # fmt: skip
+        self.assertEqual(re.findall(r">(전체|검사한 후보|검사 전|후보 없음|미확인) <", tabs),
+                         ["전체", "검사한 후보", "검사 전", "후보 없음"])  # fmt: skip
         self.assertIn("</span>검사 전</span>", packages)
         # A stored run is named by what ran, with its CLI command.
         self.assertIn("lockfile 변경 검사(scan)", pages["history"])
@@ -4184,7 +4111,7 @@ class WithoutWebTests(Fixture):
         find = importlib.machinery.PathFinder.find_spec
 
         def distribution(name):
-            if name in absent:
+            if any(dashboard.WEB[module].partition(">=")[0] == name for module in absent):
                 raise importlib.metadata.PackageNotFoundError(name)
             return found(name)
 
@@ -4227,8 +4154,7 @@ class WithoutWebTests(Fixture):
         pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
         project = tomllib.loads(pyproject.read_text("utf-8"))["project"]
         self.assertEqual(list(dashboard.WEB.values()), project["optional-dependencies"]["web"])
-        self.assertEqual([re.match("[a-z0-9]+", text)[0] for text in dashboard.WEB.values()],
-                         list(dashboard.WEB))  # fmt: skip
+        self.assertIn("nodesemver", dashboard.WEB)
 
     def test_absent_libraries_get_one_command_for_them_that_ends_the_error(self):
         cases = [tuple(dashboard.WEB)]

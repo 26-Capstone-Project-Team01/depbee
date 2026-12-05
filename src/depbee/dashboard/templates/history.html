@@ -3,51 +3,49 @@
 {% block main %}
 {% set url = "/projects/" ~ project.id %}
 {% include "project_head.html" %}
-<p class="tally">저장된 실행 {{ run_count }}개, lockfile 전체 확인 {{ inventories|length }}개, 업데이트 반영 {{ applies|length }}개. 프로젝트 등록 {{ project.registered_at|when }}.</p>
+<p class="tally">검사 {{ run_count }}회 · 업데이트 반영 {{ applies|length }}회{% if inventories %} · 과거 lockfile 전체 확인 {{ inventories|length }}회{% endif %}</p>
 <div class="history-workspace">
-{% include "score_history.html" %}
 <section class="history-journal" aria-labelledby="runs-title">
 <h2 id="runs-title">실행 기록(최근순)</h2>
 {% if journal %}
-<p class="note">실행 번호를 누르면 그 실행의 보고서가 열립니다.</p>
 {% for day, entries in journal.items() %}
 <h3 class="journal-date">{{ day }}</h3>
 <ol class="journal-day">
 {% for run in entries %}
-<li>
-<div class="journal-heading"><a href="/runs/{{ run.id }}">#{{ run.id }}</a> <strong>{{ run.kind }}</strong> <span class="verdict {{ run.cell }}"><span class="cell {{ run.cell }}" aria-hidden="true"></span>{{ run.status }}</span></div>
+<li><a class="journal-card" href="/runs/{{ run.id }}" aria-labelledby="run-title-{{ run.id }}">
+<div class="journal-heading" id="run-title-{{ run.id }}"><strong>#{{ run.id }} {{ run.kind }}</strong> <span class="verdict {{ run.cell }}"><span class="cell {{ run.cell }}" aria-hidden="true"></span>{{ run.status }}</span></div>
 {# Only the recent runs have their threshold loaded. Keep older peaks exact. #}
 <div class="journal-data"><span>{{ run.time }}</span> <span>{% if run.peak_score is not none %}최고 점수 <span class="score">{{ run.peak_score|score(run.score_details.threshold) if run.score_details else (run.peak_score or 0)|plain }}</span>{% else %}점수 없음{% endif %}</span>{% if run.exit_code is not none %} <span>종료 코드 {{ run.exit_code }}</span>{% endif %}</div>
 {% if run.risk %}<p class="journal-risk"><strong>{{ run.risk }}</strong></p>{% endif %}
 <p class="journal-counts">위험 {{ run.counts.flagged }} · 보류 {{ run.counts.incomplete }} · 통과 {{ run.counts.not_flagged }} · 삭제 {{ run.counts.removed }}</p>
-<p class="journal-model">모델 {{ run.model_id if run.model_id is not none else "기록 없음" }}{% if run.score_details %} · 점수 산출 항목 {{ run.score_details.scored_count }}개{% if run.score_details.threshold is not none %} · 판정 기준 점수 {{ run.score_details.threshold|plain }}{% endif %}{% endif %}</p>
-</li>
+<p class="journal-model">모델 {{ run.model_id if run.model_id is not none else "기록 없음" }}{% if run.score_details %} · 점수 산출 항목 {{ run.score_details.scored_count }}개{% endif %}</p>
+</a></li>
 {% endfor %}
 </ol>
 {% endfor %}
-<p class="note">업데이트 미리보기는 아직 설치되지 않은 버전을 임시 사본에서 검사한 기록이며 프로젝트를 바꾸지 않았습니다.</p>
 {% else %}
 <p class="empty">기록된 실행이 없습니다.{% if project.found %} 위의 "전체 업데이트 검사(update)"나 "lockfile 변경 검사(scan)"를 실행하거나, 이 폴더에서 CLI로 depbee update나 depbee scan을 실행하면 기록됩니다.{% endif %}</p>
 {% endif %}
 </section>
+{% include "score_history.html" %}
 </div>
-<section aria-labelledby="inventories-title">
-<h2 id="inventories-title">lockfile 전체 버전 기지 악성 확인 기록(최근순)</h2>
 {% if inventories %}
+<section aria-labelledby="inventories-title">
+<h2 id="inventories-title">과거 lockfile 전체 확인 기록</h2>
+<p class="note">확인 당시 lockfile에 있던 버전을 기지 악성 색인과 대조한 기록입니다.</p>
 <ol class="journal-day">
 {% for row in inventories %}
-<li>
-<div class="journal-heading"><a href="/inventories/{{ row.id }}">확인 #{{ row.id }}</a> <span class="verdict {{ row.cell }}"><span class="cell {{ row.cell }}" aria-hidden="true"></span>{{ row.label }}</span></div>
+<li><a class="journal-card" href="/inventories/{{ row.id }}" aria-labelledby="inventory-title-{{ row.id }}">
+<div class="journal-heading" id="inventory-title-{{ row.id }}"><strong>확인 #{{ row.id }}</strong> <span class="verdict {{ row.cell }}"><span class="cell {{ row.cell }}" aria-hidden="true"></span>{{ row.label }}</span></div>
 <div class="journal-data"><span>{{ row.created_at|when }}</span></div>
-<p class="journal-counts">설치 위치 {{ row.counts.get("locations", "-") }} · 일치 {{ row.counts.get("hit", "-") }} · 일치 없음 {{ row.counts.get("not_hit", "-") }} · 확인 못 함 {{ row.counts.get("unchecked", 0) + row.counts.get("failed", 0) }}</p>
+{% if row.counts %}<p class="journal-counts">설치 위치 {{ row.counts.get("locations", "-") }} · 일치 {{ row.counts.get("hit", "-") }} · 일치 없음 {{ row.counts.get("not_hit", "-") }} · 확인 못 함 {{ row.counts.get("unchecked", 0) + row.counts.get("failed", 0) }}</p>
+{% else %}<p class="journal-counts">대조한 위치 수를 확인할 수 없습니다.</p>{% endif %}
 <p class="journal-model">목록 기준 시점 {{ row.list_as_of|when if row.list_as_of is not none else "기록 없음" }}</p>
-</li>
+</a></li>
 {% endfor %}
 </ol>
-{% else %}
-<p class="empty">아직 확인하지 않았습니다.{% if project.found %} 위의 "lockfile 전체 버전 기지 악성 확인"을 누르면 package-lock.json이 설치하는 모든 버전을 기지 악성 색인과 대조해 여기에 남깁니다.{% endif %}</p>
-{% endif %}
 </section>
+{% endif %}
 <section aria-labelledby="applies-title">
 <h2 id="applies-title">업데이트 반영 이력(최근순)</h2>
 {% if applies %}

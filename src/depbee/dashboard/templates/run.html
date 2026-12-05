@@ -2,8 +2,10 @@
 {% block title %}실행 #{{ run.id }} - depbee{% endblock %}
 {% block main %}
 {% with here = "실행 #" ~ run.id %}{% include "trail.html" %}{% endwith %}
-<h1>실행 #{{ run.id }}: {{ run.kind }}, {{ run.created_at|when }}</h1>
-{% include "flow.html" %}
+<h1>실행 #{{ run.id }} · {{ run.kind }}</h1>
+<p class="subject-when">{{ run.created_at|when }}</p>
+{% include "installed_known.html" %}
+{% include "report.html" %}
 {% if preview is not none %}
 <section class="preview">
 <h2>업데이트 미리보기</h2>
@@ -13,7 +15,7 @@
 </ul>
 </section>
 {% endif %}
-{% include "report.html" %}
+{% include "flow.html" %}
 {% if apply is not none %}
 <section class="apply">
 <h2>업데이트 반영: {{ apply.outcome }}</h2>

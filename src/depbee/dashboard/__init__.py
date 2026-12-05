@@ -28,6 +28,7 @@ WEB = {
     "starlette": "starlette>=1.10,<2",
     "jinja2": "jinja2>=3.1.6,<4",
     "uvicorn": "uvicorn>=0.54,<0.55",
+    "nodesemver": "node-semver>=0.9.1,<1",
 }
 
 
@@ -37,7 +38,7 @@ def _recorded(name: str) -> bool:
     import importlib.metadata  # here: the CLI imports this module for DEFAULT_PORT on every run
 
     try:
-        importlib.metadata.distribution(name)
+        importlib.metadata.distribution(WEB[name].partition(">=")[0])
     except importlib.metadata.PackageNotFoundError:
         return False
     return True

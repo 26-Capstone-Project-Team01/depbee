@@ -474,20 +474,23 @@ def preview_files(
     cache_dir: Path | None = None,
     no_cache: bool = False,
     known_malicious_dir: Path | None = None,
+    on_installed: Callable[[dict], None] | None = None,
 ) -> tuple[dict, bytes, bytes]:
     """preview_update()'s {preview, report} and the new package.json and lockfile bytes, for a
     caller that keeps them in memory and applies them later with apply_preview() (the
     dashboard). Same arguments, preview, report and errors as preview_update(); the bytes are
-    never written to a file here.
+    never written to a file here. With on_installed, check the original lockfile against
+    the known index and deliver that finding before npm resolves the proposed changes.
     """
     return _preview(
         project, packages, model_dir=model_dir, progress=progress, cache_dir=cache_dir,
-        no_cache=no_cache, known_malicious_dir=known_malicious_dir,
+        no_cache=no_cache, known_malicious_dir=known_malicious_dir, on_installed=on_installed,
     )  # fmt: skip
 
 
 def _preview(
-    project: Path, packages: list[str] | None, **scan_options
+    project: Path, packages: list[str] | None, *, on_installed: Callable[[dict], None] | None = None,
+    **scan_options,
 ) -> tuple[dict, bytes, bytes]:
     """preview_update()'s result and the new package.json and lockfile bytes, in memory only:
     they leave the temporary folder as values, never as files."""
@@ -512,6 +515,14 @@ def _preview(
                 (work / "package-lock.json").write_bytes(lock_bytes)
                 base.write_bytes(lock_bytes)
                 flow.begin("lockfile", "npm으로 새 lockfile 계산(설치 스크립트 끔)")
+                if on_installed is not None:
+                    try:
+                        installed = check_installed(
+                            work, known_malicious_dir=scan_options.get("known_malicious_dir")
+                        )
+                    except (GuardError, OSError, ValueError, RecursionError):
+                        installed = {"status": "incomplete", "counts": {}}
+                    on_installed(installed)
                 npm_version = npm_cli.update_lock(work, names)
                 new_package = (work / "package.json").read_bytes()
                 new_lock = (work / "package-lock.json").read_bytes()
@@ -539,6 +550,8 @@ def _preview(
         "project_npmrc_ignored": npmrc,
         "notices": [NPMRC_NOTICE] * npmrc + [PREVIEW_NOTICE],
     }
+    if on_installed is not None:
+        preview["installed_known"] = installed
     return {"preview": preview, "report": report}, new_package, new_lock
 
 

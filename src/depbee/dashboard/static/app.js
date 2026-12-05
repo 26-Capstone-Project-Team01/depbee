@@ -14,6 +14,7 @@
   'use strict';
 
   const live = document.getElementById('live');
+  let idleContent = [];
   let running = null; /* the button whose request is on its way */
 
   /* For a screen reader. Emptied first, so that the same words are read again. */
@@ -27,7 +28,7 @@
 
   const start = (button) => {
     running = button;
-    button.dataset.idleLabel = button.textContent;
+    idleContent = Array.from(button.childNodes);
     button.textContent = button.dataset.busyLabel;
     /* A name given apart from the text would keep saying the idle one. */
     if (button.hasAttribute('aria-label')) {
@@ -44,7 +45,8 @@
     const button = running;
     running = null;
     if (!button) return;
-    button.textContent = button.dataset.idleLabel;
+    button.replaceChildren(...idleContent);
+    idleContent = [];
     if (button.dataset.idleName !== undefined) {
       button.setAttribute('aria-label', button.dataset.idleName);
     }
@@ -62,6 +64,35 @@
     if (running) event.preventDefault();
     else start(button);
   });
+
+  const toggle = document.querySelector('.rail-toggle');
+  if (toggle) {
+    toggle.hidden = false;
+    toggle.addEventListener('click', () => {
+      const folded = document.body.classList.toggle('rail-folded');
+      toggle.setAttribute('aria-expanded', String(!folded));
+      toggle.title = folded ? '패널 펼치기' : '패널 접기';
+      toggle.setAttribute('aria-label', toggle.title);
+    });
+  }
+
+  const kindHelp = document.querySelector('.kind-help');
+  if (kindHelp) {
+    const button = kindHelp.querySelector('button');
+    const tip = kindHelp.querySelector('[popover]');
+    if (typeof tip.showPopover === 'function') {
+      kindHelp.addEventListener('pointerenter', (event) => {
+        if (event.pointerType === 'mouse') tip.showPopover();
+      });
+      kindHelp.addEventListener('pointerleave', () => {
+        if (!button.matches(':focus-visible')) tip.hidePopover();
+      });
+      button.addEventListener('focus', () => {
+        if (button.matches(':focus-visible')) tip.showPopover();
+      });
+      button.addEventListener('blur', () => tip.hidePopover());
+    }
+  }
 
   /* Between 46rem and 80rem the rail is a row that scrolls sideways. A browser counts a link
      whose edge shows as in view and does not scroll to it, which leaves the focus on a name that
@@ -217,7 +248,7 @@
       timer = null;
       steps.classList.remove('replaying');
       ran.forEach((step) => step.classList.remove('replay-seen', 'replay-now'));
-      button.setAttribute('aria-pressed', 'false');
+      button.textContent = '검사 기록 재생';
       if (said) say(said);
     };
     const show = (at) => {
@@ -228,12 +259,11 @@
     };
     if (ran.length) {
       replay.hidden = false;
-      button.setAttribute('aria-pressed', 'false');
       button.addEventListener('click', () => {
         if (timer !== null) { end('기록된 흐름 다시 보기를 멈췄습니다.'); return; }
         steps.classList.add('replaying');
-        button.setAttribute('aria-pressed', 'true');
-        say('기록된 단계를 실행 순서대로 다시 그립니다. 실제 실행이 아닙니다.');
+        button.textContent = '재생 중지';
+        say('검사 기록을 재생합니다.');
         show(0);
       });
       document.addEventListener('keydown', (event) => {

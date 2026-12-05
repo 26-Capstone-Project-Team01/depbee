@@ -161,17 +161,12 @@ class FocusAndPickTests(unittest.TestCase):
         rule = re.search(r"^\.packages td:nth-child\(2\) \{([^}]*)\}", css, re.M)
         self.assertTrue(rule is None or "nowrap" not in rule.group(1))
         css += strip_comments((STATIC / "workbench.css").read_text("utf-8"))
-        # The inspector uses a one-column ledger, scoped away from the updates list.
-        self.assertNotRegex(css, r"(?m)^\.detectors")
-        self.assertRegex(css, r"(?m)^\.inspector \.detectors \{[^}]*grid-template-columns: 1fr")
         # The row's mark sits at the row's end, whatever the decision's words; a click on it
         # reaches the row's pick under it, and a narrow row keeps room for it.
         rule = re.search(r"(?m)^\.packages \.chev \{([^}]*)\}", css)
         self.assertIn("position: absolute", rule.group(1))
         self.assertIn("pointer-events: none", rule.group(1))
         self.assertRegex(css, r"(?m)^  \.packages tbody tr:not\(\.inspect\) \{ padding-right: 2rem; \}")
-        # A score is read digit by digit in the tile too.
-        self.assertRegex(css, r"(?m)^\.inspector \.detectors \.score \{[^}]*font-family: var\(--mono\)")
 
     def test_the_chart_text_and_the_folded_check_keep_their_size(self):
         css = strip_comments((STATIC / "style.css").read_text("utf-8"))
@@ -208,7 +203,7 @@ class MarkTests(unittest.TestCase):
     def test_every_kind_has_a_sign_of_its_own(self):
         from depbee.dashboard import app
 
-        kinds = {"none"} | set(app.CELLS.values()) | set(app.APPLY_CELLS.values())
+        kinds = {"none", "fail"} | set(app.CELLS.values())
         kinds |= {cell for cell, _, _ in app.STATES.values()}
         kinds |= {cell for cell, _ in app.DECISIONS.values()}
         self.assertEqual(kinds, {"risk", "hold", "pass", "none", "fail", "stale", "gone"})
@@ -377,8 +372,8 @@ class ThemeRouteTests(DashboardFixture):
         self.assertEqual(self.assert_buttons(html), {"csrf": CSRF, "back": "/model"})
         self.assertEqual(self.form(self.page("/?manage=1"))[0]["back"], "/?manage=1")
         # The form stands at the rail's foot, after the menu and before the projects.
-        self.assertLess(html.index('<nav class="aux"'), html.index('<div class="rail-foot">'))
-        self.assertLess(html.index('<form class="theme"'), html.index('<nav class="tabs"'))
+        self.assertLess(html.index('<nav id="workspace-nav"'), html.index('<div class="rail-foot"'))
+        self.assertLess(html.index('<form class="theme"'), html.index('<nav id="project-nav"'))
 
     def test_the_chosen_theme_is_on_every_page(self):
         history.register_project(self.project)

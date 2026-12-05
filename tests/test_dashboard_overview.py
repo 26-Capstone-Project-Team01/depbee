@@ -24,7 +24,7 @@ from test_apply import sha
 from test_history import sql
 
 from depbee import history
-from depbee.cli import MODE_LABELS, OUTCOME_LABELS, OVERALL_LABELS, main
+from depbee.cli import OVERALL_LABELS, main
 
 CSRF, PREVIEW = test_dashboard.CSRF, test_dashboard.PREVIEW
 document = test_dashboard.applied_document
@@ -96,7 +96,8 @@ class OverviewTests(test_dashboard.DashboardFixture):
         self.assertEqual(context["portfolio"], [{
             "id": first, "name": "project", "path": str(self.project.resolve()), "found": True,
             "state": "none", "cell": "none", "label": "미검사", "run": None, "at": None,
-            "inventory": None, "attempt": None, "success": None}])  # fmt: skip
+            "inventory": None,
+            "registry": {"status": "unchecked", "candidates": [], "checked_at": None, "message": ""}}])  # fmt: skip
         self.assertEqual(context["chart"], [*CORE[:3], {**CORE[3], "count": 1}])
         self.assertEqual([tab["id"] for tab in context["tabs"]], [first])
         _, second = self.another()
@@ -200,8 +201,7 @@ class OverviewTests(test_dashboard.DashboardFixture):
         self.assertEqual(self.states(), {"project": "pass"})  # not yet written: as checked
         self.head.write_bytes(new_lock)
         row = self.rows()[0]["project"]
-        self.assertEqual((row["state"], row["run"]["id"], row["attempt"]["run_id"]),
-                         ("pass", applied, applied))  # fmt: skip
+        self.assertEqual((row["state"], row["run"]["id"]), ("pass", applied))  # fmt: skip
         self.head.write_bytes(new_lock + b"\n")
         self.assertEqual(self.states(), {"project": "stale"})
         self.head.write_bytes(new_lock)
@@ -219,74 +219,6 @@ class OverviewTests(test_dashboard.DashboardFixture):
         self.head.write_bytes(new_lock)
         self.assertEqual(self.states(), {"project": "risk"})
         self.assertEqual(self.db.read_bytes(), before)
-
-    def test_each_project_shows_its_newest_apply_attempt_and_its_last_success_apart(self):
-        self.ticking()
-        first = history.register_project(self.project)
-        folders = {name: self.another(name)[0] for name in ("broke", "done", "same", "idle")}
-        report = self.scan_with(0.9)
-        reasons = self.app.DASHBOARD_REASONS
-
-        def attempt(folder, *outcome, **extra):
-            """A new update preview of the project in folder and an apply of it with this
-            outcome (applied if none is given): its run."""
-            run_id = history.record("update_preview", folder, report, PREVIEW)
-            history.record_apply(run_id, PREVIEW, document(*outcome, **extra))
-            return run_id
-
-        def expected(run_id, outcome, mode="lockfile", reason=None, cell="none"):
-            ((at,),) = sql(self.db, "SELECT created_at FROM applies WHERE run_id = ?", run_id)
-            return {"run_id": run_id, "created_at": at, "mode": MODE_LABELS[mode],
-                    "outcome": OUTCOME_LABELS[outcome], "cell": cell,
-                    "reason": None if reason is None else reasons[reason],
-                    "applied": outcome == "applied"}  # fmt: skip
-
-        def success(run_id):
-            ((at,),) = sql(self.db, "SELECT created_at FROM applies WHERE run_id = ?", run_id)
-            return {"run_id": run_id, "created_at": at}
-
-        def shown():
-            return {name: (row["attempt"], row["success"]) for name, row in self.rows()[0].items()}
-
-        # A preview that nothing was tried from, one that was applied, then twelve attempts that
-        # changed nothing: more than any list of recent runs holds.
-        old = history.record("update_preview", self.project, report, PREVIEW)
-        done = attempt(self.project)
-        later = [attempt(self.project, "failed", "install_failed", mode="install"),
-                 attempt(self.project, "unchanged"),
-                 *(attempt(self.project, "refused", "confirmation_required") for _ in range(9)),
-                 attempt(self.project, "refused", "project_changed")]  # fmt: skip
-        broke = attempt(folders["broke"], "failed", "install_failed", mode="install")
-        theirs = attempt(folders["done"])
-        same = attempt(folders["same"], "unchanged")
-        history.record("update_preview", folders["idle"], report, PREVIEW)
-        self.assertEqual(shown(), {
-            # The newest attempt as it ended, with its stored reason; the last one that changed
-            # the files apart from it, however many attempts came after.
-            "project": (expected(later[-1], "refused", reason="project_changed", cell="risk"),
-                        success(done)),
-            "broke": (expected(broke, "failed", "install", "install_failed", "fail"), None),
-            # The newest attempt is the success: it is not said twice.
-            "done": (expected(theirs, "applied", cell="pass"), None),
-            "same": (expected(same, "unchanged"), None),
-            "idle": (None, None)})  # fmt: skip
-        self.assertEqual({reasons[key] for key in ("project_changed", "install_failed")},
-                         {"미리보기 뒤 package.json 또는 package-lock.json이 바뀜", "npm ci 실패"})  # fmt: skip
-        # The oldest preview is applied last of all: the attempt shown is that one, at its own
-        # time, which is after the newest run of the project.
-        history.record_apply(old, PREVIEW, document(mode="install"))
-        attempt_now, success_now = shown()["project"]
-        self.assertEqual((attempt_now, success_now),
-                         (expected(old, "applied", "install", cell="pass"), None))  # fmt: skip
-        ((newest,),) = sql(self.db, "SELECT created_at FROM runs WHERE id = ?", later[-1])
-        self.assertGreater(attempt_now["created_at"], newest)
-        # Every attempt stays in the project's history and on its run.
-        attempts = self.view(f"/projects/{first}/history")[1]["applies"]
-        self.assertEqual((len(attempts), {row["outcome"] for row in attempts}),
-                         (14, set(OUTCOME_LABELS.values())))  # fmt: skip
-        name, context = self.view(f"/runs/{later[0]}")
-        self.assertEqual((name, context["apply"]["outcome"]),
-                         ("run.html", OUTCOME_LABELS["failed"]))  # fmt: skip
 
     def test_the_page_says_each_state_in_words_and_links_every_record_to_its_report(self):
         self.ticking()
@@ -322,65 +254,44 @@ class OverviewTests(test_dashboard.DashboardFixture):
         self.assertIn(f'<span class="ov-path" title="{full}">{self.app._short_path(full)}</span>', row(1))
         self.assertIn('href="/projects/1" title="project">project</a>', row(1))
         self.assertIn(f'href="/runs/{scan}"', row(1))
-        self.assertIn("<dt>위험</dt><dd>1</dd>", row(1))
-        self.assertIn("<dt>보류</dt><dd>0</dd>", row(1))
-        self.assertIn("기록이 없습니다.", row(2))
+        self.assertIn("기록 없음", row(2))
         self.assertNotIn('href="/runs/', row(2))
-        self.assertIn("지금 파일의 결과가 아닙니다.", row(3))
         self.assertIn(f'href="/runs/{stale}"', row(3))
-        self.assertIn("폴더를 찾을 수 없습니다. 지난 기록은 그대로 열립니다.", row(4))
-        self.assertIn("위험 판정 있음", row(4))
-        # Both reports and the refusal reason are readable in the folded summary.
-        visible = row(4).split('<summary>', 1)[1].split('</summary>', 1)[0]
-        self.assertIn(self.app.DASHBOARD_REASONS["known_malicious_hit"], visible)
-        self.assertIn(f'href="/runs/{refused}"', visible)
-        self.assertIn(f'href="/runs/{done}"', visible.split("마지막 성공 반영", 1)[1])
+        self.assertIn(f'href="/runs/{refused}"', row(4))
+        self.assertNotIn(f'href="/runs/{done}"', row(4))
         self.assertIn('<form method="post" action="/projects/pick">', html)
 
-    def test_the_last_success_is_the_newest_attempt_when_that_one_changed_the_files(self):
-        self.ticking()
-        history.register_project(self.project)
-        run = history.record("update_preview", self.project, self.scan_with(0.1), PREVIEW,
-                             apply=document())  # fmt: skip
-        row = self.page("/").split('<article class="ov-row"', 1)[1].split('</summary>', 1)[0]
-        attempt, last = row.split('<span class="ov-apply">', 1)[1].split('<span class="ov-last">', 1)
-        self.assertIn('class="verdict pass"', attempt)
-        self.assertIn(f'href="/runs/{run}"', attempt)
-        self.assertIn(f'href="/runs/{run}"', last)
-        self.assertNotIn("없음", last)
-
-    def test_a_narrow_overview_keeps_inspection_details_in_the_native_disclosure(self):
-        history.register_project(self.project)
-        self.record(self.scan_with(0.9))
+    def test_overview_links_to_registry_candidates_without_starting_inspection(self):
+        project_id = history.register_project(self.project)
         html = self.page("/")
-        heads = html.split('<div class="ov-columns" aria-hidden="true">', 1)[1].split('</div>', 1)[0]
-        self.assertEqual(re.findall(r'<span>(.*?)</span>', heads),
-                         ['프로젝트 / 경로', '최근 검사', '검사 시각', '최근 반영 시도'])
-        row = html.split('<article class="ov-row"', 1)[1].split('</article>', 1)[0]
-        face, more = row.split('</summary>', 1)
-        for title in ("project", "최근 검사", "위험", "최근 반영 시도", "마지막 성공 반영"):
-            self.assertIn(title, face)
-        self.assertIn('<details class="ov-more"><summary>', face)
-        self.assertIn("<dt>검사 시각</dt>", more)
-        self.assertIn("<dt>위험</dt><dd>1</dd>", more)
+        heads = html.split('<div class="ov-columns" aria-hidden="true">', 1)[1].split("</div>", 1)[0]
+        self.assertEqual(re.findall(r"<span>(.*?)</span>", heads),
+                         ["프로젝트", "최근 검사", "검사 시각", "업데이트 후보"])
+        self.assertIn('method="post" action="/registry/refresh"', html)
+        self.assertIn('aria-label="등록한 프로젝트의 업데이트 후보 새로고침"', html)
+        row = html.split('<article class="ov-row"', 1)[1].split("</article>", 1)[0]
+        self.assertIn(f'href="/projects/{project_id}/registry"', row)
+        self.assertIn("조회 전", row)
+        self.assertNotIn("최근 반영 시도", html)
+        self.assertNotIn("육각 하나", html)
+        self.assertNotIn("/previews", html)
 
-    def test_management_filters_names_and_absolute_paths_without_filtering_the_rail(self):
-        history.register_project(self.project)
-        folder, target = self.another("Second")
-        _, context = self.view("/?manage=1&q=SeConD")
-        self.assertEqual([p["id"] for p in context["listed"]], [target])
-        self.assertEqual(len(context["rail"]), 2)
-        html = self.get("/", params={"manage": "1", "q": str(folder).upper()}).text
-        self.assertIn("검색 결과 1개", html)
-        self.assertIn('data-confirm-dialog="unregister-2"', html)
-        self.assertNotIn('data-confirm-dialog="unregister-1"', html)
-        empty = self.page("/?manage=1&q=%3Cnothing%3E")
-        self.assertIn('value="&lt;nothing&gt;"', empty)
-        self.assertIn("일치하는 프로젝트가 없습니다.", empty)
-        self.assertIn('href="/projects/1"', empty)
-        html = self.page("/projects/2/unregister?q=SeConD")
-        self.assertIn('href="/?manage=1&amp;q=SeConD"', html)
-        self.assertIn('action="/projects/2/unregister?q=SeConD"', html)
+    def test_management_lists_registered_folders_and_their_packages(self):
+        first = history.register_project(self.project)
+        folder, second = self.another("Second")
+        html = self.page("/?manage=1&q=absent")
+        main = html.split('<main id="main">', 1)[1].split("</main>", 1)[0]
+        self.assertIn("package-lock.json이 있는 npm 프로젝트 폴더를 선택하세요.", main)
+        self.assertNotIn('type="search"', main)
+        self.assertNotIn("폴더 선택 도움말", main)
+        self.assertNotIn("최근 실행과 기록", main)
+        self.assertNotIn("/updates", main)
+        self.assertNotIn("/history", main)
+        for project_id, path in ((first, self.project), (second, folder)):
+            self.assertIn(str(path), main)
+            self.assertIn(f'data-confirm-dialog="unregister-{project_id}"', main)
+        self.assertIn("패키지 목록", main)
+        self.assertIn("<span>example</span>", main)
 
     def work(self):
         """(SQLite VM steps, context) of opening the overview once. The steps are counted on
@@ -421,14 +332,12 @@ class OverviewTests(test_dashboard.DashboardFixture):
                     f"INSERT INTO applies (run_id, {apply_columns}) SELECT ?, {apply_columns} "
                     "FROM applies WHERE run_id = ?", (last, seed))  # fmt: skip
         alone, context = self.work()
-        self.assertEqual([row["attempt"]["run_id"] for row in context["portfolio"]], [last])
+        self.assertEqual([row["run"]["id"] for row in context["portfolio"]], [last])
         # Projects that looked at updates and applied none.
         for number in range(others):
             folder, _ = self.another(f"other{number}")
             history.record("update_preview", folder, report, self.made_from(folder))
         together, context = self.work()
-        self.assertEqual([row["attempt"] and row["attempt"]["run_id"]
-                          for row in context["portfolio"]], [last, *[None] * others])  # fmt: skip
         self.assertEqual([row["state"] for row in context["portfolio"]],
                          ["stale", *["pass"] * others])  # fmt: skip
         # What the projects add stays under one step per apply of the first project for each of
@@ -551,7 +460,8 @@ class OverviewTests(test_dashboard.DashboardFixture):
             self.assertEqual(context["portfolio"], [{
                 "id": 1, "name": "first", "path": str(first.resolve()), "found": True,
                 "state": "none", "cell": "none", "label": "미검사", "run": None, "at": None,
-                "inventory": None, "attempt": None, "success": None}])  # fmt: skip
+                "inventory": None,
+            "registry": {"status": "unchecked", "candidates": [], "checked_at": None, "message": ""}}])  # fmt: skip
             self.assertEqual(context["chart"], [*CORE[:3], {**CORE[3], "count": 1}])
             # Only the first of all: the same folder again, and the next one, open their own
             # project as before.
@@ -575,18 +485,16 @@ class OverviewTests(test_dashboard.DashboardFixture):
         # tables and the index that came later. The newest run is found either way, and its
         # files by the stored preview. A file without an applies table says of no preview that
         # an apply was tried.
-        for version, dropped, attempted in (
-            (2, ("TABLE previews", "INDEX runs_by_kind"), done),
-            (1, ("TABLE applies",), None),
+        for version, dropped in (
+            (2, ("TABLE previews", "INDEX runs_by_kind")),
+            (1, ("TABLE applies",)),
         ):
             for thing in dropped:
                 sql(self.db, f"DROP {thing}")
             sql(self.db, f"PRAGMA user_version = {version}")
             before = self.db.read_bytes()
             (row,) = self.view("/")[1]["portfolio"]
-            self.assertEqual(
-                (row["run"]["id"], row["state"], row["attempt"] and row["attempt"]["run_id"],
-                 row["success"]), (done, "pass", attempted, None), version)  # fmt: skip
+            self.assertEqual((row["run"]["id"], row["state"]), (done, "pass"), version)
             self.assertEqual(self.db.read_bytes(), before)  # looking does not upgrade the file
 
     def test_the_start_address_is_the_first_page_and_only_listed_files_are_served(self):

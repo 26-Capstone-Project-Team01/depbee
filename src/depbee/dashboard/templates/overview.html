@@ -3,15 +3,19 @@
 {% block main %}
 <div class="overview">
 <header class="ov-head">
-<div><h1 class="ov-title" id="overview-title">프로젝트 현황판</h1><p class="note">등록한 프로젝트의 검사 결과와 반영 이력을 확인하세요.</p></div>
-<form method="post" action="/projects/pick">
+<div><h1 class="ov-title" id="overview-title">프로젝트 현황판</h1><p class="note">등록한 프로젝트의 최근 검사와 업데이트 후보를 확인하세요.</p></div>
+<div class="ov-actions"><form method="post" action="/projects/pick">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <button class="primary" type="submit" data-busy-label="폴더 선택 창을 확인하세요…">프로젝트 추가</button>
 </form>
+<form method="post" action="/registry/refresh">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button class="registry-refresh" type="submit" aria-label="등록한 프로젝트의 업데이트 후보 새로고침" title="등록한 프로젝트의 업데이트 후보 새로고침" data-busy-label="후보 조회 중…"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6m6 0a8 8 0 1 0 .1 4"/></svg></button>
+</form></div>
 </header>
 <section class="ov-chart" aria-labelledby="chart-title">
 <div><h2 id="chart-title">최근 검사 분포</h2><p class="ov-total"><b>{{ portfolio|length }}</b> 프로젝트</p>
-<p class="ov-map-hint">육각 하나는 프로젝트 하나입니다. 번호를 누르면 해당 프로젝트 행으로 이동합니다.</p></div>
+</div>
 <div class="ov-map" role="group" aria-label="프로젝트별 최근 검사 상태">
 {% for batch in portfolio|batch(4) %}
 <div class="ov-comb-row">{% for row in batch %}
@@ -25,30 +29,23 @@
 </section>
 <div class="ov-head ov-list-title"><h2>등록한 프로젝트 <span>{{ portfolio|length }}개</span></h2><a href="/?manage=1">프로젝트 관리</a></div>
 <div class="ov-ledger">
-<div class="ov-columns" aria-hidden="true"><span>프로젝트 / 경로</span><span>최근 검사</span><span>검사 시각</span><span>최근 반영 시도</span></div>
+<div class="ov-columns" aria-hidden="true"><span>프로젝트</span><span>최근 검사</span><span>검사 시각</span><span>업데이트 후보</span></div>
 {% for row in portfolio %}
 {% set run = row.run %}
-{% set attempt = row.attempt %}
-{% set last = row.success or (attempt if attempt and attempt.applied else none) %}
-{% set why = {"gone": "폴더를 찾을 수 없습니다." ~ (" 지난 기록은 그대로 열립니다." if run else ""), "stale": "이 미리보기 뒤에 package.json이나 package-lock.json이 바뀌어 지금 파일의 결과가 아닙니다.", "none": "lockfile 변경 검사나 업데이트 미리보기 기록이 없습니다.", "known": "lockfile 전체 확인에서 기지 악성 기록과 일치한 버전이 있었고, 그 뒤 모든 위치를 대조해 일치가 없다고 확인한 적이 없습니다. 일부만 대조한 확인이나 변경 검사, 업데이트 검사는 해소로 치지 않습니다.", "inventory": "이 상태는 lockfile 전체 확인 결과입니다. 변경 검사나 업데이트 검사의 결과는 아래 보고서에 따로 있습니다."}.get(row.state, "") %}
 <article class="ov-row" id="overview-project-{{ row.id }}" aria-labelledby="overview-name-{{ row.id }}" tabindex="-1">
 <div class="ov-identity"><span class="ov-index" aria-label="프로젝트 번호">#{{ row.id }}</span><div><h3 id="overview-name-{{ row.id }}"><a class="ov-name" href="/projects/{{ row.id }}" title="{{ row.name }}">{{ row.name }}</a></h3>
 <span class="ov-path" title="{{ row.path }}">{{ row.path|short }}</span></div></div>
-<div class="ov-result"><span class="ov-kind">최근 검사</span><span class="verdict {{ row.cell }}"><span class="cell {{ row.cell }}" aria-hidden="true"></span>{{ row.label }}</span></div>
+{% set result_url = "/projects/" ~ row.id ~ "/history" if row.state in ("known", "inventory") else ("/runs/" ~ run.id if run else none) %}
+<div class="ov-result"><span class="ov-kind">최근 검사</span>
+{% if result_url %}<a href="{{ result_url }}" aria-label="{{ row.name }} 최근 검사 · {{ row.label }}">{% endif %}
+<span class="verdict {{ row.cell }}"><span class="cell {{ row.cell }}" aria-hidden="true"></span>{{ row.label }}</span>
+{% if result_url %}</a>{% endif %}
+</div>
 <div class="ov-time"><span class="ov-kind">검사 시각</span>{% if row.at %}<time datetime="{{ row.at }}">{{ row.at|when }}</time>{% else %}기록 없음{% endif %}</div>
-<details class="ov-more"><summary><span class="visually-hidden">{{ row.name }} 검사·반영 상세. </span><span class="ov-apply"><span class="ov-kind">최근 반영 시도</span>{% if attempt %}
-<span class="verdict {{ attempt.cell }}"><span class="cell {{ attempt.cell }}" aria-hidden="true"></span>{{ attempt.outcome }}</span>
-<a href="/runs/{{ attempt.run_id }}"><span class="visually-hidden">{{ row.name }} 최근 반영 시도 </span>보고서 #{{ attempt.run_id }}</a>
-{% else %}없음{% endif %}</span>
-{% if attempt and not attempt.applied %}<span class="ov-reason">{{ attempt.reason if attempt.reason is not none else "사유가 기록되지 않았습니다." }}</span>{% endif %}
-<span class="ov-last">마지막 성공 반영 {% if last %}<time datetime="{{ last.created_at }}">{{ last.created_at|when }}</time> <a href="/runs/{{ last.run_id }}"><span class="visually-hidden">{{ row.name }} 마지막 성공 반영 </span>보고서 #{{ last.run_id }}</a>{% else %}없음{% endif %}</span></summary>
-{% if why %}<p>{{ why }}</p>{% endif %}
-{% if row.inventory %}<p>lockfile 전체 확인: <span class="verdict {{ row.inventory.cell }}"><span class="cell {{ row.inventory.cell }}" aria-hidden="true"></span>{{ row.inventory.label }}</span>, {{ row.inventory.created_at|when }} <a href="/inventories/{{ row.inventory.id }}"><span class="visually-hidden">{{ row.name }} </span>확인 #{{ row.inventory.id }}</a></p>{% endif %}
-{% if run %}<dl><div><dt>검사 시각</dt><dd>{{ run.created_at|when }}</dd></div><div><dt>검사 결과</dt><dd>{{ run.kind }} · {{ run.status }}</dd></div>
-<div><dt>위험</dt><dd>{{ run.counts.flagged }}</dd></div>{% if run.risk %}<div><dt>기지 악성 여부</dt><dd>{{ run.risk }}</dd></div>{% endif %}<div><dt>보류</dt><dd>{{ run.counts.incomplete }}</dd></div>
-{% if attempt %}<div><dt>최근 시도 시각</dt><dd>{{ attempt.created_at|when }}</dd></div><div><dt>반영 방식</dt><dd>{{ attempt.mode }}</dd></div>{% endif %}</dl>
-<a href="/runs/{{ run.id }}"><span class="visually-hidden">{{ row.name }} 최근 검사 </span>보고서 #{{ run.id }}</a>{% endif %}
-</details>
+<div class="ov-discovery"><span class="ov-kind">업데이트 후보</span>
+{% set registry = row.registry %}
+<a href="/projects/{{ row.id }}/registry"><span class="visually-hidden">{{ row.name }} 업데이트 후보 </span>{% if registry.status == "ready" %}{{ "후보 " ~ registry.candidates|length ~ "개" if registry.candidates else "후보 없음" }}{% elif registry.status == "partial" %}일부 조회 · 후보 {{ registry.candidates|length }}개{% elif registry.status == "error" %}조회 실패{% elif registry.status == "stale" %}다시 조회 필요{% else %}조회 전{% endif %}</a>
+</div>
 </article>
 {% endfor %}
 </div>

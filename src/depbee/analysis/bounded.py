@@ -88,8 +88,8 @@ def check() -> None:
         raise TimeLimitError(_limit_message())
 
 
-def run(function: Callable, args: tuple):
-    """function(*args) in a child process, within what is left of the current budget.
+def run(function: Callable, args: tuple, *, timeout: float | None = None):
+    """function(*args) in a child process, within the remaining budget and optional timeout.
 
     function and args must be picklable (module-level functions, bound methods of picklable
     objects); the result must be bytes or JSON. A failure in the child raises StepError with its
@@ -100,11 +100,14 @@ def run(function: Callable, args: tuple):
     passed, a started child is killed, and a result that arrives or is decoded later is refused.
     """
     deadline = _deadline()
+    if timeout is not None:
+        deadline = min(deadline, _clock() + timeout)
+    limit_message = _limit_message() if timeout is None else "Request deadline exceeded"
 
     def left() -> float:
         seconds = deadline - _clock()
         if seconds <= 0:
-            raise TimeLimitError(_limit_message())
+            raise TimeLimitError(limit_message)
         return seconds
 
     left()
@@ -123,7 +126,7 @@ def run(function: Callable, args: tuple):
         else:
             out, err = process.communicate(payload, timeout=left())
     except subprocess.TimeoutExpired:
-        raise TimeLimitError(_limit_message()) from None
+        raise TimeLimitError(limit_message) from None
     finally:
         if process.poll() is None:  # out of time or interrupted: stop the work and its I/O
             process.kill()
