@@ -1214,8 +1214,10 @@ def build_app(
         stored = history.get_inventory(inventory_id) if inventory_id <= MAX_ID else None
         if stored is None:
             return _text(404, "저장된 확인 기록이 아닙니다.")
+        origin = (history.inventory_run_id(stored["project_id"], inventory_id)
+                  if stored["source"] == "update_preview" else None)
         return page(request, "inventory.html", project=_project(stored["project_id"]),
-                    section="history", inventory_id=inventory_id, not_recorded=None,
+                    section="history", inventory_id=inventory_id, origin_run_id=origin, not_recorded=None,
                     title=INVENTORY_TITLES.get(stored["source"], "lockfile 설치 버전 대조"),
                     **_inventory_view(stored["summary"]))  # fmt: skip
 
@@ -2340,8 +2342,16 @@ def _apply_view(
 ) -> dict:
     """An apply document as cli._apply_lines shows it, with the dashboard's wording. threshold:
     the threshold of the report it was decided from."""
+    outcome = _text_label(OUTCOME_LABELS, applied["outcome"])
+    if applied["outcome"] == "failed" and any(
+        changed["path"] == "package-lock.json" for changed in applied["files"]
+    ):
+        outcome = "lockfile 교체 후 처리 실패"
+        if applied["reason"] == "install_failed" and applied["npm_ci_exit_code"] != 0:
+            outcome = "lockfile 반영됨 · 설치 실패"
     return {
-        "outcome": _text_label(OUTCOME_LABELS, applied["outcome"]),
+        "outcome": outcome,
+        "mode": _text_label(MODE_LABELS, applied.get("mode")),
         "backup": applied["backup"],
         "lines": _apply_lines(
             {**applied, "backup": None},  # The page shows the backup next to the outcome.

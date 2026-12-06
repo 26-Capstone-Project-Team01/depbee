@@ -49,6 +49,7 @@ a.scope-count:hover { text-decoration: underline; text-underline-offset: .2em; }
 .report-signal { min-width: 0; padding: .65rem clamp(.45rem, 1vw, 1rem); border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
 .report-signal dt { font-size: .8125rem; }
 .report-signal dd { margin: .2rem 0 0; }
+.run-outcomes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .5rem; max-width: none; overflow-wrap: anywhere; }
 .report-signal strong { display: block; font-size: 1.35rem; line-height: 1.4; }
 .report-signal small { display: block; margin-top: .2rem; color: var(--muted); }
 .report-signal.risk { background: var(--risk-wash); }

@@ -17,6 +17,7 @@ from unittest import mock
 
 import test_dashboard  # the module: its test classes, imported by name, would run again here
 from test_detectors import ADVISORY, KnownList, Rules, rule
+from test_history import apply_document
 from test_known_malicious import record
 from test_known_malicious_wiring import IndexMixin
 
@@ -386,16 +387,21 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
                 row = overview.split(f'id="overview-project-{project_id}"', 1)[1].split("</article>")[0]
                 rail = overview.split('<nav id="project-nav"', 1)[1].split("</nav>")[0]
                 self.assertIn("다음 업데이트 검사", row)
-                for surface in (rail, row):
-                    self.assertIn(f'href="/projects/{project_id}"', surface)
-                    hit_link = surface.split(f'href="/inventories/{matched}"', 1)[1].split("</a>")[0]
-                    self.assertIn("기지 악성 일치", hit_link)
-                    if rechecked:
-                        latest_link = surface.split(f'href="/inventories/{latest}"', 1)[1].split("</a>")[0]
-                        self.assertIn("대조하지 못함", latest_link)
-                self.assertIn("MAL-EXAMPLE-0101", self.page(f"/inventories/{matched}"))
+                self.assertEqual([attrs["href"] for tag, attrs in test_dashboard.Elements(rail).found
+                                  if tag == "a"], [f"/projects/{project_id}"])
+                self.assertIn(f'href="/projects/{project_id}"', row)
+                hit_link = row.split(f'href="/inventories/{matched}"', 1)[1].split("</a>")[0]
+                self.assertIn("기지 악성 일치", hit_link)
+                evidence = test_dashboard.main_of(self.page(f"/inventories/{matched}"))
+                self.assertIn("MAL-EXAMPLE-0101", evidence)
+                self.assertIn(f'href="/runs/{run}"', evidence)
                 if rechecked:
-                    self.assertIn("대조하지 못했습니다.", self.page(f"/inventories/{latest}"))
+                    latest_link = row.split(f'href="/inventories/{latest}"', 1)[1].split("</a>")[0]
+                    self.assertIn("대조하지 못함", latest_link)
+                    standalone = test_dashboard.main_of(self.page(f"/inventories/{latest}"))
+                    self.assertIn("대조하지 못했습니다.", standalone)
+                    self.assertNotIn(f'href="/runs/{run}"', standalone)
+                    self.assertIn(f'href="/projects/{project_id}/history"', standalone)
 
         journal = test_dashboard.main_of(self.page(f"/projects/{project_id}/history"))
         card = journal.split(f'class="journal-card" href="/runs/{run}"', 1)[1].split("</a>")[0]
@@ -406,6 +412,68 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
         self.assertEqual(journal.count('class="journal-card"'), 3)
         self.assertIn(f'class="journal-card" href="/inventories/{legacy}"', journal)
         self.assertIn(f'href="/inventories/{matched}"', test_dashboard.main_of(self.page(f"/runs/{run}")))
+
+    def test_preview_keeps_its_original_inventory_and_its_own_apply_outcome(self):
+        project_id = history.register_project(self.project)
+        self.old["packages"]["node_modules/example"] = reg("example", "1.1.0")
+        self.new["packages"]["node_modules/example"] = reg("example", "1.2.0")
+        self.write(self.head, self.old)
+        first = self.check()
+        self.save_locks()
+        report = self.scan_with(0.1, known_malicious=KnownList())
+        preview = {**test_dashboard.PREVIEW, "installed_known": first}
+        run = history.record("update_preview", self.project, report, preview)
+        inventory_id = history.get_run(run)["preview"]["installed_known_id"]
+        self.write(self.head, {"lockfileVersion": 3, "packages": {}})
+        second = history.record("update_preview", self.project, report,
+                                {**test_dashboard.PREVIEW, "installed_known": self.check()})
+        self.assertEqual(history.inventory_run_id(project_id, inventory_id), run)
+        self.assertIsNone(history.inventory_run_id(project_id + 1, inventory_id))
+
+        def summary(run_id):
+            return self.page(f"/runs/{run_id}").split('aria-label="업데이트 검사 요약">')[1].split("</dl>")[0]
+
+        snapshot = summary(run)
+        for word in ("검사 당시 lockfile", "example@1.1.0", "기지 악성 일치 있음",
+                     "example@1.2.0", "통과", "반영 기록 없음"):
+            self.assertIn(word, snapshot)
+        self.assertNotIn("기지 악성 일치 있음", summary(second))
+        history.record_apply(run, preview, {**apply_document(), "confirmation_required": []})
+        self.assertIn("반영함", summary(run))
+        self.assertIn("설치까지", summary(run))
+        self.assertIn("반영 기록 없음", summary(second))
+
+    def test_candidate_summary_keeps_the_only_incoming_version_beside_removals(self):
+        history.register_project(self.project)
+        self.old["packages"]["node_modules/gone"] = reg("gone")
+        self.save_locks()
+        report = self.scan_with(0.1, known_malicious=KnownList())
+        run = history.record("update_preview", self.project, report, test_dashboard.PREVIEW)
+        card = self.page(f"/runs/{run}").split("<dt>업데이트 후보 검사</dt>")[1].split("</dd>")[0]
+        self.assertIn("통과", card)
+        self.assertIn("example@1.1.0", card)
+        self.assertIn("삭제 1건", card)
+        self.assertNotIn("gone@", card)
+
+    def test_apply_summary_reports_replaced_lockfile_when_install_fails(self):
+        history.register_project(self.project)
+        self.save_locks()
+        report = self.scan_with(0.1, known_malicious=KnownList())
+        applied = {**apply_document(), "outcome": "failed", "reason": "install_failed",
+                   "confirmation_required": []}
+        for files, code, expected in (
+            ([], None, "실패"),
+            ([{**applied["files"][0], "path": "package.json"}], 1, "실패"),
+            (applied["files"], 1, "lockfile 반영됨 · 설치 실패"),
+            (applied["files"], None, "lockfile 반영됨 · 설치 실패"),
+            (applied["files"], 0, "lockfile 교체 후 처리 실패"),
+        ):
+            with self.subTest(files=bool(files), code=code):
+                run = history.record("update_preview", self.project, report, test_dashboard.PREVIEW)
+                history.record_apply(run, test_dashboard.PREVIEW,
+                                     {**applied, "files": files, "npm_ci_exit_code": code})
+                card = self.page(f"/runs/{run}").split("<dt>이 실행의 반영 상태</dt>")[1].split("</dd>")[0]
+                self.assertIn(f"<strong>{expected}</strong>", card)
 
     def test_a_match_stands_until_a_check_settles_it(self):
         """A recheck that could not look the matched location up (nothing to look up, some

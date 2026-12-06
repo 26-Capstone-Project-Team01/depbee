@@ -809,8 +809,8 @@ class ConsoleTests(DashboardFixture):
         # A project that takes the focus is scrolled to with room for its ring, in the bar, in
         # the wide rail and on the page.
         self.assertRegex(css, r"(?m)^\.tab \{[^}]*scroll-margin: \.5rem;")
-        # The lines wrap their counts under the name rather than cut the name to a letter.
-        self.assertRegex(css, r"(?m)^\.tab-name \{ flex: 1 1 5rem;")
+        self.assertRegex(css, r"(?m)^\.tabs \.tab \{ display: grid;")
+        self.assertRegex(css, r"(?m)^\.tab-count \{ grid-column: 1 / -1; justify-self: end;")
         # The views' links wrap rather than push a narrow page sideways.
         self.assertRegex(css, r"(?m)^\.views \{ display: flex; flex-wrap: wrap;")
 
@@ -2392,7 +2392,7 @@ class UpdateCheckTests(ScreenFixture):
         self.assertEqual(record["status"], "incomplete")
         self.assertEqual(history.get_inventory(record["id"])["summary"]["source"], "update_preview_failed")
         self.assertIn(f'/inventories/{record["id"]}', response.text)
-        self.assertIn("현재 lockfile과 기지 악성 색인을 대조하지 못했습니다.", response.text)
+        self.assertIn("검사 당시 lockfile과 기지 악성 색인을 대조하지 못했습니다.", response.text)
         self.assertIn("확인 당시 lockfile과 기지 악성 색인을 대조하지 못했습니다.",
                       self.page(f'/inventories/{record["id"]}'))  # fmt: skip
         detail = main_of(self.page(f'/inventories/{record["id"]}'))
@@ -3840,7 +3840,7 @@ class ApplyScreenTests(ScreenFixture):
             (applied_document("failed", "install_failed", mode="install",
                               error="npm ci failed with exit code 1", npm_version="11.6.1",
                               npm_ci_exit_code=1),
-             ["업데이트 반영: 실패", "이유: npm ci 실패", "오류: npm ci failed with exit code 1",
+             ["업데이트 반영: lockfile 반영됨 · 설치 실패", "이유: npm ci 실패", "오류: npm ci failed with exit code 1",
               f"원본 백업: {BACKUP}", "npm 11.6.1, npm ci 종료 코드 1"]),
         ]  # fmt: skip
         for document, lines in cases:
