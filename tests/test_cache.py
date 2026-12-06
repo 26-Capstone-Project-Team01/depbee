@@ -261,6 +261,7 @@ class CacheTests(CacheFixture):
         good = json.loads(entry.read_bytes())
         damaged = {
             "truncated": entry.read_bytes()[:-10],
+            "invalid oversized counter": b'{"counter":' + b"1" * 5000 + b"}",
             "not utf-8": b"\xff\xfe",
             "duplicate key": b'{"format": 1, "format": 1}',
             "array": b"[]",

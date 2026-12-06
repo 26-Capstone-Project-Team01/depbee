@@ -176,14 +176,14 @@ STATES = {
 DECISIONS = {
     "refused": ("risk", "반영 거부"),
     "confirm": ("hold", "확인 필요"),
-    "free": ("pass", "반영 가능"),
+    "free": ("pass", "추가 확인 없음"),
 }
 # The updates view's groups of candidates (_grouped), what needs a look first: by whether each
 # could be applied (DECISIONS), and a removal that could be apart, after them.
 GROUPS = (
     ("refused", "반영 거부"),
     ("confirm", "확인 필요"),
-    ("free", "반영 가능"),
+    ("free", DECISIONS["free"][1]),
     ("removed", "삭제"),
 )
 REFUSED_WHY = (
@@ -195,7 +195,7 @@ FREE_WHY = (
     "기지 악성 색인과 일치하지 않고 ML 위험 점수가 판정 기준 미만입니다. 검사 결과일 뿐 안전 보증이 "
     "아닙니다."
 )
-FREE_OTHER_WHY = "거부하거나 확인할 사유가 없습니다. 검사 결과일 뿐 안전 보증이 아닙니다."
+FREE_OTHER_WHY = "이 변경 항목에는 추가 사용자 확인이 필요하지 않습니다. 검사 결과일 뿐 안전 보증이 아닙니다."
 # A static rule hit does not enter the update gate (service.update_gate): the candidate stays
 # free, and its evidence says so.
 RULE_FREE_WHY = (
@@ -306,11 +306,10 @@ FORM_REFUSED = (
 )
 # serve(): the port could not be bound. {error} is the system's name of the reason.
 PORT_REFUSED = (
-    "127.0.0.1:{port} could not be opened for the dashboard ({error}): another program is "
-    "listening there, or the operating system keeps the port reserved. Nothing was stopped and "
-    "no other port was tried. depbee dashboard --status shows the background dashboard if one "
-    "runs (it does not see a dashboard started in a terminal, or any other program). To use "
-    "another port, run depbee dashboard --port PORT"
+    "대시보드 주소 127.0.0.1:{port}를 열 수 없습니다({error}). 다른 프로그램이 사용 중이거나 "
+    "운영체제가 예약한 포트입니다. 다른 포트로 자동 전환하지 않았습니다. "
+    "백그라운드 대시보드 주소는 depbee dashboard --status로 확인하세요. "
+    "다른 포트를 지정하려면 다음 명령을 실행하세요: depbee dashboard --port PORT"
 )
 BUSY = "다른 lockfile 변경 검사, 업데이트 검사나 반영이 실행 중입니다. 끝난 뒤 다시 시도하세요."
 BUSY_TITLE = "다른 작업이 실행 중입니다"
@@ -372,8 +371,8 @@ TARGETS_BLANK = (
 CHOOSE_MODE = "반영 방식(lockfile 반영 또는 설치까지)을 하나 고르세요."
 CONFIRM_NEEDED = "확인이 필요한 항목이 있습니다. 목록을 검토하고 확인란을 선택한 뒤 진행하세요."
 NPMRC_NO_INSTALL = (
-    "이 미리보기 때 프로젝트 .npmrc가 있어 설치까지는 고를 수 없습니다. lockfile만 반영한 뒤 "
-    ".npmrc를 직접 검토하고 npm ci --ignore-scripts로 설치합니다."
+    "이 미리보기 때 프로젝트 .npmrc가 있어 설치까지는 고를 수 없습니다. "
+    "lockfile만 반영하면 패키지는 설치하지 않습니다."
 )
 PREVIEW_NOT_RECORDED = (
     "이 미리보기를 로컬 이력에 기록하지 못했습니다. 이 미리보기로 시도한 반영도 이력에 남지 않습니다."
@@ -987,7 +986,8 @@ def build_app(
             required=[_apply_item(item, _clean, _text_label, threshold) for item in required],
             changed=bool(result["report"]["results"]),
             npmrc=NPMRC_NO_INSTALL if result["preview"]["project_npmrc_ignored"] else None,
-            modes=list(MODE_LABELS.items()), **_report(result["report"]),
+            modes=(("lockfile", "lockfile만 반영 (설치 안 함)"), ("install", MODE_LABELS["install"])),
+            **_report(result["report"]),
         )  # fmt: skip
 
     def check_page(request: Request, kept: dict, preview_id: str, state: str) -> Response:
@@ -1285,7 +1285,7 @@ def build_app(
             if kept is None:
                 return stopped(request, 404, PREVIEW_GONE_TITLE, PREVIEW_GONE, None, found)
             outcome = await run_in_threadpool(_run_apply, Path(found["path"]), kept, mode,
-                                              confirmed)  # fmt: skip
+                                              confirmed, known_malicious_dir)  # fmt: skip
         finally:
             finish(hold)
         if isinstance(outcome, str):  # the preview is used up: this page says to look at the files
@@ -1636,7 +1636,9 @@ def _chart(portfolio: list[dict]) -> list[dict]:
     """The overview's chart: how many of the registered projects are in each state of STATES,
     in that order, as {key, cell, label, count}. A state that says something went wrong with
     the folder or the files is listed only while a project is in it."""
-    counts = Counter(row["state"] for row in portfolio)
+    # Match the project's map marker when an installed-version check supplies its risk or hold.
+    counts = Counter(row["cell"] if row["cell"] in ("risk", "hold") else row["state"]
+                     for row in portfolio)
     return [{"key": key, "cell": cell, "label": label, "count": counts[key]}
             for key, (cell, label, always) in STATES.items() if always or counts[key]]  # fmt: skip
 
@@ -2282,12 +2284,14 @@ def _inventory_mark(status: object, counts: dict) -> tuple[str, str]:
     return INVENTORY_STATES.get(status, ("none", _clean(status)))
 
 
-def _run_apply(project: Path, kept: dict, mode: str, confirmed: bool) -> tuple | str:
+def _run_apply(project: Path, kept: dict, mode: str, confirmed: bool,
+               known_malicious_dir: Path | None = None) -> tuple | str:
     """(apply document, recorded) of service.apply_preview on the registered path, its apply
     added to the preview's run when that run was recorded; or the error page's message."""
     try:
         applied = service.apply_preview(project, kept["result"], kept["new_package"],
-                                        kept["new_lock"], mode=mode, confirm=confirmed)  # fmt: skip
+                                        kept["new_lock"], mode=mode, confirm=confirmed,
+                                        known_malicious_dir=known_malicious_dir)  # fmt: skip
     except (GuardError, OSError, ValueError, RecursionError):
         return APPLY_FAILED
     if kept["run_id"] is None:
@@ -2582,13 +2586,13 @@ def serve(
     is given that flag (build_app's stopping) so that an open folder dialog is not one of them
     for long: it is closed, and its request registers nothing."""
     if not 0 <= port <= 65535:
-        raise GuardError("--port must be between 0 and 65535")
+        raise GuardError("--port는 0부터 65535 사이의 정수여야 합니다.")
     # Only when given, so that build_app is called as before without an index.
     known = {"known_malicious_dir": known_malicious_dir} if known_malicious_dir else {}
     try:
         sock = socket.create_server((HOST, port))
     except OSError as exc:
-        error = errno.errorcode.get(exc.errno, "the system refused it")
+        error = errno.errorcode.get(exc.errno, "운영체제에서 연결을 거부했습니다")
         raise GuardError(PORT_REFUSED.format(port=port, error=error)) from exc
     try:
         actual = sock.getsockname()[1]

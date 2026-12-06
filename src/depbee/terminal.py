@@ -2,29 +2,26 @@
 screen, the report's head and steps, the next steps and the dashboard's start (launch()).
 
 The stamp, the colors, the report's screen, the next steps and the dashboard's start are for an
-interactive terminal only (interactive()). A pipe, a file, JSON, Markdown, MCP stdio and the
-GitHub Action get the same bytes as without this module. Colors only repeat what the words
-already say ([위험], [보류], ...): they are never the only signal, and NO_COLOR, TERM=dumb or a
-console without ANSI support turns them off.
+interactive terminal only (interactive()). FlowLine writes live progress for human text to
+stderr, including a pipe. Colors only repeat the verdict words. NO_COLOR, TERM=dumb and
+consoles without ANSI support turn colors off.
 """
 
+import hashlib
 import os
 import shutil
 import time
 import unicodedata
 from collections import Counter
 
+from .flow import LABELS, PACKAGE_KEYS
 from .service import update_gate
 
 # ASCII only, so that any console code page and font shows it.
 STAMP = (r"   \\ //", r" -(||||)o", r'   "  "')
 REPORT_TITLE = "depbee 검사 결과"
-EXIT_CODE = "종료 코드 {code}"
 STEP_ROOM = 40  # columns beside the step names below which a step that does not fit goes under
-TAGLINE = (
-    "npm 패키지를 설치하기 전에 버전 변경을 검사합니다.",
-    "검사는 패키지 코드를 실행하지 않습니다.",
-)
+TAGLINE = "설치 전 점검으로 프로젝트의 npm 패키지를 더 안전하게 관리하세요."
 # The start screen's commands (ASCII, so that padding by characters lines them up).
 GUIDE = (
     ("depbee check lodash@4.17.21", "설치 전에 정확한 버전 하나 검사"),
@@ -34,11 +31,7 @@ GUIDE = (
     ("depbee setup DIR", "자산 폴더를 한 번 저장 (DIR/model, DIR/index)"),
     ("depbee mcp", "에이전트용 MCP 서버 (stdio)"),
 )
-GUIDE_END = (
-    "종료 코드: 0 통과, 1 위험, 2 보류 또는 오류",
-    "'통과'와 낮은 점수는 안전 보증이 아닙니다.",
-    "명령별 옵션: depbee <명령> --help",
-)
+GUIDE_WARNING = "'통과'와 낮은 점수는 안전 보증이 아닙니다."
 NEXT_TITLE = "다음 동작"
 NOTHING_CHANGED = "바뀐 의존성이 없어 검사할 것이 없습니다."
 KNOWN_STEP = (
@@ -82,41 +75,23 @@ PLAN_STEP = (
     "바뀐 의존성 {count}개 중 분석할 수 있는 변경은 {analyzable}개입니다. 검사하려면 같은 "
     "프로젝트와 기준으로 depbee scan을 실행하세요."
 )
-# The dashboard's start on an interactive terminal (launch()), by who started it: this terminal,
-# a background start, or a background start that found one running. First the steps, each a
-# thing the start had done before this is shown, with what is known of it ({address}: the host
-# and port of the dashboard's address); then what the reader can do next.
-LAUNCH_TITLE = "depbee 대시보드"
+LAUNCH_TITLE = "[depbee 대시보드]"
 LAUNCH = {
     "foreground": (
-        (
-            ("포트 열기", "{address}"),
-            ("화면 준비", "이 PC에서만 열립니다"),
-            ("실행 중", "이 터미널 (포그라운드)"),
-        ),
-        ("브라우저에서 위 주소를 여세요.", "종료: Ctrl+C"),
+        "브라우저에서 위 주소를 여세요.",
+        "이 터미널에서 실행 중 (포그라운드)",
+        "종료: Ctrl+C",
     ),
     "started": (
-        (
-            ("실행 여부 확인", "실행 중인 대시보드 없음"),
-            ("백그라운드 시작", "터미널을 닫아도 계속 실행"),
-            ("응답 확인", "준비 완료"),
-        ),
-        (
-            "브라우저에서 위 주소를 여세요.",
-            "주소 다시 보기: depbee dashboard --status",
-            "종료: depbee dashboard --stop",
-        ),
+        "브라우저에서 위 주소를 여세요.",
+        "백그라운드 시작 (터미널을 닫아도 계속 실행)",
+        "주소 다시 보기: depbee dashboard --status",
+        "종료: depbee dashboard --stop",
     ),
     "running": (
-        (
-            ("실행 여부 확인", "이미 백그라운드에서 실행 중"),
-            ("새로 시작하지 않음", "옵션은 실행 중인 대시보드 그대로"),
-        ),
-        (
-            "브라우저에서 위 주소를 여세요.",
-            "옵션을 바꾸려면 depbee dashboard --stop 뒤에 다시 시작하세요.",
-        ),
+        "이미 백그라운드에서 실행 중",
+        "브라우저에서 위 주소를 여세요.",
+        "옵션을 바꾸려면 depbee dashboard --stop 뒤에 다시 시작하세요.",
     ),
 }
 TRAIL = "- - - - - - -"  # the trail left behind the bee
@@ -184,41 +159,37 @@ def _width(text: str) -> int:
     return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
 
 
-def head(version: str, stream) -> list[str]:
-    """The top of the start screen and of --help: the bee stamp with the name and version on an
-    interactive terminal, the name and version alone elsewhere; then the tagline."""
-    if not interactive(stream):
-        return [f"depbee {version}", *TAGLINE]
-    paint = painter(stream)
-    top, middle, bottom = (paint("mark", line) for line in STAMP)
-    return [top, f"{middle}  depbee {version}", bottom, *TAGLINE]
+def wrap_help(text: str, width: int) -> list[str]:
+    """Wrap Korean help in display columns, including tokens longer than a narrow panel."""
+    lines = []
+    for line in _wrap(text, width):
+        if _width(line) > width:
+            fragment, columns = "", 0
+            for char in line:
+                size = _width(char)
+                if fragment and columns + size > width:
+                    lines.append(fragment)
+                    fragment, columns = "", 0
+                fragment += char
+                columns += size
+            line = fragment
+        lines.append(line)
+    return lines
 
 
 def launch(stream, kind: str, url: str, pause=time.sleep) -> None:
-    """Write the dashboard's start to stream, an interactive terminal: the bee stamp with its
-    trail to url, under it the steps of LAUNCH[kind] in the order they were done, then what to
-    do next as bullets(). ASCII and Korean only. Where stream is not interactive the callers
-    write their plain lines instead.
-
-    url is whole and once on the screen, on the mark's color where the terminal takes colors
-    (painter()). The three-line bee flies toward the fixed address for under half a second.
-    What stays is the last frame, which a terminal without colors gets at once, so NO_COLOR
-    and TERM=dumb turn the flight off too. A terminal too narrow for the trail gets the title
-    beside the bee and the address on the next line; a step that does not fit beside its name
-    goes under it.
-    pause: what waits between two frames (a test passes its own)."""
-    done, notes = LAUNCH[kind]
+    """Draw the bee and address above the numbered instructions for this dashboard launch."""
     paint = painter(stream)
     columns, rows = shutil.get_terminal_size()
-    host = url.removeprefix("http://").rstrip("/")
     wings, bee, legs = (f" {paint('mark', line)}" for line in STAMP)
-    title = paint("strong", LAUNCH_TITLE)
     # A space either side of the address is colored with it; uncolored, none is left at the end.
     address = paint("address", f" {url} ").rstrip()
-    done = [(label, [detail.format(address=host)]) for label, detail in done]
-    under = [*numbered_steps(paint, done), "", *bullets(list(notes))]
+    under = ["", f"  {paint('strong', LAUNCH_TITLE)}"]
+    for number, note in enumerate(LAUNCH[kind], 1):
+        first, *rest = _wrap(note, columns - 6)
+        under += [f"  {paint('mark', f'{number}.')} {first}", *(f"     {part}" for part in rest)]
     if 1 + len(STAMP[1]) + 2 + len(TRAIL) + 2 + len(url) + 2 >= columns:  # no room for the trail
-        lines = ["", wings, f"{bee}  {title}", legs, f"  {address}", "", *under]
+        lines = ["", wings, bee, legs, f"  {address}", *under]
         print("\n".join(lines), file=stream, flush=True)
         return
 
@@ -235,24 +206,46 @@ def launch(stream, kind: str, url: str, pause=time.sleep) -> None:
             stream.flush()
             pause(FLIGHT_SECONDS)
             stream.write("\r\x1b[2A")  # from the legs back to the start of the wings
-    print("\n".join([frame(len(TRAIL)), "", f"  {title}", *under]), file=stream, flush=True)
+    print("\n".join([frame(len(TRAIL)), *under]), file=stream, flush=True)
 
 
-def guide() -> list[str]:
-    """The start guide for the terminal's width: each command beside its description if every
-    line fits, else the description under its command."""
+def guide(version: str, stream) -> str:
+    """The boxed start screen shown on its own or in the root help."""
+    width = max(2, min(80, shutil.get_terminal_size().columns - 5))
+    border = "+" + "-" * (width + 2) + "+"
+    paint = painter(stream)
+    lines = [border]
+
+    def row(text="", tone="", indent=""):
+        for part in wrap_help(text, max(2, width - len(indent))):
+            line = indent + part
+            lines.append("| " + paint(tone, line) + " " * (width - _width(line)) + " |")
+
+    if interactive(stream):
+        row(STAMP[0], "mark")
+        row(f"{STAMP[1]}  depbee {version}", "mark")
+        row(STAMP[2], "mark")
+    else:
+        row(f"depbee {version}")
+    row(TAGLINE)
+    row()
+    row("시작하기", "strong")
     pad = max(len(command) for command, _ in GUIDE) + 2
-    rows = [f"  {command:<{pad}}{text}" for command, text in GUIDE]
-    if max(map(_width, rows)) >= shutil.get_terminal_size().columns:
-        rows = [line for command, text in GUIDE for line in (f"  {command}", f"      {text}")]
-    return ["시작하기", *rows, "", *GUIDE_END]
+    beside = all(pad + _width(text) <= width for _, text in GUIDE)
+    for command, text in GUIDE:
+        if beside:
+            row(f"{command:<{pad}}{text}")
+        else:
+            row(command)
+            row(text, indent="  " if width >= 6 else "")
+    row()
+    row(GUIDE_WARNING, "flagged")
+    row("명령별 옵션: depbee <명령> --help")
+    return "\n".join([*lines, border])
 
 
-def report_head(paint, verdict: str, status: str, code: int) -> list[str]:
-    """The top of a report on an interactive terminal: the bee stamp with REPORT_TITLE and the
-    verdict beside it, the verdict on its status's color where the terminal takes colors, and
-    the exit code beside the legs. A terminal too narrow for the verdict beside the title gets
-    it under the stamp, broken at spaces where it does not fit there either."""
+def report_head(paint, verdict: str, status: str) -> list[str]:
+    """The verdict beside the report title, or below the stamp when space is limited."""
     columns = shutil.get_terminal_size().columns
     wings, bee, legs = (f" {paint('mark', line)}" for line in STAMP)
     title = f"{bee}  {paint('strong', REPORT_TITLE)}"
@@ -260,16 +253,19 @@ def report_head(paint, verdict: str, status: str, code: int) -> list[str]:
     def chip(text: str) -> str:  # like launch()'s address: a colored space either side
         return paint(f"chip:{status}", f" {text} ").rstrip()
 
-    gap = " " * (len(STAMP[1]) - len(STAMP[2]) + 2)  # the exit code under the title
-    legs += gap + paint("dim", EXIT_CODE.format(code=code))
     wide = 1 + len(STAMP[1]) + 2 + _width(REPORT_TITLE) + 2 + _width(verdict) + 1
     if wide < columns:
         return [wings, f"{title} {chip(verdict)}", legs]
     return [wings, title, legs, *(f"  {chip(part)}" for part in _wrap(verdict, columns - 5))]
 
 
+def report_summary(paint, counts: str) -> list[str]:
+    lines = _wrap(f"[요약] {counts}", shutil.get_terminal_size().columns - 3)
+    return [f"  {paint('strong', line)}" for line in lines]
+
+
 def numbered_steps(paint, done: list[tuple[str, list[str]]]) -> list[str]:
-    """done as numbered steps, as launch() and a report draw them: the number in the mark's color,
+    """Draw a report's numbered steps: the number in the mark's color,
     the name strong and its details dim beside it, broken at spaces to the terminal's width. Where
     a detail does not fit whole and that leaves under STEP_ROOM columns, every step's details go
     under its name. A word wider than the line is left whole, so that an ID or an address is
@@ -349,57 +345,59 @@ def next_steps(command: str, report: dict, apply: dict | None = None) -> list[st
 
 
 # The words for a stage that is not running any more, on the flow line (depbee.flow states).
-FLOW_STATE_WORDS = {"done": "완료", "cached": "캐시 재사용", "skipped": "건너뜀", "failed": "실패"}
-FLOW_ALL = {"lockfile", "ml", "known", "gate"}  # stages over every change: no package shown
+FLOW_STATE_WORDS = {"active": "중", "done": "완료", "cached": "캐시 재사용", "skipped": "건너뜀", "failed": "실패"}
+FLOW_LABELS = {**LABELS, "rules": "정적 규칙 검사", "ml": "모델 점수 계산", "gate": "판정"}
 
 
 class FlowLine:
-    """A flow listener (depbee.flow.Flow) for an interactive stderr: one line, written again in
-    place as the work reaches each stage: the package it is on with both versions, and the
-    stage. Nothing but what the work reported, no estimate and no clock. clean escapes package
-    text (cli._clean). close() takes the line away, or keeps it (a stop) with a line break."""
+    """Write each stage as it happens. Keep the subject on every line for interleaved logs."""
 
-    def __init__(self, stream, clean) -> None:
-        self.stream, self.clean, self.shown = stream, clean, 0
+    def __init__(self, stream, clean, subject: str, name: str) -> None:
+        self.stream, self.clean, self.subject = stream, clean, subject
+        # A short path fingerprint distinguishes projects with the same directory name.
+        suffix = hashlib.sha256(subject.encode("utf-8")).hexdigest()[:8]
+        short = name[:14]
+        while _width(short) > 14:
+            short = short[:-1]
+        self.tag = f"{short}{'...' if short != name else ''}#{suffix}"
+        self.started = False
+        self.active: tuple[str, int | None] | None = None
 
     def __call__(self, flow) -> None:
-        self._draw(self.text(flow))
-
-    def text(self, flow) -> str:
-        view = flow.view()
-        active = next((stage for stage in view if stage["state"] == "active"), None)
-        if active is not None:
-            stage, now = active, f"{active['label']} 중"
-        else:
-            closed = [s for s in view if s["state"] in FLOW_STATE_WORDS]
-            if not closed:
-                return ""
-            stage = closed[-1]
-            now = f"{stage['label']} {FLOW_STATE_WORDS[stage['state']]}"
+        if flow.event is None:
+            return
+        key, state, detail = flow.event
         target = flow.target()
-        if target is None or stage["key"] in FLOW_ALL:
-            return now
-        before, after = target["before_version"], target["after_version"]
-        versions = self.clean(after if before is None else f"{before} -> {after}")
-        return f"[{target['index']}/{target['total']}] {self.clean(target['name'])} {versions} · {now}"
-
-    def _draw(self, text: str) -> None:
-        room = shutil.get_terminal_size().columns - 1  # never wrap, or \r cannot take it back
-        while _width(text) > room and text:
-            text = text[:-1]
+        index = target["index"] if key in PACKAGE_KEYS and target else None
+        stage = (key, index)
+        word = FLOW_STATE_WORDS[state]
+        if state == "active":
+            if self.active == stage and detail is None:
+                return
+            self.active = stage
+        elif self.active == stage:
+            self.active = None
+        elif state == "done":
+            # Child and pipeline results arrive in batches after later stages have started.
+            if not detail:
+                return
+            word = "결과"
+        label = "레지스트리 메타데이터 조회" if key == "fetch" and target is None else FLOW_LABELS[key]
+        parts = [f"{label} {word}", f"[{self.tag}]"]
+        if key in PACKAGE_KEYS and target:
+            before, after = target["before_version"], target["after_version"]
+            versions = self.clean(after if before is None else f"{before} -> {after}")
+            parts.append(f"[{target['index']}/{target['total']}] {self.clean(target['name'])} {versions}")
+        if detail:
+            parts.append(f"({self.clean(detail)})")
         try:
-            self.stream.write("\r" + text + " " * max(0, self.shown - _width(text)))
+            if not self.started:
+                self.stream.write(f"--- {self.subject} [{self.tag}] ---\n")
+                self.started = True
+            line = " ".join(parts)
+            if interactive(self.stream):
+                line = "\n  ".join(_wrap(line, shutil.get_terminal_size().columns - 3))
+            self.stream.write(line + "\n")
             self.stream.flush()
         except (OSError, ValueError):  # a display problem never stops the scan
-            return
-        self.shown = _width(text)
-
-    def close(self, keep: bool = False) -> None:
-        if not (keep or self.shown):
-            return
-        try:
-            self.stream.write("\n" if keep else "\r" + " " * self.shown + "\r")
-            self.stream.flush()
-        except (OSError, ValueError):
             pass
-        self.shown = 0

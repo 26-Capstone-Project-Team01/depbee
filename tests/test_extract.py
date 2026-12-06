@@ -266,8 +266,8 @@ class ExtractorAnalyzerTests(Fixture):
                 row = json.loads(out.getvalue())["results"][0]
                 self.assertEqual((code, err.getvalue()), (2, ""))
                 self.assertEqual(row["reason"], "analysis_failed")
-                self.assertRegex(row["detail"], r"\Anpm registry metadata for example "
-                                 r"(is not a JSON object|lacks versions or time objects)\Z")
+                self.assertRegex(row["detail"], r"\Anpm 레지스트리의 example 메타데이터"
+                                 r"(가 JSON 객체 형식이어야 합니다|에 versions와 time 객체가 필요합니다)\.\Z")
                 self.assertEqual(backend.calls, [])
 
     def test_lockfile_scan_unpacks_only_checked_registry_tarballs(self):
@@ -332,7 +332,7 @@ class CliTests(Fixture):
         with contextlib.redirect_stdout(out):
             _print_text(report)
         text = out.getvalue()
-        self.assertIn("depbee 검사 결과: 위험 판정 있음 (종료 코드 1)", text)
+        self.assertIn("depbee 검사 결과: 위험 판정 있음\n", text)
         self.assertIn("[위험] example@1.1.0", text)
         self.assertIn("+ signal = 0.9 (+1.50)", text)
         self.assertIn("나머지 특징 2개 합 -0.25, 모델 기준값 -1.00 (합계 +0.25 → 점수 0.900)", text)
@@ -381,7 +381,7 @@ class CliTests(Fixture):
             "--local-root", str(self.project), "--local-source", "example@1.1.0=.."
         )
         self.assertEqual(code, 2)
-        self.assertIn("under --local-root", err)
+        self.assertIn("--local-root 아래에", err)
 
 
 class PackagePredictor(FakePredictor):
@@ -480,13 +480,13 @@ class PackageCheckTests(Fixture):
             "1.0.0-a..b", "1.0.0-01", "1.0.0-alpha.01", "1.0.0-00",
         )  # fmt: skip
         for name in bad_names:
-            with self.subTest(name=name), self.assertRaisesRegex(GuardError, "package name"):
+            with self.subTest(name=name), self.assertRaisesRegex(GuardError, "패키지 이름"):
                 check_package(name, "1.0.0")
         for version in bad_versions:
-            with self.subTest(version=version), self.assertRaisesRegex(GuardError, "exact version"):
+            with self.subTest(version=version), self.assertRaisesRegex(GuardError, "정확한 버전"):
                 check_package("example", version)
         # Valid SemVer, but outside the supported build-free form; the error says so.
-        with self.assertRaisesRegex(GuardError, r"\+build metadata"):
+        with self.assertRaisesRegex(GuardError, r"\+build 메타데이터"):
             check_package("example", "1.0.0+build.1")
         self.assertEqual(self.backend.fetched, [])
 
@@ -577,7 +577,7 @@ class PackageCheckTests(Fixture):
         self.assertEqual((code, out), (2, ""))
         self.assertEqual(
             json.loads(err)["error"],
-            "npm registry metadata for example@1.1.0 has no dist.integrity",
+            "npm 레지스트리의 example@1.1.0 메타데이터에 dist.integrity 값이 없습니다.",
         )
         # The analyzer checks the packument's shape when it is fetched, before the request.
         for doc in ([], {**self.doc, "time": []}):
@@ -585,7 +585,7 @@ class PackageCheckTests(Fixture):
                 self.backend.doc = doc
                 code, out, err = self.run_check("example@1.1.0", "--format", "json")
                 self.assertEqual((code, out), (2, ""))
-                self.assertIn("npm registry metadata for example ", json.loads(err)["error"])
+                self.assertIn("npm 레지스트리의 example 메타데이터", json.loads(err)["error"])
 
     def test_registry_read_failure_is_exit_2(self):
         self.backend.errors = (FetchError,)
@@ -593,8 +593,9 @@ class PackageCheckTests(Fixture):
         code, out, err = self.run_check("example@1.1.0")
         self.assertEqual((code, out), (2, ""))
         self.assertEqual(
-            json.loads(err)["error"], "Cannot read npm registry metadata for example: 404 Not Found"
+            json.loads(err.splitlines()[-1])["error"], "npm 레지스트리에서 example의 메타데이터를 읽지 못했습니다. 연결을 확인하세요."
         )
+        self.assertIn("레지스트리 메타데이터 조회 실패 [example@1.1.0#", err)
 
     def test_scores_threshold_and_registry_evidence(self):
         for signal, expected in ((0.2, 0), (0.5, 1), (0.9, 1)):
@@ -656,7 +657,10 @@ class PackageCheckTests(Fixture):
                 self.assertNotIn("바뀐 의존성", out)
                 self.assertNotIn("lockfile에", out)
                 self.assertTrue(out.rstrip().endswith("패키지가 안전하다는 보증이 아닙니다."))
-                self.assertRegex(err, r"\A분석 중 1/1: example@1\.(1\.0|2\.0-beta\.1)\n\Z")
+                self.assertRegex(err, r"--- 패키지: example@1\.(1\.0|2\.0-beta\.1) ")
+                self.assertEqual(err.count("레지스트리 메타데이터 조회 중 ["), 1)
+                self.assertEqual(err.count("패키지 소스 확보 중 ["), int(label != "prerelease"))
+                self.assertIn("판정 완료", err)
 
     def test_json_output_file_and_no_overwrite(self):
         output = self.root / "check.json"
@@ -682,7 +686,7 @@ class PackageCheckTests(Fixture):
                 self.assertEqual((code, out), (2, ""))
                 # One error line and no progress: nothing was fetched or extracted.
                 self.assertEqual(json.loads(err)["error"],
-                                 str(FileExistsError(17, os.strerror(17), str(output))))
+                                 f"같은 이름의 파일이나 폴더가 이미 있습니다: {str(output)!r}")
                 self.assertEqual((self.backend.fetched, self.backend.calls), ([], []))
         with mock.patch("depbee.analysis.extractor.ExtractorAnalyzer") as extractor:
             err = io.StringIO()
@@ -843,7 +847,7 @@ class PackageCheckTests(Fixture):
                         self.assertIn(f"- 상세: ` {detail} `", out)
         nfkc = f"https://user:{s}@registry.npmjs.org／evil.test/x.tgz?token={s}#{s}"
         error = {"status": "error", "exit_code": 2,
-                 "error": "The tarball URL of example@1.1.0 cannot be parsed"}  # fmt: skip
+                 "error": "example@1.1.0의 tarball URL 형식이 올바르지 않습니다."}  # fmt: skip
         self.doc["versions"]["1.1.0"]["dist"]["tarball"] = nfkc
         for form in ("json", "markdown"):
             with self.subTest("metadata", form=form):
@@ -1138,8 +1142,8 @@ class PowerShellInstallCommandTests(unittest.TestCase):
         for python, requirements in cases:
             with mock.patch.object(os, "name", "nt"), mock.patch.object(sys, "executable", python):
                 said = _with_this_python(*requirements)
-            self.assertTrue(said.startswith(", in PowerShell: & "), said)
-            commands.append(said.removeprefix(", in PowerShell: "))
+            self.assertTrue(said.startswith(" (PowerShell): & "), said)
+            commands.append(said.removeprefix(" (PowerShell): "))
         for shell in shells:
             with self.subTest(shell):
                 done = subprocess.run(
@@ -1208,7 +1212,7 @@ class PowerShellLiteralPathTests(unittest.TestCase):
         where; runs are (interpreter, arguments, pip's folder). Asserts that the preference and a
         variable of the user's are as before and that the session went on after the line."""
         with mock.patch.object(sys, "executable", str(python)):
-            command = _with_this_python(*requirements).removeprefix(", in PowerShell: ")
+            command = _with_this_python(*requirements).removeprefix(" (PowerShell): ")
         # Without PowerShell 7's module path a Windows PowerShell child loads its own modules.
         env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"} | env
         env["WHERE"] = str(where)
@@ -1243,7 +1247,7 @@ class PowerShellLiteralPathTests(unittest.TestCase):
         """{(shell, error preference): exit code} when the printed line is the whole script. A
         line whose failure ends only one statement inside it would exit 0 here."""
         with mock.patch.object(sys, "executable", str(python)):
-            command = _with_this_python(".[extract]").removeprefix(", in PowerShell: ")
+            command = _with_this_python(".[extract]").removeprefix(" (PowerShell): ")
         env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"} | env
         codes = {}
         for shell, preference in itertools.product(self.shells, ("Continue", "Stop")):

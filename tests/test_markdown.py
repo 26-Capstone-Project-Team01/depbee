@@ -126,7 +126,7 @@ class MarkdownLayoutTests(Fixture):
         self.assertIn("- 범위: lockfile에서 바뀐 의존성만 검사했습니다.", output)
         self.assertNotIn("분석 시간", output)  # no times in an --analysis report
         self.assertNotIn("소요 시간", output)
-        self.assertTrue(output.endswith("\n> '통과'는 모델의 판정일 뿐 패키지가 안전하다는 보증이 아닙니다.\n"))
+        self.assertTrue(output.endswith("\n> '통과'는 이번 검사 범위에서의 판정입니다. 패키지가 안전하다는 보증이 아닙니다.\n"))
 
     def test_empty_report_and_times(self):
         self.new = copy.deepcopy(self.old)

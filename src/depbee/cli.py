@@ -4,15 +4,16 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
 
 from . import __version__, config, flow, terminal
-from .actions import plain_number, score_raw, score_text
+from .actions import SAFETY_NOTE, plain_number, score_raw, score_text
 from .analysis.extractor import X1_FEATURES
-from .contracts import GuardError
+from .contracts import GuardError, error_message
 from .service import (
     APPLY_MODES,
     ASSET_VARIABLES,
@@ -110,7 +111,6 @@ PART_LABELS = {"New": "새 버전", "Change": "변화량", "ChangedCode": "바�
 STATUS_ORDER = {"flagged": 0, "incomplete": 1, "not_flagged": 2, "removed": 3}
 # --output is always a JSON file; markdown is a stdout format (e.g. a GitHub job summary).
 FORMATS = ("text", "json", "markdown")
-SAFETY_NOTE = "'통과'는 모델의 판정일 뿐 패키지가 안전하다는 보증이 아닙니다."
 ELAPSED = "소요 시간: {seconds:.3f}초"
 # update --apply (service.apply_update): outcome, mode, reason and gate cause labels.
 OUTCOME_LABELS = {
@@ -123,6 +123,14 @@ MODE_LABELS = {"lockfile": "lockfile 반영", "install": "설치까지(npm ci --
 CONFIRM_OPTION = "--confirm-warnings"
 APPLY_REASON_LABELS = {
     "known_malicious_hit": "기지 악성 기록 일치(예외 없이 거부)",
+    "known_index_unavailable": (
+        "최종 lockfile을 기지 악성 색인과 대조할 수 없어 설치하지 않았습니다. "
+        "색인 경로와 읽기 권한을 확인한 뒤 다시 실행하세요."
+    ),
+    "package_identity_unverified": (
+        "최종 lockfile에서 패키지의 이름·버전과 tarball 출처를 확인할 수 없어 설치하지 않았습니다. "
+        "해당 위치의 이름·버전과 resolved 주소를 확인한 뒤 다시 검사하세요."
+    ),
     "confirmation_required": f"확인이 필요한 항목이 있는데 {CONFIRM_OPTION}가 없음",
     "project_npmrc": "프로젝트 .npmrc가 있어 설치 거부",
     "project_unsupported": "미리보기 뒤 프로젝트가 지원 범위를 벗어남",
@@ -160,10 +168,7 @@ GUARD_OUTCOME_LABELS = {
     "refused": "설치하지 않음",
     "failed": "실패(설치하지 않았거나 끝내지 못함)",
 }
-GUARD_INSTALLED = (
-    "검사한 package-lock.json 그대로 설치했습니다. "
-    "통과는 모델과 목록의 판정일 뿐 안전 보증이 아닙니다."
-)
+GUARD_INSTALLED = "검사한 package-lock.json 그대로 설치했습니다."
 GUARD_NOTHING = (
     "Git HEAD와 비교해 바뀐 의존성이 없어 검사한 것이 없으므로 설치하지 않았습니다. 변경 0건은 통과가 "
     "아닙니다. 커밋된 의존성을 그대로 설치할지는 사용자가 정하고, 정하면 사용자가 터미널에서 직접 "
@@ -190,8 +195,9 @@ GUARD_SELF_TEST_FAILED = "  자가 시험 실패: {problem}"
 GUARD_LINK = "  (링크 {named}이(가) 가리키는 파일입니다. 링크는 그대로 둡니다.)"
 GUARD_SAME = "바꿀 것이 없습니다."
 GUARD_ENABLED = (
-    "depbee 설치 가드 훅을 추가했습니다. 다른 설정과 훅은 그대로입니다. Claude Code는 설정 파일 변경을 "
-    "다시 읽으며, /hooks에서 확인할 수 있습니다. Claude Code 2.1.295 이상이 필요합니다(onFailure)."
+    "depbee 설치 가드 훅을 추가했습니다. 다른 설정과 훅은 그대로입니다.\n"
+    "Claude Code가 변경된 설정을 다시 읽습니다. /hooks에서 확인하세요.\n"
+    "onFailure를 사용하려면 Claude Code 2.1.295 이상이 필요합니다."
 )
 GUARD_DISABLED = "depbee 설치 가드 훅을 제거했습니다. 다른 설정과 훅은 그대로입니다."
 GUARD_BACKUP = (
@@ -212,15 +218,15 @@ WARNING = "경고:"  # starts the known malicious notice (_notices); _print_scre
 OUTCOME_TONES = {
     "applied": "passed", "unchanged": "removed", "refused": "incomplete", "failed": "flagged",
 }  # fmt: skip
-# depbee dashboard --background, --status and --stop (dashboard.lifecycle): the line after the
-# address, or the only line.
+# Plain output for depbee dashboard --background, --status and --stop.
 BACKGROUND_STARTED = (
-    "백그라운드에서 실행 중입니다. 이 주소를 브라우저에서 여세요. 주소를 다시 보려면 "
-    "depbee dashboard --status, 종료하려면 depbee dashboard --stop을 실행하세요."
+    "백그라운드에서 실행 중입니다.\n"
+    "이 주소를 브라우저에서 여세요.\n"
+    "주소를 다시 보려면 depbee dashboard --status, 종료하려면 depbee dashboard --stop을 실행하세요."
 )
 BACKGROUND_RUNNING = (
-    "이미 백그라운드에서 실행 중이어서 새로 시작하지 않았습니다. 옵션을 바꿔 다시 시작하려면 "
-    "depbee dashboard --stop 뒤에 실행하세요."
+    "이미 백그라운드에서 실행 중이어서 새로 시작하지 않았습니다.\n"
+    "옵션을 바꿔 다시 시작하려면 depbee dashboard --stop 뒤에 실행하세요."
 )
 BACKGROUND_STATUS = (
     "백그라운드에서 실행 중입니다(PID {pid}, 시작 {started_at}). 종료하려면 "
@@ -286,19 +292,109 @@ _SAME_COPY = (
 )
 
 
+class _HelpFormatter(argparse.HelpFormatter):
+    def add_usage(self, usage, actions, groups, prefix=None):
+        super().add_usage(usage, actions, groups, "사용법: " if prefix is None else prefix)
+
+    def _format_usage(self, usage, actions, groups, prefix):
+        usage = super()._format_usage(usage, actions, groups, prefix)
+        if any(terminal._width(line) > self._width for line in usage.splitlines()):
+            parts = terminal.wrap_help(" ".join(usage.split()), self._width - 2)
+            return "\n  ".join(parts) + "\n\n"
+        return usage
+
+    def _split_lines(self, text, width):
+        return terminal.wrap_help(" ".join(text.split()), width)
+
+    def _fill_text(self, text, width, indent):
+        if text.startswith("+--"):  # the start guide is already laid out in display columns
+            return text
+        return "\n".join(indent + part for part in self._split_lines(text, width))
+
+    def _format_action(self, action):
+        if isinstance(action, argparse._SubParsersAction):
+            format_command = super()._format_action
+            return "".join(format_command(cmd) for cmd in action._get_subactions())
+        rendered = super()._format_action(action)
+        lines = []
+        for line in rendered.splitlines():
+            if terminal._width(line) <= self._width:
+                lines.append(line)
+                continue
+            # A long option and its metavar can exceed the available width on their own.
+            label = line.lstrip()
+            indent = line[: len(line) - len(label)]
+            lines.extend(
+                indent + part for part in terminal.wrap_help(label, self._width - len(indent))
+            )
+        return "\n".join(lines) + "\n"
+
+
+_ASSET_DIR_ERROR = "신뢰할 수 있는 폴더 경로를 입력하거나 이 옵션을 생략하세요."
+
+
+class _Parser(argparse.ArgumentParser):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs, add_help=False, formatter_class=_HelpFormatter)
+        if hasattr(self, "color"):  # Python 3.14+ also colors argparse's own output by default
+            self.color = False
+        self._positionals.title = "위치 인자"
+        self._optionals.title = "옵션"
+        self.add_argument("-h", "--help", action="help", help="이 도움말을 표시합니다.")
+
+    def error(self, message):
+        name = ""
+        if argument := re.fullmatch(r"argument (.+?): (.*)", message, re.DOTALL):
+            name, message = argument.groups()
+        if match := re.fullmatch(r"invalid choice: (.*?) \(choose from (.*)\)", message, re.DOTALL):
+            value, choices = match.groups()
+            if name == "<명령>":
+                detail = f"알 수 없는 명령 {value}. 사용할 수 있는 명령: {choices}"
+            else:
+                detail = f"{name} 값 {value}을(를) 사용할 수 없습니다. 가능한 값: {choices}"
+        elif message.startswith("unrecognized arguments: "):
+            detail = "알 수 없는 인자: " + message.removeprefix("unrecognized arguments: ")
+        elif message.startswith("the following arguments are required: "):
+            detail = "필수 인자를 입력하세요: " + message.partition(": ")[2]
+        elif message.startswith("not allowed with argument "):
+            detail = f"{name} 옵션과 {message.removeprefix('not allowed with argument ')} 옵션은 함께 사용할 수 없습니다."
+        elif message.startswith("ambiguous option: "):
+            detail = (
+                "옵션 이름을 더 길게 입력하세요: "
+                + message.split(": ", 1)[1].partition(" could match ")[0]
+            )
+        elif message == "expected one argument":
+            detail = f"{name} 뒤에 값을 입력하세요."
+        elif message.startswith("invalid int value: "):
+            detail = f"{name}에는 정수를 입력하세요. 입력값: {message.partition(': ')[2]}"
+        elif message == _ASSET_DIR_ERROR:
+            detail = f"{name}: {message}"
+        elif message.startswith("ignored explicit argument "):
+            detail = f"{name} 옵션에는 값을 지정할 수 없습니다."
+        else:
+            detail = "입력한 명령이나 옵션의 형식을 확인하세요."
+        self.print_usage(sys.stderr)
+        lines = [f"{self.prog}: 오류: {_clean(detail)}", f"도움말: {self.prog} --help"]
+        if terminal.interactive(sys.stderr):
+            width = max(2, shutil.get_terminal_size().columns - 1)
+            lines = [part for line in lines for part in terminal.wrap_help(line, width)]
+        self.exit(2, "\n".join(lines) + "\n")
+
+
 def _cache_arguments(cmd: argparse.ArgumentParser) -> None:
     cache = cmd.add_mutually_exclusive_group()
     cache.add_argument(
         "--cache-dir",
         type=Path,
-        help="Extracted-feature cache (default ~/.cache/depbee); use a directory only you can write",
+        metavar="DIR",
+        help="추출 결과를 보관할 폴더입니다. 본인만 쓸 수 있는 폴더를 지정하세요. 기본값은 ~/.cache/depbee입니다.",
     )
-    cache.add_argument("--no-cache", action="store_true", help="Neither read nor write the cache")
+    cache.add_argument("--no-cache", action="store_true", help="캐시를 읽거나 쓰지 않습니다.")
 
 
 def _asset_directory(value: str) -> Path:
     if not value.strip():
-        raise argparse.ArgumentTypeError("give a non-empty trusted directory or omit the option")
+        raise argparse.ArgumentTypeError(_ASSET_DIR_ERROR)
     return Path(value)
 
 
@@ -306,58 +402,63 @@ def _asset_arguments(cmd: argparse.ArgumentParser) -> None:
     cmd.add_argument(
         "--model-dir",
         type=_asset_directory,
-        help="Trusted manifest.json + model.txt (default: DEPBEE_MODEL_DIR, then the folder "
-        "saved by depbee setup, then the model shipped with depbee)",
+        metavar="DIR",
+        help="신뢰하는 모델 폴더(manifest.json, model.txt)입니다. 생략하면 DEPBEE_MODEL_DIR, "
+        "depbee setup에 저장한 폴더, 동봉 모델 순으로 선택합니다.",
     )
     cmd.add_argument(
         "--known-malicious-dir",
         type=_asset_directory,
-        help="Trusted manifest.json + index.json of a known malicious list (default: "
-        "DEPBEE_KNOWN_MALICIOUS_DIR, then the folder saved by depbee setup, then the index "
-        "shipped with depbee)",
+        metavar="DIR",
+        help="신뢰하는 기지 악성 색인 폴더(manifest.json, index.json)입니다. 생략하면 "
+        "DEPBEE_KNOWN_MALICIOUS_DIR, depbee setup에 저장한 폴더, 동봉 색인 순으로 선택합니다.",
     )
 
 
 def _parser() -> argparse.ArgumentParser:
-    # The top of --help is the start screen's (main() without arguments): terminal.head, guide.
-    parser = argparse.ArgumentParser(
-        prog="depbee",
-        description="\n".join(terminal.head(__version__, sys.stdout)),
-        epilog="\n".join(terminal.guide()),
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+    parser = _Parser(prog="depbee", description=terminal.guide(__version__, sys.stdout))
+    parser.add_argument(
+        "--version", action="version", version=__version__, help="버전을 표시합니다."
     )
-    parser.add_argument("--version", action="version", version=__version__)
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(dest="command", title="명령", metavar="<명령>", required=True)
+    output_help = "결과를 새 JSON 파일에 저장합니다. 기존 파일은 덮어쓸 수 없습니다."
+    format_help = "화면에 표시할 결과 형식입니다. 기본값은 text입니다."
     for name, help_text in (
-        ("plan", "Export changed version pairs"),
-        ("scan", "Analyze changed versions and score them with a LightGBM model"),
+        ("plan", "두 package-lock.json을 비교해 변경된 의존성과 버전을 JSON으로 출력합니다."),
+        ("scan", "변경된 의존성을 기지 악성 목록, 정적 규칙, ML 모델로 검사합니다."),
     ):
-        cmd = commands.add_parser(name, help=help_text)
+        cmd = commands.add_parser(name, help=help_text, description=help_text)
         cmd.add_argument(
-            "project", type=Path, help="Directory containing the new package-lock.json"
+            "project",
+            type=Path,
+            metavar="PROJECT",
+            help="새 package-lock.json이 있는 프로젝트 폴더입니다.",
         )
         base = cmd.add_mutually_exclusive_group()
-        base.add_argument("--base-lock", type=Path, help="Previous package-lock.json")
+        base.add_argument(
+            "--base-lock", type=Path, metavar="FILE", help="비교할 이전 package-lock.json입니다."
+        )
         base.add_argument(
             "--base-ref",
             metavar="REF",
-            help="Use the project's package-lock.json committed in this Git revision "
-            "(default without --base-lock: HEAD)",
+            help="비교할 Git 리비전입니다. --base-lock이 없으면 HEAD를 사용합니다.",
         )
-        cmd.add_argument(
-            "--output", type=Path, help="Write a NEW JSON file (never overwrite inputs)"
-        )
+        cmd.add_argument("--output", type=Path, metavar="FILE", help=output_help)
         if name == "scan":
-            cmd.description = (
-                "Check changed versions against the local known malicious index. By default, "
-                "depbee also fetches package sources as needed to run static rules and score "
-                "analyzable changes with the ML model (requires the extract extra)."
+            cmd.description += (
+                " 기본 검사에서는 필요한 패키지 소스를 받아 분석하므로 .[extract]가 필요합니다."
             )
             source = cmd.add_mutually_exclusive_group()
-            source.add_argument("--analysis", type=Path, help="Trusted analyzer output JSON")
             source.add_argument(
-                "--known-only", action="store_true",
-                help="Match names and versions against the local index without downloading packages.",
+                "--analysis",
+                type=Path,
+                metavar="FILE",
+                help="신뢰하는 분석기의 결과 JSON을 사용합니다.",
+            )
+            source.add_argument(
+                "--known-only",
+                action="store_true",
+                help="패키지를 내려받지 않고 이름과 버전만 로컬 기지 악성 색인과 대조합니다.",
             )
             source.add_argument("--extract", action="store_true", help=argparse.SUPPRESS)
             cmd.add_argument(
@@ -365,151 +466,166 @@ def _parser() -> argparse.ArgumentParser:
                 action="append",
                 default=[],
                 metavar="NAME@VERSION=DIR",
-                help="In the default scan, read this version from DIR under --local-root "
-                "instead of the registry (for versions the registry no longer serves)",
+                help="기본 검사에서 지정한 버전을 레지스트리 대신 --local-root 아래의 DIR에서 읽습니다. 여러 번 지정할 수 있습니다.",
             )
             cmd.add_argument(
-                "--local-root", type=Path, help="Directory that every --local-source must be in"
+                "--local-root",
+                type=Path,
+                metavar="DIR",
+                help="모든 --local-source 폴더를 포함하는 상위 폴더입니다.",
             )
             _asset_arguments(cmd)
-            cmd.add_argument("--format", choices=FORMATS, default="text")
+            cmd.add_argument("--format", choices=FORMATS, default="text", help=format_help)
             _cache_arguments(cmd)
     check = commands.add_parser(
         "check",
-        help="Check one npm registry version without a lockfile (needs .[extract])",
+        help="npm 패키지 한 버전을 검사합니다.",
+        description="package-lock.json 없이 npm 패키지 한 버전을 검사합니다. .[extract]가 필요합니다.",
     )
     check.add_argument(
         "package",
         metavar="NAME@VERSION",
-        help="Exact registry version without +build metadata, "
-        "e.g. lodash@4.17.21 or @scope/name@1.0.0",
+        help="+build 메타데이터가 없는 정확한 버전을 지정하세요. 예: lodash@4.17.21, @scope/name@1.0.0",
     )
-    check.add_argument("--output", type=Path, help="Write a NEW JSON file (never overwrite inputs)")
+    check.add_argument("--output", type=Path, metavar="FILE", help=output_help)
     _asset_arguments(check)
-    check.add_argument("--format", choices=FORMATS, default="text")
+    check.add_argument("--format", choices=FORMATS, default="text", help=format_help)
     _cache_arguments(check)
     update = commands.add_parser(
         "update",
-        help="Preview npm update in a temporary copy and check the new lockfile; with --apply, "
-        "write it to the project or also run npm ci --ignore-scripts (needs Node.js with npm "
-        "and .[extract])",
+        help="npm 업데이트 결과를 미리 보고 검사합니다.",
+        description="임시 복사본에서 npm update를 실행해 새 package-lock.json을 검사합니다. "
+        "프로젝트에 반영하려면 --apply를 지정하세요. Node.js, npm, .[extract]가 필요합니다.",
     )
     update.add_argument(
         "packages",
         nargs="*",
         metavar="NAME",
-        help="package.json dependency names to update within their ranges (default: all)",
+        help="package.json에 선언된 버전 범위에서 업데이트할 패키지 이름입니다. 생략하면 모두 업데이트합니다.",
     )
     update.add_argument(
-        "--project", type=Path, default=Path("."), help="Project directory (default: current)"
+        "--project",
+        type=Path,
+        default=Path("."),
+        metavar="DIR",
+        help="프로젝트 폴더입니다. 기본값은 현재 폴더입니다.",
     )
-    update.add_argument(
-        "--output", type=Path, help="Write a NEW JSON file (never overwrite inputs)"
-    )
+    update.add_argument("--output", type=Path, metavar="FILE", help=output_help)
     _asset_arguments(update)
-    update.add_argument("--format", choices=FORMATS, default="text")
+    update.add_argument("--format", choices=FORMATS, default="text", help=format_help)
     _cache_arguments(update)
     update.add_argument(
         "--apply",
         choices=APPLY_MODES,
-        help="After the check, write the checked package-lock.json (and package.json if npm "
-        "changed it) to the project (lockfile), or also run npm ci --ignore-scripts there "
-        "(install; refused if the project has a .npmrc). The two original files are backed up "
-        "next to the history file first. Known malicious matches are always refused",
+        help="원본을 이력 파일 옆에 백업한 뒤 검사한 package-lock.json과 npm이 변경한 package.json을 "
+        "반영합니다. lockfile은 변경 항목에서 기지 악성 버전이 발견되면 거부합니다. install은 "
+        "새 lockfile 전체를 대조하고 기지 악성 버전 또는 프로젝트 .npmrc가 있으면 설치를 거부합니다. "
+        "검사를 통과하면 npm ci --ignore-scripts로 설치합니다.",
     )
     update.add_argument(
         CONFIRM_OPTION,
         action="store_true",
-        help="With --apply: proceed although the output lists items with an ML risk score at or "
-        "above the threshold, incomplete items, or items not checked against a known malicious "
-        "list (every item while no such list is connected). Known malicious matches are refused "
-        "anyway",
+        help="--apply에서 ML 점수가 기준 이상이거나 검사가 미완료되었거나 기지 악성 목록을 확인하지 못한 "
+        "항목을 검토한 뒤 반영할 때 사용합니다. 기지 악성 버전으로 차단된 항목은 허용할 수 없습니다.",
     )
     setup = commands.add_parser(
         "setup",
-        help="Show the model and the known malicious index in use: their folders, the model ID "
-        "and the list time (by default those shipped with depbee; nothing is written). With "
-        "DIR, save a trusted asset folder of your own once (DIR/model and DIR/index) for every "
-        "later command and MCP registration",
+        help="사용할 모델과 기지 악성 색인을 확인하거나 설정합니다.",
+        description="현재 사용하는 모델 폴더와 모델 ID, 기지 악성 색인 폴더와 기준 시점을 표시합니다. "
+        "DIR을 지정하면 이후 명령과 MCP 등록에 쓸 자산 경로를 저장합니다.",
     )
     setup.add_argument(
         "assets_dir",
         nargs="?",
         type=_asset_directory,
         metavar="DIR",
-        help="Folder with model/ (model.txt, manifest.json) and index/ (index.json, "
-        "manifest.json); for a subfolder that does not exist, the asset shipped with depbee "
-        "stays in use",
+        help="신뢰하는 자산 폴더입니다. model에는 model.txt와 manifest.json을, index에는 index.json과 "
+        "manifest.json을 둡니다. 하위 폴더가 없는 자산은 depbee 동봉 기본값을 사용합니다.",
     )
     setup.add_argument(
-        "--clear",
-        action="store_true",
-        help="Remove the saved settings: back to the model and index shipped with depbee",
+        "--clear", action="store_true", help="저장된 설정을 지우고 동봉 기본값으로 되돌립니다."
     )
     guard = commands.add_parser(
         "guard",
-        help="Claude Code install guard (docs/claude-guard.md): install a checked lockfile, or "
-        "add, check or remove the PreToolUse hook in one settings file",
+        help="Claude Code 설치 가드를 관리하거나 검사한 의존성을 설치합니다.",
+        description="Claude Code 설정 파일의 PreToolUse 훅을 관리하거나 의존성을 검사한 뒤 설치합니다. "
+        "자세한 설명은 docs/claude-guard.md를 확인하세요.",
     )
-    actions = guard.add_subparsers(dest="guard_command", required=True)
+    actions = guard.add_subparsers(
+        dest="guard_command", title="명령", metavar="<명령>", required=True
+    )
     ci = actions.add_parser(
         "ci",
-        help="Check the project's package-lock.json change from Git HEAD now and, only if at "
-        "least one added or updated package was analyzed and every item passes, install those "
-        "same bytes with npm ci --ignore-scripts; no change or removals only install nothing "
-        "(needs Node.js with npm and .[extract]). No model, index, cache or base option",
+        help="변경된 의존성을 검사한 뒤 통과하면 설치합니다.",
+        description="Git HEAD와 현재 package-lock.json을 비교합니다. 추가 또는 변경한 패키지를 하나 이상 "
+        "검사하고 모든 항목이 통과해야 설치합니다. 설치 전 전체 lockfile을 기지 악성 목록과 대조합니다. "
+        "변경이 없거나 삭제만 있으면 설치하지 않습니다. npm ci --ignore-scripts를 사용하며 "
+        "Node.js, npm, .[extract]가 필요합니다.",
     )
-    ci.add_argument("project", nargs="?", type=Path, default=Path("."), help="Project directory")
-    ci.add_argument("--format", choices=("text", "json"), default="text")
+    ci.add_argument(
+        "project",
+        nargs="?",
+        type=Path,
+        default=Path("."),
+        metavar="PROJECT",
+        help="프로젝트 폴더입니다. 기본값은 현재 폴더입니다.",
+    )
+    ci.add_argument("--format", choices=("text", "json"), default="text", help=format_help)
     for name, help_text in (
-        ("enable", "Add the guard's hook (this Python, exec form) to SETTINGS after a self-test; "
-                   "every other setting and hook stays"),
-        ("status", "Show the guard's hook in SETTINGS and self-test it; exit 0 only if it works"),
-        ("disable", "Remove the guard's hook from SETTINGS; every other setting and hook stays"),
-    ):  # fmt: skip
-        action = actions.add_parser(name, help=help_text)
+        (
+            "enable",
+            "자가 시험 후 현재 Python으로 실행할 가드 훅을 추가합니다. 기존 훅과 설정은 보존합니다.",
+        ),
+        (
+            "status",
+            "가드 훅의 설정을 확인하고 자가 시험을 실행합니다. 정상 작동하면 0을 반환합니다.",
+        ),
+        ("disable", "가드 훅을 제거합니다. 다른 설정과 훅은 보존합니다."),
+    ):
+        action = actions.add_parser(name, help=help_text, description=help_text)
         action.add_argument(
-            "settings", type=Path, metavar="SETTINGS",
-            help="A Claude Code settings file, e.g. .claude/settings.local.json of a project",
-        )  # fmt: skip
+            "settings",
+            type=Path,
+            metavar="SETTINGS",
+            help="Claude Code 설정 파일입니다. 예: .claude/settings.local.json",
+        )
     serve = commands.add_parser(
         "mcp",
-        help="Serve the read-only check_package and scan_lockfile tools over MCP stdio "
-        "(needs .[mcp] and, to analyze, .[extract])",
+        help="에이전트용 읽기 전용 MCP 서버를 실행합니다.",
+        description="표준 입출력으로 읽기 전용 MCP 도구 check_package와 scan_lockfile을 제공합니다. "
+        ".[mcp]가 필요하며 패키지를 분석하려면 .[extract]도 필요합니다.",
     )
     _asset_arguments(serve)
     dashboard = commands.add_parser(
         "dashboard",
-        help="Serve the local dashboard on 127.0.0.1: registered projects, their dependencies "
-        "and recorded reports, update previews and applies (needs .[web]; previews also need "
-        "Node.js with npm and .[extract])",
+        help="로컬 대시보드를 실행하거나 관리합니다.",
+        description="등록한 프로젝트의 의존성과 검사 이력을 보고 업데이트를 미리 보거나 반영합니다. "
+        ".[web]가 필요하며 업데이트 미리보기에는 Node.js, npm, .[extract]도 필요합니다.",
     )
-    from .dashboard import DEFAULT_PORT  # no web library is imported with it
+    from .dashboard import DEFAULT_PORT
 
-    # No default here: _dashboard() tells a port that was given from one that was not.
     dashboard.add_argument(
-        "--port", type=int,
-        help=f"Port on 127.0.0.1 (default {DEFAULT_PORT}, so that the address stays "
-        f"http://127.0.0.1:{DEFAULT_PORT}/ after a restart; 0: a free port)",
-    )  # fmt: skip
+        "--port",
+        type=int,
+        help=f"로컬 대시보드의 포트입니다. 기본 주소는 http://127.0.0.1:{DEFAULT_PORT}/입니다. "
+        "빈 포트를 자동으로 선택하려면 0을 지정하세요.",
+    )
     _asset_arguments(dashboard)
     _cache_arguments(dashboard)
     mode = dashboard.add_mutually_exclusive_group()
     mode.add_argument(
         "--background",
         action="store_true",
-        help="Start it as a background process that outlives this terminal, wait until it "
-        "answers and print its address; if one already runs, print that one's address instead",
+        help="터미널을 닫아도 실행되도록 백그라운드에서 시작하고 응답하면 주소를 표시합니다. "
+        "이미 실행 중이면 기존 주소를 표시합니다.",
     )
     mode.add_argument(
-        "--status",
-        action="store_true",
-        help="Print the address of the running background dashboard, if there is one",
+        "--status", action="store_true", help="실행 중인 백그라운드 대시보드의 주소를 표시합니다."
     )
     mode.add_argument(
         "--stop",
         action="store_true",
-        help="Ask the background dashboard to stop and wait until its process has ended",
+        help="백그라운드 대시보드에 종료를 요청하고 종료될 때까지 기다립니다.",
     )
     return parser
 
@@ -518,7 +634,9 @@ def _split_package(spec: str) -> tuple[str, str]:
     """NAME@VERSION as check takes it (CLI and MCP); the service checks the two parts."""
     name, at, version = spec.rpartition("@")
     if not at or not name:
-        raise GuardError(f"check needs NAME@VERSION, e.g. lodash@4.17.21: {spec!r}")
+        raise GuardError(
+            f"검사할 패키지를 NAME@VERSION 형식으로 입력하세요(예: lodash@4.17.21). 입력값: {spec!r}"
+        )
     return name, version
 
 
@@ -550,10 +668,10 @@ def _feature_value(name: str, value: object) -> str:
     return _clean(value)
 
 
-def _progress(index: int, total: int, change: dict) -> None:
-    after = change["after"]
-    name = f"{_clean(after['name'])}@{_clean(after['version'])}"
-    print(f"분석 중 {index}/{total}: {name}", file=sys.stderr, flush=True)
+def _report_subject(args: argparse.Namespace) -> str:
+    if args.command == "check":
+        return f"패키지: {_clean(args.package)}"
+    return f"프로젝트: {_clean(args.project.absolute())}"
 
 
 def _nothing_inspected(report: dict) -> bool:
@@ -746,7 +864,9 @@ def _unchecked(row: dict, key: str, report: dict) -> bool:
     return key not in row and (report.get("detectors") or {}).get(key, True) is not None
 
 
-def _detector_lines(row: dict, esc, label, report: dict) -> list[tuple[str, list[str]]]:
+def _detector_lines(
+    row: dict, esc, label, report: dict, *, hits_only: bool = False
+) -> list[tuple[str, list[str]]]:
     """Each connected detector's slot of one result as a line and its sub-lines; a slot missing
     from an older report is NOT_CHECKED."""
     lines = []
@@ -764,8 +884,15 @@ def _detector_lines(row: dict, esc, label, report: dict) -> list[tuple[str, list
     if _unchecked(row, "rules", report):
         lines.append((f"규칙: {NOT_CHECKED}", []))
     elif rules and rules.get("reason") != "detector_not_configured":
-        checks = []
+        checks, failures = [], []
         for check in rules["checks"]:
+            if hits_only and check["status"] not in ("hit", "failed"):
+                if check["status"] != "not_hit":
+                    status = label(RULE_STATUS_LABELS, check["status"])
+                    if check["detail"]:
+                        status += f", 상세: {esc(check['detail'])}"
+                    checks.append(status)
+                continue
             text = (f"{label(RULE_STATUS_LABELS, check['status'])} {esc(check.get('rule_id') or '규칙 ID 기록 없음')}"
                     f" {esc(check['rule_version'])}")  # fmt: skip
             if check["evidence"]:
@@ -776,8 +903,13 @@ def _detector_lines(row: dict, esc, label, report: dict) -> list[tuple[str, list
                 text += ", 위치: " + ", ".join(esc(place) for place in places)
             if check["detail"]:
                 text += f", 상세: {esc(check['detail'])}"
-            checks.append(text)
+            if hits_only and check["status"] == "failed":
+                failures.append(text)
+            else:
+                checks.append(text)
         lines.append((f"규칙: {_slot(rules, RULE_STATUS_LABELS, esc, label)}", checks))
+        if failures:
+            lines.append(("판정하지 못한 규칙:", failures))
         if "rule_ml_agreement" in row:
             agreement = label(AGREEMENT_LABELS, row["rule_ml_agreement"])
             lines.append((f"규칙/ML: {agreement}. 판정에 쓰지 않는 표시입니다.", []))
@@ -816,11 +948,11 @@ def _print_text(report: dict) -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="backslashreplace")
     package_input = report.get("input_kind") == "package"
-    print(f"depbee 검사 결과: {_verdict(report)} (종료 코드 {report['exit_code']})")
+    print(f"depbee 검사 결과: {_verdict(report)}")
     subject = _subject(report)
     if subject is not None:
         print(subject)
-    print(_summary(report["results"], package_input))
+    print(f"[요약] {_summary(report['results'], package_input)}")
     for emphasized, rest in _notices(report):
         print(f"{emphasized} {rest}")
     for line in _setup_lines(report):
@@ -836,24 +968,21 @@ def _print_text(report: dict) -> None:
     print(SAFETY_NOTE)
 
 
-def _print_screen(report: dict, paint, preview: dict | None, code: int) -> None:
-    """The report on an interactive terminal (_show), in _print_text's words: the bee stamp with
-    the verdict and the command's exit code (code), numbered steps (the update preview, the
-    scope, the detectors, the counts), the notices as bullets, then each result indented under
-    them. paint: colors of the verdict words (terminal.painter). The next steps and the safety
-    note follow (_show)."""
+def _print_screen(report: dict, paint, preview: dict | None) -> None:
+    """Lead with the verdict and counts, then show the scope, detectors and individual results."""
     package_input = report.get("input_kind") == "package"
     # No incoming version is not drawn as a pass: its chip has no tone.
     status = "none" if _nothing_inspected(report) else report["status"]
-    lines = ["", *terminal.report_head(paint, _verdict(report), status, code)]
+    lines = ["", *terminal.report_head(paint, _verdict(report), status)]
     subject = _subject(report)
     lines += ["", f"  {paint('strong', subject)}"] if subject is not None else []
     lines.append("")
-    counts = [_summary(report["results"], package_input)]
+    lines.extend(terminal.report_summary(paint, _summary(report["results"], package_input)))
     if report.get("elapsed_seconds") is not None:
-        counts.append(ELAPSED.format(seconds=report["elapsed_seconds"]))
+        lines.append(f"  {ELAPSED.format(seconds=report['elapsed_seconds'])}")
+    lines.append("")
     done = [("미리보기", _preview_lines(preview, _clean))] if preview is not None else []
-    done += [("범위", [_scope(package_input)]), ("탐지기", _setup_lines(report)), ("판정", counts)]
+    done += [("범위", [_scope(package_input)]), ("탐지기", _setup_lines(report))]
     lines += terminal.numbered_steps(paint, done)
     notices = _notices(report)
     if notices:
@@ -911,7 +1040,7 @@ def _row_lines(row: dict, report: dict, paint=terminal.plain) -> list[str]:
         lines.append(f"  대안(안전 보증 아님): {_clean(alternative[0])} ({alternative[1]})")
     if row.get("detail"):
         lines.append(f"  상세: {_clean(row['detail'])}")
-    for line, subs in _detector_lines(row, _clean, _text_label, report):
+    for line, subs in _detector_lines(row, _clean, _text_label, report, hits_only=True):
         lines.append(f"  {line}")
         lines += [f"    - {sub}" for sub in subs]
     if row.get("elapsed_seconds") is not None:
@@ -1105,11 +1234,38 @@ def _apply_item(item: dict, esc, label, threshold: object = None) -> str:
             + "; ".join(causes))  # fmt: skip
 
 
+def _install_known_lines(summary: dict, esc) -> list[tuple[str, list[str]]]:
+    """The final lockfile checked for installation, including unchanged locations."""
+    counts = summary["counts"]
+    detector = summary.get("detector") or {}
+    lines = [("설치 대상 최종 lockfile의 기지 악성 대조", [
+        f"설치 위치 {counts['locations']}개 중 대조 {counts['checked']}개, 일치 {counts['hit']}개, "
+        f"미확인 {counts['unchecked']}개, 실패 {counts['failed']}개",
+        f"색인 출처: {esc(detector.get('source') or NOT_CHECKED)}, "
+        f"목록 기준 시점: {esc(detector.get('list_as_of') or NOT_CHECKED)}",
+        f"대조 시각: {esc(summary.get('checked_at') or NOT_CHECKED)}",
+    ])]
+    hits = summary["hits"]
+    if hits:
+        locations = []
+        for hit in hits[:10]:
+            matches = hit["matches"]
+            ids = ", ".join(esc(match["advisory_id"]) for match in matches[:3])
+            if len(matches) > 3:
+                ids += f" 외 {len(matches) - 3}건"
+            locations.append(f"{esc(hit['name'])}@{esc(hit['version'])} ({esc(hit['location'])}): {ids}")
+        if len(hits) > 10:
+            locations.append(f"외 {len(hits) - 10}개 위치")
+        lines.append(("아래 버전이 최종 lockfile에 남아 설치를 거부했습니다. "
+                      "해당 버전을 제거하거나 교체한 뒤 다시 검사하세요.", locations))
+    return lines
+
+
 def _apply_lines(
     apply: dict, esc, label, *, reasons: dict = APPLY_REASON_LABELS,
     confirmed: str = f"{CONFIRM_OPTION}로 확인함",
     retry: str | None = f"위 항목을 검토한 뒤 진행하려면 {CONFIRM_OPTION}를 함께 줍니다.",
-    threshold: object = None,
+    threshold: object = None, human_text: bool = False,
 ) -> list[tuple[str, list[str]]]:  # fmt: skip
     """The update --apply section after the report: lines and their sub-lines. reasons,
     confirmed and retry: the wording that names the CLI option, which the dashboard replaces.
@@ -1119,10 +1275,15 @@ def _apply_lines(
         lines.append((f"이유: {label(reasons, apply['reason'])}", []))
     if apply["error"]:
         lines.append((f"오류: {esc(apply['error'])}", []))
-    if apply["blocked"]:
+    blocked = apply["blocked"]
+    if (summary := apply.get("install_known")) is not None:
+        lines.extend(_install_known_lines(summary, esc))
+        final_hits = {h["location"] for h in summary["hits"]}
+        blocked = [item for item in blocked if item["location"] not in final_hits]
+    if blocked:
         lines.append((
-            f"기지 악성 기록 일치로 거부한 항목 {len(apply['blocked'])}개:",
-            [_apply_item(item, esc, label, threshold) for item in apply["blocked"]],
+            f"기지 악성 기록 일치로 거부한 항목 {len(blocked)}개:",
+            [_apply_item(item, esc, label, threshold) for item in blocked],
         ))  # fmt: skip
     if apply["confirmation_required"]:
         state = confirmed if apply["confirmed"] else "확인하지 않음"
@@ -1141,19 +1302,24 @@ def _apply_lines(
                       f"{changed['new_sha256'][:12]}...)", []))  # fmt: skip
     if apply["backup"]:
         lines.append((f"원본 백업: {esc(apply['backup'])}", []))
-    if apply["npm_ci_exit_code"] is not None:
-        lines.append((f"npm {esc(apply['npm_version'])}, npm ci 종료 코드 "
-                      f"{apply['npm_ci_exit_code']}", []))  # fmt: skip
+    if (code := apply["npm_ci_exit_code"]) is not None:
+        result = f"종료 코드 {code}"
+        if human_text:
+            result = "성공" if code == 0 else "실패"
+        lines.append((f"npm {esc(apply['npm_version'])}, npm ci {result}", []))
     lines += [(notice, []) for notice in apply["notices"]]
     return lines
 
 
 def _apply_exit(report: dict, apply: dict) -> int:
-    """The report's exit code; 2 for a failed apply, and for a refused one whose report is 0
-    (the requested apply did not happen)."""
+    """A final-lockfile hit is a risk; an unavailable install index is an operational error."""
     if apply["outcome"] == "failed":
         return 2
     if apply["outcome"] == "refused":
+        if apply["reason"] in ("known_index_unavailable", "package_identity_unverified"):
+            return 2
+        if apply["reason"] == "known_malicious_hit" and (apply.get("install_known") or {}).get("hits"):
+            return 1
         return report["exit_code"] or 2
     return report["exit_code"]
 
@@ -1179,6 +1345,8 @@ def _emit(
     instead of raised: what the apply did to the project is printed first, and the caller records
     it before raising the error. Without one nothing was changed and nothing is printed."""
     data = report if preview is None else {"preview": preview, "report": report}
+    if (followed := flow.current()) is not None:
+        followed.finish()  # analysis has returned; a later output error is not a failed verdict
     if apply is not None:
         data["apply"] = apply
     payload = json.dumps(data, ensure_ascii=True, indent=2, allow_nan=False) + "\n"
@@ -1218,13 +1386,11 @@ def _show(
                 lines += [f"- {line}", *(f"  - {sub}" for sub in subs)]
             print("\n".join(lines))
         return
-    # On an interactive terminal only: the stamped screen, colors, the next steps and the safety
-    # note last (terminal). A pipe or a file gets the text as it always was.
     human = terminal.interactive(sys.stdout)
     paint = terminal.painter(sys.stdout)
-    if human:  # by the stamp, the code this command exits with (2 when an apply did not happen)
-        code = report["exit_code"] if apply is None else _apply_exit(report, apply)
-        _print_screen(report, paint, preview, code)
+    print(paint("strong", f"--- {_report_subject(args)} ---"))
+    if human:
+        _print_screen(report, paint, preview)
     else:
         if preview is not None:
             print("depbee 업데이트 미리보기")
@@ -1238,7 +1404,9 @@ def _show(
             OUTCOME_TONES.get(apply["outcome"], ""), _text_label(OUTCOME_LABELS, apply["outcome"])
         )
         print(f"depbee 업데이트 반영: {outcome}")
-        shown = _apply_lines(apply, _clean, _text_label, threshold=report.get("threshold"))
+        shown = _apply_lines(
+            apply, _clean, _text_label, threshold=report.get("threshold"), human_text=True
+        )
         for line, subs in shown:
             print(line)
             for sub in subs:
@@ -1338,7 +1506,7 @@ def _setup(args: argparse.Namespace) -> int:
     Showing writes nothing; it is 2 if an asset in use does not load, as a scan would be."""
     if args.clear:
         if args.assets_dir is not None:
-            raise GuardError("setup takes DIR or --clear, not both")
+            raise GuardError("setup에는 자산 폴더(DIR)와 --clear 중 하나만 지정하세요.")
         print(SETUP_CLEARED if config.clear() else SETUP_NONE)
         return 0
     if args.assets_dir is None:
@@ -1385,17 +1553,14 @@ def _dashboard(args: argparse.Namespace) -> int:
 
     if args.background:
         state, started = lifecycle.start(port, **options)
-        # A person at a terminal gets the start drawn (terminal.launch); a pipe or a file the
-        # two lines it always got, the address first.
         if terminal.interactive(sys.stdout):
             terminal.launch(sys.stdout, "started" if started else "running", state["url"])
         else:
-            print(state["url"])
-            print(BACKGROUND_STARTED if started else BACKGROUND_RUNNING)
+            print(state["url"], BACKGROUND_STARTED if started else BACKGROUND_RUNNING, sep="\n\n")
         _warn_shared(config.user_dir())
         return 0
     if args.port is not None or any(options.values()):
-        raise GuardError("--status and --stop take no other option")
+        raise GuardError("--status 또는 --stop은 다른 옵션과 함께 사용할 수 없습니다.")
     if args.stop:
         print(BACKGROUND_STOPPED if lifecycle.stop() else BACKGROUND_NONE)
         return 0
@@ -1410,20 +1575,25 @@ def _dashboard(args: argparse.Namespace) -> int:
 
 def _guard_ci(args: argparse.Namespace) -> int:
     """depbee guard ci (service.install_checked): 0 only when it installed."""
-    progress = _progress if args.format == "text" else None
-    if progress and hasattr(sys.stderr, "reconfigure"):
-        sys.stderr.reconfigure(errors="backslashreplace")
-    result = install_checked(args.project, progress=progress)
+    result = install_checked(args.project)
+    if (followed := flow.current()) is not None:
+        followed.finish()
     report, apply = result["report"], result["apply"]
     if args.format == "json":
         print(json.dumps(result, ensure_ascii=True, indent=2, allow_nan=False))
     else:
-        _print_text(report)
+        paint = terminal.painter(sys.stdout)
+        print(paint("strong", f"--- {_report_subject(args)} ---"))
+        if terminal.interactive(sys.stdout):
+            _print_screen(report, paint, None)
+            print(f"\n{SAFETY_NOTE}")
+        else:
+            _print_text(report)
         print()
         print(f"depbee 검사 후 설치: {_text_label(GUARD_OUTCOME_LABELS, apply['outcome'])}")
         shown = _apply_lines(
             apply, _clean, _text_label, reasons=GUARD_REASON_LABELS, retry=None,
-            threshold=report.get("threshold"),
+            threshold=report.get("threshold"), human_text=True,
         )  # fmt: skip
         for line, subs in shown:
             print(line)
@@ -1466,11 +1636,12 @@ def _guard_settings(args: argparse.Namespace) -> int:
         print(GUARD_SELF_TEST_FAILED.format(problem=_clean(problem)) if problem
               else GUARD_SELF_TEST_PASSED)  # fmt: skip
         return 2 if problem else 0
-    if args.guard_command == "enable":
+    enabling = args.guard_command == "enable"
+    if enabling:
         problem = guard.self_test(python)
         if problem:
             raise GuardError(
-                f"The hook did not answer its self-test, nothing was written: {problem}"
+                f"가드 훅의 자가 시험에 실패해 설정을 저장하지 않았습니다: {problem}"
             )
         updated = guard.with_guard(settings, python)
     else:
@@ -1479,11 +1650,21 @@ def _guard_settings(args: argparse.Namespace) -> int:
         print(GUARD_SAME)
     else:
         saved = guard.write_settings(path, updated, original)
-        print(GUARD_ENABLED if args.guard_command == "enable" else GUARD_DISABLED)
+        if enabling:
+            print()
+            print(terminal.painter(sys.stdout)("passed", "[설치 가드 설정 저장 완료]"))
+            print(GUARD_ENABLED)
+        else:
+            print(GUARD_DISABLED)
         if saved is not None:
+            if enabling:
+                print()
             print(GUARD_BACKUP.format(backup=_clean(saved), path=_clean(path)))
             _warn_shared(saved.parent)
-    for problem in guard.problems(updated, python)[1]:  # what enable or disable left alone
+    problems = guard.problems(updated, python)[1]
+    if enabling and problems:
+        print()
+    for problem in problems:
         print(f"  주의: {_clean(problem)}")
     return 0
 
@@ -1491,11 +1672,12 @@ def _guard_settings(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else argv
     # Korean help and screens must not fail on a stream whose encoding lacks a character.
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(errors="backslashreplace")
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     if not arguments:
         # The start screen instead of argparse's usage error; still 2: nothing was checked.
-        print("\n".join([*terminal.head(__version__, sys.stdout), "", *terminal.guide()]))
+        print(terminal.guide(__version__, sys.stdout))
         return 2
     args = _parser().parse_args(arguments)
     if args.command == "scan":
@@ -1510,9 +1692,9 @@ def main(argv: list[str] | None = None) -> int:
             return _dashboard(args)
         if args.command == "setup":
             return _setup(args)
-        if args.command == "guard":
-            return _guard_ci(args) if args.guard_command == "ci" else _guard_settings(args)
-        if args.output is not None:
+        if args.command == "guard" and args.guard_command != "ci":
+            return _guard_settings(args)
+        if getattr(args, "output", None) is not None:
             _check_output(args.output)
         if args.command == "plan":
             request = plan_project(args.project, args.base_lock, base_ref=args.base_ref)
@@ -1523,46 +1705,36 @@ def main(argv: list[str] | None = None) -> int:
                     count=len(changes), analyzable=sum(c["analyzable"] for c in changes),
                 ), file=sys.stderr)  # fmt: skip
             return 0
-        progress = None
-        live = None
-        # Extraction takes seconds per package; show progress unless stdout is JSON. A person at
-        # the terminal sees one line of stages instead (stderr only, terminal.FlowLine).
-        if args.format == "text" and (args.command in ("check", "update") or args.extract):
-            if hasattr(sys.stderr, "reconfigure"):
-                sys.stderr.reconfigure(errors="backslashreplace")
-            if terminal.interactive(sys.stderr):
-                live = terminal.FlowLine(sys.stderr, _clean)
-            else:
-                progress = _progress
-        if live is None:
-            return _run(args, progress)
+        run = _guard_ci if args.command == "guard" else _run
+        if args.format != "text":
+            return run(args)
+        if hasattr(sys.stderr, "reconfigure"):
+            sys.stderr.reconfigure(errors="backslashreplace")
+        name = args.package if args.command == "check" else args.project.absolute().name
+        live = terminal.FlowLine(sys.stderr, _clean, _report_subject(args), _clean(name))
         with flow.tracking(flow.Flow(live)) as followed:
             try:
-                report_exit = _run(args, progress, live)
+                return run(args)
             except BaseException:
-                followed.fail()  # the failed stage stays on the line
-                live.close(keep=True)
+                followed.fail()
                 raise
-            live.close()
-            return report_exit
     except (GuardError, OSError, ValueError, RecursionError) as exc:
-        error = {"status": "error", "exit_code": 2, "error": str(exc)}
-        print(json.dumps(error, ensure_ascii=True), file=sys.stderr)
+        error = {"status": "error", "exit_code": 2, "error": error_message(exc)}
+        line = json.dumps(error, ensure_ascii=getattr(args, "format", None) == "json")
+        line = "".join(c if c.isprintable() else json.dumps(c)[1:-1] for c in line)
+        try:
+            line.encode(getattr(sys.stderr, "encoding", None) or "utf-8")
+        except UnicodeEncodeError:
+            line = json.dumps(error)  # keep valid JSON even on a legacy console code page
+        print(line, file=sys.stderr)
         return 2
 
 
-def _run(args: argparse.Namespace, progress, live=None) -> int:
-    """check, update and scan once the progress display is chosen; live: the stage line, taken
-    away before the result is written."""
-
-    def shown() -> None:
-        if live is not None:
-            live.close()
-
+def _run(args: argparse.Namespace) -> int:
     if args.command == "update":
         if args.confirm_warnings and args.apply is None:
-            raise GuardError(f"{CONFIRM_OPTION} needs --apply")
-        options = {"model_dir": args.model_dir, "progress": progress,
+            raise GuardError(f"{CONFIRM_OPTION} 옵션을 사용하려면 --apply를 지정하세요.")
+        options = {"model_dir": args.model_dir,
                    "cache_dir": args.cache_dir, "no_cache": args.no_cache,
                    "known_malicious_dir": args.known_malicious_dir}  # fmt: skip
         if args.apply is None:
@@ -1571,7 +1743,6 @@ def _run(args: argparse.Namespace, progress, live=None) -> int:
             result = apply_update(args.project, args.packages, mode=args.apply,
                                   confirm=args.confirm_warnings, **options)  # fmt: skip
         report, apply = result["report"], result.get("apply")
-        shown()
         failed = _emit(report, args, result["preview"], apply)
         _record("update_preview", args, report, result["preview"], apply)
         if failed is not None:  # the apply is printed and recorded; now the file's error
@@ -1586,12 +1757,10 @@ def _run(args: argparse.Namespace, progress, live=None) -> int:
             name,
             version,
             model_dir=args.model_dir,
-            progress=progress,
             cache_dir=args.cache_dir,
             no_cache=args.no_cache,
             known_malicious_dir=args.known_malicious_dir,
         )
-        shown()
         _emit(report, args)
         return report["exit_code"]
     report = scan_project(
@@ -1604,12 +1773,10 @@ def _run(args: argparse.Namespace, progress, live=None) -> int:
         local_sources=args.local_source,
         local_root=args.local_root,
         model_dir=args.model_dir,
-        progress=progress,
         cache_dir=args.cache_dir,
         no_cache=args.no_cache,
         known_malicious_dir=args.known_malicious_dir,
     )
-    shown()
     _emit(report, args)
     _record("scan", args, report)
     return report["exit_code"]

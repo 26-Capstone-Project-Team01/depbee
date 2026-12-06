@@ -31,7 +31,7 @@ from .git import ChildNotStarted, _run, is_link
 
 TIMEOUT_SECONDS = 120
 # The start of the error when npm could not be started at all (_call): it never ran.
-NPM_NOT_STARTED = "Unable to run npm"
+NPM_NOT_STARTED = "npm을 시작할 수 없습니다"
 # npm ci downloads and unpacks every tarball of the tree, not only metadata as the preview does:
 # minutes for a large project on a slow link. It is the ceiling of one MCP call too.
 CI_TIMEOUT_SECONDS = 600
@@ -95,14 +95,14 @@ def check_install_dir(project: Path) -> None:
         return
     if is_link(mode) or not stat.S_ISDIR(mode.st_mode):
         raise GuardError(
-            "install needs node_modules to be a folder of the project itself, not a link or a "
-            "file: apply the lockfile only and install yourself"
+            "설치하려면 node_modules가 프로젝트 내부의 일반 폴더여야 합니다. 링크나 파일이면 "
+            "lockfile만 반영하고 검토한 뒤 직접 설치하세요."
         )
 
 
 def _regular_file(path: Path) -> bytes:
     if not path.is_file():
-        raise GuardError(f"update needs a regular file: {path}")
+        raise GuardError(f"업데이트에 필요한 일반 파일을 찾을 수 없습니다: {path}")
     with path.open("rb") as stream:
         return stream.read(MAX_JSON_BYTES + 1)  # parse_json rejects the extra byte
 
@@ -121,14 +121,14 @@ def _registry_spec(spec: object) -> bool:
 
 def _check_overrides(overrides: object, declared: set[str], where: str = "overrides") -> None:
     if not isinstance(overrides, dict):
-        raise GuardError(f"package.json {where} must be an object")
+        raise GuardError(f"package.json의 {where} 값은 객체여야 합니다.")
     for key, value in overrides.items():
         if key != ".":
             # "name" or "name@range"; a scoped name starts with "@".
             scope = "@" if key.startswith("@") else ""
             name, at, selector = key[len(scope) :].partition("@")
             if not UPDATE_NAME.fullmatch(scope + name) or (at and not _registry_spec(selector)):
-                raise GuardError(f"update supports only registry overrides: {where} {key}")
+                raise GuardError(f"업데이트는 레지스트리 버전을 지정한 overrides만 지원합니다: {where} {key}")
         if isinstance(value, dict) and key != ".":
             _check_overrides(value, declared, f"{where} {key}")
         elif not (
@@ -136,7 +136,7 @@ def _check_overrides(overrides: object, declared: set[str], where: str = "overri
             if isinstance(value, str) and value.startswith("$")
             else _registry_spec(value)
         ):
-            raise GuardError(f"update supports only registry overrides: {where} {key}")
+            raise GuardError(f"업데이트는 레지스트리 버전을 지정한 overrides만 지원합니다: {where} {key}")
 
 
 def read_project(project: Path) -> tuple[bytes, bytes, dict]:
@@ -148,9 +148,9 @@ def read_project(project: Path) -> tuple[bytes, bytes, dict]:
     outside https://registry.npmjs.org/ or a dependency spec that is not a registry range.
     """
     if not project.is_dir():
-        raise GuardError(f"Project directory not found: {project}")
+        raise GuardError(f"프로젝트 폴더를 찾을 수 없습니다: {project}")
     if os.path.lexists(project / "npm-shrinkwrap.json"):
-        raise GuardError("update does not support projects with npm-shrinkwrap.json")
+        raise GuardError("npm-shrinkwrap.json이 있는 프로젝트는 업데이트할 수 없습니다.")
     package_bytes = _regular_file(project / "package.json")
     lock_bytes = _regular_file(project / "package-lock.json")
     package = check_files(
@@ -165,44 +165,44 @@ def check_files(package_bytes: bytes, lock_bytes: bytes, package_source, lock_so
     package, _ = parse_json(package_bytes, package_source)
     lock, _ = parse_json(lock_bytes, lock_source)
     if "workspaces" in package:
-        raise GuardError("update does not support npm workspaces")
+        raise GuardError("npm workspaces 프로젝트는 업데이트할 수 없습니다.")
     for field in LOCK_SPEC_FIELDS:
         specs = package.get(field, {})
         if not isinstance(specs, dict):
-            raise GuardError(f"package.json {field} must be an object")
+            raise GuardError(f"package.json의 {field} 값은 객체여야 합니다.")
         for name, spec in specs.items():
             if not _registry_spec(spec):
-                raise GuardError(f"update supports only registry ranges in package.json: {name}")
+                raise GuardError(f"package.json에는 레지스트리의 버전 범위나 태그만 지정할 수 있습니다: {name}")
     if "overrides" in package:
         # npm resolves override values while it builds the new tree, Git ones with Git.
         declared = {name for field in LOCK_SPEC_FIELDS for name in package.get(field, {})}
         _check_overrides(package["overrides"], declared)
     if type(lock.get("lockfileVersion")) is not int or lock["lockfileVersion"] not in (2, 3):
-        raise GuardError("Only package-lock.json lockfileVersion 2 and 3 are supported")
+        raise GuardError("package-lock.json의 lockfileVersion은 2와 3만 지원합니다.")
     packages = lock.get("packages")
     if not isinstance(packages, dict):
-        raise GuardError("package-lock.json must contain a packages object")
+        raise GuardError("package-lock.json에 packages 객체가 필요합니다.")
     for location, entry in packages.items():
         if not isinstance(entry, dict):
-            raise GuardError(f"update does not support link or workspace entries: {location}")
+            raise GuardError(f"업데이트는 링크 또는 워크스페이스 항목을 지원하지 않습니다: {location}")
         for field in LOCK_SPEC_FIELDS:
             specs = entry.get(field, {})
             # npm reads these specs again while it builds the new tree.
             if not isinstance(specs, dict) or not all(map(_registry_spec, specs.values())):
                 raise GuardError(
-                    f"update supports only registry ranges in the lockfile: {location}"
+                    f"lockfile에는 레지스트리의 버전 범위나 태그만 지정할 수 있습니다: {location}"
                 )
         if location == "":
             continue
         if "node_modules/" not in location or entry.get("link"):
-            raise GuardError(f"update does not support link or workspace entries: {location}")
+            raise GuardError(f"업데이트는 링크 또는 워크스페이스 항목을 지원하지 않습니다: {location}")
         resolved = entry.get("resolved")
         if resolved is None and entry.get("inBundle"):
             continue  # often unpacked from its parent's tarball; install still refuses it
             # without an integrity (missing_integrity)
         if not isinstance(resolved, str) or not resolved.startswith(REGISTRY_TARBALL):
             raise GuardError(
-                f"update supports only {REGISTRY_TARBALL} dependencies in the lockfile: {location}"
+                f"lockfile에는 {REGISTRY_TARBALL} 출처의 의존성만 지정할 수 있습니다: {location}"
             )
     return package
 
@@ -263,9 +263,9 @@ def check_names(names: list[str], package: dict) -> None:
             or len(name) > MAX_NAME_LENGTH
             or not UPDATE_NAME.fullmatch(name)
         ):
-            raise GuardError(f"update takes package names only (no version or range): {name!r}")
+            raise GuardError(f"업데이트 대상은 버전이나 범위를 제외하고 패키지 이름만 입력하세요: {name!r}")
         if name not in declared:
-            raise GuardError(f"{name} is not a dependency in package.json")
+            raise GuardError(f"package.json에 선언되지 않은 의존성입니다: {name}")
 
 
 def _npm() -> list[str]:
@@ -276,9 +276,9 @@ def _npm() -> list[str]:
     node = shutil.which("node.exe" if windows else "node")
     if node is None or not os.path.isabs(node) or (windows and not node.lower().endswith(".exe")):
         raise GuardError(
-            "node.exe not found on PATH (the current directory is not used)"
+            "PATH에서 node.exe를 찾을 수 없습니다. 현재 폴더의 실행 파일은 사용할 수 없습니다."
             if windows
-            else "Node.js executable not found on PATH"
+            else "PATH에서 Node.js 실행 파일을 찾을 수 없습니다."
         )
     if windows:
         candidates = [Path(node).parent / "node_modules" / "npm" / "bin" / "npm-cli.js"]
@@ -290,7 +290,7 @@ def _npm() -> list[str]:
     for cli in candidates:
         if cli.is_file():
             return [node, str(cli)]
-    raise GuardError(f"npm-cli.js not found next to {node}")
+    raise GuardError(f"Node.js 설치 폴더에서 npm-cli.js를 찾을 수 없습니다: {node}")
 
 
 def _environment() -> dict[str, str]:
@@ -328,7 +328,7 @@ def _version(npm: list[str], pinned: tuple[str, ...], cwd: Path, env: dict[str, 
     code, out = _call([*npm, "--version", *pinned], cwd, env)
     version = out.decode("ascii", "replace").strip()
     if code or not _NPM_VERSION.fullmatch(version):
-        raise GuardError(f"Cannot read the npm version (exit code {code})")
+        raise GuardError(f"npm 버전을 확인하지 못했습니다(종료 코드 {code}).")
     return version
 
 
@@ -340,7 +340,7 @@ def update_lock(work: Path, names: list[str]) -> str:
     npm, env = _npm(), _environment()
     no_git = work / ".depbee-no-git" / "git"
     if not work.is_absolute() or os.path.lexists(no_git.parent):
-        raise GuardError("npm needs a new, absolute work folder")
+        raise GuardError("npm 작업에는 절대 경로의 새 폴더가 필요합니다.")
     # @npmcli/config: a CLI prefix is used as the project folder as is, and workspaces=false
     # stops the search for a workspace root above it (lib/index.js loadLocalPrefix). @npmcli/git
     # runs the git setting as the Git program (lib/which.js), so a missing file makes every Git
@@ -349,9 +349,9 @@ def update_lock(work: Path, names: list[str]) -> str:
     version = _version(npm, pinned, work, env)
     code, _ = _call([*npm, "update", *FIXED_OPTIONS, *pinned, "--", *names], work, env)
     if code:
-        raise GuardError(f"npm update failed with exit code {code}")
+        raise GuardError(f"npm update가 종료 코드 {code}로 실패했습니다.")
     if os.path.lexists(work / "node_modules"):
-        raise GuardError("npm created node_modules during the lockfile-only update")
+        raise GuardError("lockfile만 계산하는 도중에 npm이 node_modules를 생성하여 중단했습니다.")
     return version
 
 
@@ -371,7 +371,7 @@ def clean_install(
     npm, env = _npm(), _environment()
     no_git, no_global = scratch / "no-git" / "git", scratch / "no-globalconfig" / "npmrc"
     if not (project.is_absolute() and scratch.is_absolute()) or os.path.lexists(no_git.parent):
-        raise GuardError("npm needs an absolute project and a new, absolute scratch folder")
+        raise GuardError("npm 설치에는 프로젝트의 절대 경로와 새 임시 폴더의 절대 경로가 필요합니다.")
     check_install_dir(project)
     # As in update_lock(), plus globalconfig: with a CLI prefix npm reads <prefix>/etc/npmrc as
     # the global config (@npmcli/config lib/index.js 296-312), here a file of the project.

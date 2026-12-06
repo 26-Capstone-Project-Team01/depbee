@@ -553,7 +553,7 @@ def load(directory: Path, sha256: dict | None = None) -> KnownMaliciousIndex:
     try:
         manifest, manifest_sha256 = read_json(manifest_path, fixed[0])
     except OSError as exc:
-        raise GuardError(f"Known malicious index manifest cannot be read: {manifest_path}") from exc
+        raise GuardError(f"기지 악성 색인의 manifest.json을 읽을 수 없습니다: {manifest_path}") from exc
     except ValueError as exc:  # GuardError, or an integer past Python's digit limit
         raise GuardError(f"Known malicious index manifest is invalid: {exc}") from exc
     keys = {"format", "format_version", "index_sha256", *_COPIES}
@@ -565,7 +565,7 @@ def load(directory: Path, sha256: dict | None = None) -> KnownMaliciousIndex:
         with index_path.open("rb") as stream:
             raw = stream.read(MAX_INDEX_BYTES + 1)
     except OSError as exc:
-        raise GuardError(f"Known malicious index cannot be read: {index_path}") from exc
+        raise GuardError(f"기지 악성 색인 파일을 읽을 수 없습니다: {index_path}") from exc
     _require(len(raw) <= MAX_INDEX_BYTES, index_path, f"exceeds {MAX_INDEX_BYTES} bytes")
     actual = check_sha256(raw, fixed[1], index_path)
     _require(actual == expected, index_path, "SHA-256 does not match the manifest's index_sha256")
@@ -573,7 +573,7 @@ def load(directory: Path, sha256: dict | None = None) -> KnownMaliciousIndex:
         key = (str(directory.resolve()), _state(manifest_path), _state(index_path),
                manifest_sha256, actual)  # fmt: skip
     except OSError as exc:
-        raise GuardError(f"Known malicious index cannot be read: {directory}") from exc
+        raise GuardError(f"기지 악성 색인 파일을 읽을 수 없습니다: {directory}") from exc
     # Read the memo once: another thread may replace it between the comparison and the return.
     last = _last
     if last is not None and last[0] == key:

@@ -18,7 +18,7 @@ from unittest import mock
 
 from depbee import bundled
 from depbee.analysis.artifact import ArtifactAnalyzer
-from depbee.cli import _progress, main
+from depbee.cli import main
 from depbee.contracts import MAX_JSON_BYTES, GuardError, finite_number, read_json
 from depbee.inference.lightgbm import LightGBMPredictor
 from depbee.inputs import git as git_input
@@ -210,6 +210,16 @@ class InputTests(Fixture):
 
 
 class PipelineTests(Fixture):
+    def test_artifact_and_model_require_an_integer_schema_version(self):
+        for version in (True, 1.0):
+            with self.subTest(version=version):
+                artifact = {**self.artifact(), "schema_version": version}
+                with self.assertRaisesRegex(GuardError, "schema_version"):
+                    self.adapter(artifact).analyze(self.request())
+                self.write(self.root / "manifest.json", {"schema_version": version})
+                with self.assertRaisesRegex(GuardError, "schema_version"):
+                    LightGBMPredictor(self.root)
+
     def test_missing_analysis_is_incomplete(self):
         report = scan(self.request(), None, None)
         self.assertEqual(report["exit_code"], 2)
@@ -315,8 +325,7 @@ class ServiceTests(Fixture):
 
     def test_cli_extract_progress_by_format(self):
         # Real cli.main and scan_project; only the extractor is replaced (nothing is extracted).
-        for flags, fmt, progress in (([], "text", _progress), ([], "json", None),
-                                     (["--extract"], "json", None)):
+        for flags, fmt in (([], "text"), ([], "json"), (["--extract"], "json")):
             err = io.StringIO()
             with (
                 self.subTest(flags=flags, format=fmt),
@@ -327,9 +336,11 @@ class ServiceTests(Fixture):
                 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
                     code = main(["scan", str(self.project), "--base-lock", str(self.base),
                                  *flags, "--format", fmt])
-                extractor.assert_called_once_with({}, progress=progress)
-                # model_missing report (exit 2) with an empty stderr, not the error path.
-                self.assertEqual((code, err.getvalue()), (2, ""))
+                self.assertEqual(code, 2)
+                if fmt == "text":
+                    self.assertRegex(err.getvalue(), r"모델 점수 계산 건너뜀 .*\(모델 없음\)")
+                else:
+                    self.assertEqual(err.getvalue(), "")
 
     def test_scan_modes_are_mutually_exclusive(self):
         for flags in (["--known-only", "--extract"], ["--known-only", "--analysis", "saved.json"],
@@ -485,7 +496,7 @@ class GitBaseTests(Fixture):
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stop:
             main(["plan", str(self.project), "--base-lock", str(self.base), "--base-ref", "HEAD"])
         self.assertEqual(stop.exception.code, 2)
-        self.assertIn("not allowed with argument", err.getvalue())
+        self.assertIn("함께 사용할 수 없습니다", err.getvalue())
         run.assert_not_called()
 
     def test_option_like_or_empty_ref_rejected_before_git(self):
@@ -496,7 +507,7 @@ class GitBaseTests(Fixture):
         run.assert_not_called()
 
     def test_git_not_found_or_planted_in_current_directory(self):
-        expected = "git.exe not found on PATH" if os.name == "nt" else "Git executable not found"
+        expected = "PATH에서 git.exe를 찾을 수 없습니다" if os.name == "nt" else "PATH에서 Git 실행 파일"
         for which in (None, "git.exe", os.path.join(".", "git.exe")):
             with self.subTest(which=which):
                 run = self.git(which=which)
@@ -601,7 +612,7 @@ class GitBaseTests(Fixture):
         self.assertEqual(self.which.call_args.args[0], "git.exe" if os.name == "nt" else "git")
         if os.name == "nt":
             run = self.git(which=str(self.root / "bin" / "git.exe.cmd"))  # absolute, never run
-            with self.assertRaisesRegex(GuardError, "git.exe not found on PATH"):
+            with self.assertRaisesRegex(GuardError, "PATH에서 git.exe를 찾을 수 없습니다"):
                 plan_project(self.project)
             run.assert_not_called()
 
@@ -613,7 +624,7 @@ class GitBaseTests(Fixture):
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
             code = main(["plan", str(self.project)])
         self.assertEqual(code, 2)
-        self.assertIn("Git 2.45 or later is required", json.loads(err.getvalue())["error"])
+        self.assertIn("Git 2.45 이상이 필요합니다", json.loads(err.getvalue())["error"])
         self.assertEqual(run.call_count, 1)
 
     def test_exit_129_without_unknown_option_keeps_the_git_error(self):
@@ -625,7 +636,7 @@ class GitBaseTests(Fixture):
             code = main(["plan", str(self.project)])
         message = json.loads(err.getvalue())["error"]
         self.assertEqual(code, 2)
-        self.assertTrue(message.startswith("Git cannot resolve HEAD to a commit"))
+        self.assertIn("Git 리비전 HEAD에 해당하는 커밋을 찾을 수 없습니다", message)
         self.assertIn("usage: git", message)
         self.assertNotIn("2.45", message)
 

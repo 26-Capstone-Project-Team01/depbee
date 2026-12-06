@@ -293,6 +293,7 @@ class DecisionTests(Fixture):
         reason = self.decide("npm install lodash@4.17.21")
         self.assertIn("npm install lodash@4.17.21 --package-lock-only --ignore-scripts", reason)
         self.assertIn("scan_lockfile", reason)
+        self.assertIn("최종 lockfile에 남은 기지 악성 버전", reason)
         self.assertIn(guard.guard_command(str(self.project), False), reason)
         self.assertIn(guard.CLOSING, reason)
         shell = self.decide("npm ci", "PowerShell")
@@ -430,11 +431,11 @@ class ProcessTests(Fixture):
     def test_answers_of_a_real_hook_process(self):
         self.assertIsNone(guard._answers(HOOK, 60, self.root))
         broken = [sys.executable, "-c", "import sys; sys.exit(1)"]
-        self.assertIn("exit 1", guard._answers(broken, 60, self.root))
+        self.assertIn("종료 코드 1", guard._answers(broken, 60, self.root))
         silent = [sys.executable, "-c", "pass"]  # never denies
-        self.assertIn("decision None", guard._answers(silent, 60, self.root))
+        self.assertIn("응답 None", guard._answers(silent, 60, self.root))
         missing = [str(self.root / "missing" / "python.exe"), "-I"]
-        self.assertIn("could not be run", guard._answers(missing, 60, self.root))
+        self.assertIn("자가 시험을 실행하지 못했습니다", guard._answers(missing, 60, self.root))
 
     def test_the_self_test_runs_only_its_own_handler_in_an_empty_folder(self):
         seen = []
@@ -520,10 +521,19 @@ class SettingsTests(Fixture):
         self.assertTrue(os.path.isabs(handler["command"]))
         (backup,) = self.backups()
         self.assertEqual(backup.read_bytes(), original)
+        self.assertIn(f"\n\n이전 파일은 사용자 전용 폴더에 백업했습니다: {backup}\n", out)
+        self.assertIn(f"되돌리려면 그 파일을 {self.settings}에 복사합니다.", out)
         self.assertEqual(self.leftovers(), [])
 
     def test_enable_creates_a_missing_file_and_is_idempotent(self):
-        self.assertEqual(self.cli("enable", str(self.settings))[0], 0)
+        code, out, err = self.cli("enable", str(self.settings))
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out.splitlines(), [
+            f"설정 파일: {self.settings}", "", "[설치 가드 설정 저장 완료]",
+            "depbee 설치 가드 훅을 추가했습니다. 다른 설정과 훅은 그대로입니다.",
+            "Claude Code가 변경된 설정을 다시 읽습니다. /hooks에서 확인하세요.",
+            "onFailure를 사용하려면 Claude Code 2.1.295 이상이 필요합니다.",
+        ])
         first = self.settings.read_bytes()
         self.assertEqual(json.loads(first), {"hooks": {"PreToolUse": [
             {"matcher": "Bash|PowerShell", "hooks": [self.ours()]}]}})  # fmt: skip
@@ -531,6 +541,7 @@ class SettingsTests(Fixture):
         code, out, _ = self.cli("enable", str(self.settings))
         self.assertEqual((code, self.settings.read_bytes(), self.backups()), (0, first, []))
         self.assertIn("바꿀 것이 없습니다", out)
+        self.assertNotIn("저장 완료", out)
 
     def test_a_path_that_only_leads_to_this_python_is_not_taken_for_it(self):
         # This depbee's Python is a stand-in path of the test run, so no real install is read.
@@ -616,6 +627,7 @@ class SettingsTests(Fixture):
                 code, out, _ = self.cli("enable", str(self.settings))
                 self.assertEqual(code, 0, out)
                 self.assertIn("자동으로 지우지 않음", out)
+                self.assertIn("복사합니다.\n\n  주의:", out)
                 groups = json.loads(self.settings.read_text("utf-8"))["hooks"]["PreToolUse"]
                 self.assertEqual(groups, [ORCA, mixed, {"matcher": "Bash|PowerShell",
                                                         "hooks": [self.ours()]}])  # fmt: skip
@@ -646,7 +658,7 @@ class SettingsTests(Fixture):
         with mock.patch("depbee.guard.own_access_rules", return_value=True):
             code, _, err = self.cli("enable", str(self.settings))
         self.assertEqual((code, self.settings.read_bytes(), self.backups()), (2, original, []))
-        self.assertIn("access rules of its own", err)
+        self.assertIn("개별 Windows 접근 권한", err)
         self.assertEqual(self.leftovers(), [])
         inherited = "D:AI(A;ID;FA;;;SY)(A;OICIID;FA;;;BA)(A;ID;0x1301bf;;;S-1-5-21-1-2-3-1001)"
         self.assertFalse(guard.custom_access_list(inherited))
@@ -699,7 +711,7 @@ class SettingsTests(Fixture):
         with mock.patch("depbee.guard.shutil.copymode", side_effect=other_writer):
             code, _, err = self.cli("enable", str(self.settings))
         self.assertEqual(code, 2)
-        self.assertIn("changed while depbee edited it", err)
+        self.assertIn("편집 중에 원본이 변경", err)
         self.assertEqual(self.settings.read_bytes(), theirs)
         self.assertEqual((self.backups(), self.leftovers()), ([], []))
 
@@ -707,16 +719,18 @@ class SettingsTests(Fixture):
         self.write(self.settings, SETTINGS)
         original = self.settings.read_bytes()
         with mock.patch("depbee.guard.os.replace", side_effect=OSError("disk full")):
-            code, _, _ = self.cli("enable", str(self.settings))
+            code, out, _ = self.cli("enable", str(self.settings))
+        self.assertNotIn("저장 완료", out)
         self.assertEqual((code, self.settings.read_bytes(), self.leftovers()), (2, original, []))
 
     def test_enable_writes_nothing_when_the_self_test_fails(self):
         self.write(self.settings, SETTINGS)
         original = self.settings.read_bytes()
         with mock.patch("depbee.guard.self_test", return_value="exit 1"):
-            code, _, err = self.cli("enable", str(self.settings))
+            code, out, err = self.cli("enable", str(self.settings))
+        self.assertNotIn("저장 완료", out)
         self.assertEqual((code, self.settings.read_bytes(), self.backups()), (2, original, []))
-        self.assertIn("nothing was written", err)
+        self.assertIn("설정을 저장하지 않았습니다", err)
 
     def test_status_self_tests_its_own_handler_only(self):
         self.assertEqual(self.cli("status", str(self.settings))[0], 2)  # no file, no hook
@@ -823,7 +837,7 @@ class SettingsTests(Fixture):
         self.settings.symlink_to(self.root / "missing.json")
         code, _, err = self.cli("enable", str(self.settings))
         self.assertEqual(code, 2)
-        self.assertIn("target does not exist", err)
+        self.assertIn("링크의 대상이 없습니다", err)
         self.assertFalse((self.root / "missing.json").exists())
 
     def test_a_hard_linked_file_is_refused(self):
@@ -832,7 +846,7 @@ class SettingsTests(Fixture):
         os.link(self.settings, self.root / "other-name.json")
         code, _, err = self.cli("enable", str(self.settings))
         self.assertEqual((code, self.settings.read_bytes()), (2, original))
-        self.assertIn("hard link", err)
+        self.assertIn("하드 링크", err)
 
     def test_each_windows_retry_compares_the_file_again(self):
         self.write(self.settings, SETTINGS)
@@ -845,7 +859,7 @@ class SettingsTests(Fixture):
         with mock.patch("depbee.guard.os.replace", side_effect=busy_then_changed):
             code, _, err = self.cli("enable", str(self.settings))
         self.assertEqual((code, self.settings.read_bytes(), self.leftovers()), (2, theirs, []))
-        self.assertIn("changed while depbee edited it", err)
+        self.assertIn("편집 중에 원본이 변경", err)
         self.write(self.settings, SETTINGS)
         replace = os.replace
         calls = iter([PermissionError("in use")])
@@ -931,6 +945,42 @@ class InstallCheckedTests(ApplyFixture):
         for name, data in self.original.items():  # depbee wrote nothing in the project
             self.assertEqual((self.upd / name).read_bytes(), data, name)
         self.assertEqual(result["apply"]["files"], [])
+
+    def test_guard_ci_refuses_retained_hits_beside_a_passing_update(self):
+        locations = self.retain_two_locations()
+        self.original["package-lock.json"] = self.head.read_bytes()
+        (self.upd / "package-lock.json").write_bytes(self.original["package-lock.json"])
+        self.verdict([PASS], 0)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main(["guard", "ci", str(self.upd), "--format", "json"]), 1)
+        result = json.loads(out.getvalue())
+        self.assertEqual(result["report"]["exit_code"], 0)
+        apply = result["apply"]
+        self.assertEqual((apply["outcome"], apply["reason"]), ("refused", "known_malicious_hit"))
+        self.assertEqual([hit["location"] for hit in apply["install_known"]["hits"]], locations)
+        self.assertFalse(apply["npm_ci_started"])
+        self.assertEqual(self.calls, [])
+        self.assert_not_installed()
+        self.assertFalse(self.backups.exists())
+
+    def test_guard_ci_refuses_unverifiable_retained_identity_before_npm(self):
+        nested, _ = self.retain_two_locations(nested_source_version="1.9.0")
+        self.index_versions()
+        self.original["package-lock.json"] = self.head.read_bytes()
+        (self.upd / "package-lock.json").write_bytes(self.original["package-lock.json"])
+        self.verdict([PASS], 0)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main(["guard", "ci", str(self.upd), "--format", "json"]), 2)
+        result = json.loads(out.getvalue())
+        apply = result["apply"]
+        self.assertEqual(result["report"]["exit_code"], 0)
+        self.assertEqual((apply["reason"], apply["npm_ci_started"]), ("package_identity_unverified", False))
+        self.assertEqual(apply["install_known"]["failed"][0]["location"], nested)
+        self.assertEqual(self.calls, [])
+        self.assert_not_installed()
+        self.assertFalse(self.backups.exists())
 
     def test_no_change_is_not_a_pass(self):
         (self.upd / "package-lock.json").write_bytes(self.base.read_bytes())
@@ -1063,7 +1113,7 @@ class InstallCheckedTests(ApplyFixture):
                 self.at_version = change
                 apply = install_checked(self.upd)["apply"]
                 self.assertEqual((apply["outcome"], apply["reason"]), ("failed", "install_failed"))
-                self.assertIn("npm ci was not started", apply["error"])
+                self.assertIn("npm ci를 시작하지 않았습니다", apply["error"])
                 self.assertEqual(self.ci_calls, [])
                 (self.upd / "package-lock.json").write_bytes(self.original["package-lock.json"])
                 with contextlib.suppress(FileNotFoundError):
@@ -1083,11 +1133,17 @@ class InstallCheckedTests(ApplyFixture):
             "workspaces": lambda: (self.upd / "package.json").write_text(
                 '{"name": "app", "workspaces": ["a"]}', "utf-8"),
         }  # fmt: skip
+        messages = {
+            ".npmrc": ".npmrc를 검토한 뒤 직접 설치하세요",
+            "node_modules file": "node_modules가 프로젝트 내부의 일반 폴더여야",
+            "workspaces": "workspaces 프로젝트는 업데이트할 수 없습니다",
+        }
         for case, make in cases.items():
             with self.subTest(case):
                 make()
-                with self.assertRaises(GuardError):
+                with self.assertRaises(GuardError) as caught:
                     install_checked(self.upd)
+                self.assertIn(messages[case], str(caught.exception))
                 self.assertEqual(self.ci_calls, [])
                 for name in (".npmrc", "node_modules"):
                     with contextlib.suppress(FileNotFoundError):
@@ -1098,7 +1154,7 @@ class InstallCheckedTests(ApplyFixture):
         lock = json.loads(self.original["package-lock.json"])
         lock["packages"]["node_modules/example"].pop("integrity")
         (self.upd / "package-lock.json").write_text(json.dumps(lock), "utf-8")
-        with self.assertRaisesRegex(GuardError, "no valid integrity"):
+        with self.assertRaisesRegex(GuardError, "유효한 integrity가 없어"):
             install_checked(self.upd)
         (self.upd / "package-lock.json").write_bytes(self.original["package-lock.json"])
         with (
@@ -1117,7 +1173,7 @@ class InstallCheckedTests(ApplyFixture):
             raise AssertionError("analyzed")
 
         extractor.return_value.analyze.side_effect = analyze
-        with self.assertRaisesRegex(GuardError, f"at most {service.GUARD_MAX_PACKAGES}"):
+        with self.assertRaisesRegex(GuardError, rf"분석 한도\({service.GUARD_MAX_PACKAGES}개\)"):
             install_checked(self.upd)
         self.assertEqual(self.ci_calls, [])
 
@@ -1210,7 +1266,7 @@ class InstallCheckedTests(ApplyFixture):
         for case, make in cases.items():
             with self.subTest(case):
                 make()
-                with self.assertRaisesRegex(GuardError, "Nothing was downloaded or installed"):
+                with self.assertRaisesRegex(GuardError, "패키지를 내려받거나 설치하지 않았습니다"):
                     install_checked(self.upd)
                 constructor.assert_not_called()
                 self.assertEqual(self.ci_calls, [])
@@ -1269,7 +1325,7 @@ class InstallCheckedTests(ApplyFixture):
                              "no semantic version": {"version": "latest"}}.items():  # fmt: skip
             with self.subTest(case):
                 self.lock_entry(**fields)
-                with self.assertRaisesRegex(GuardError, "downloads and installs nothing"):
+                with self.assertRaisesRegex(GuardError, "패키지를 내려받거나 설치하지 않았습니다"):
                     install_checked(self.upd)
                 out, err = io.StringIO(), io.StringIO()
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -1297,7 +1353,7 @@ class InstallCheckedTests(ApplyFixture):
                 self.assertEqual((code, out.getvalue()), (2, ""))
                 error = json.loads(err.getvalue())
                 self.assertEqual((error["status"], error["exit_code"]), ("error", 2))
-                self.assertIn("no valid version", error["error"])
+                self.assertIn("유효한 버전이 없습니다", error["error"])
         constructor.assert_not_called()  # the neighbour is not analyzed or downloaded either
         self.assertEqual(self.ci_calls, [])
         self.refetch.assert_not_called()
@@ -1378,7 +1434,7 @@ class InstallCheckedTests(ApplyFixture):
     def test_a_second_guard_on_the_same_project_is_refused(self):
         self.verdict([PASS], 0)
         with service._install_lock(self.upd):
-            with self.assertRaisesRegex(GuardError, "Another depbee guard ci"):
+            with self.assertRaisesRegex(GuardError, "다른 depbee guard ci"):
                 install_checked(self.upd)
         self.assertEqual(self.ci_calls, [])
         self.assertEqual(install_checked(self.upd)["apply"]["outcome"], "applied")  # freed
@@ -1396,15 +1452,26 @@ class InstallCheckedTests(ApplyFixture):
         self.assertIn("변경 0건은 통과가 아닙니다", out)
         (self.upd / "package-lock.json").write_bytes(self.original["package-lock.json"])
         self.verdict([PASS], 0)
-        code, out, _ = cli()
+        code, out, err = cli()
         self.assertEqual(code, 0, out)
         self.assertIn("depbee 검사 후 설치: 설치함", out)
-        code, out, _ = cli("--format", "json")
+        self.assertIn("npm ci 성공", out)
+        self.assertNotIn("종료 코드", out)
+        self.assertIn(f"--- 프로젝트: {self.upd} ---", out)
+        self.assertIn("[요약] 바뀐 의존성 1개: 위험 0, 통과 1, 보류 0", out)
+        self.assertIn("검사한 파일로 npm ci 실행 준비", err)
+        code, out, err = cli("--format", "json")
         self.assertEqual((code, sorted(json.loads(out))), (0, ["apply", "report"]))
+        self.assertEqual(json.loads(out)["apply"]["npm_ci_exit_code"], 0)
+        self.assertEqual(err, "")
         self.npm_ci = lambda project: (1, b"", b"")
         code, out, _ = cli()
         self.assertEqual(code, 2)
         self.assertIn("node_modules는 중간 상태일 수 있습니다", out)
+        self.assertIn("npm ci 실패", out)
+        self.assertNotIn("npm ci 종료 코드", out)
+        code, out, err = cli("--format", "json")
+        self.assertEqual((code, json.loads(out)["apply"]["npm_ci_exit_code"], err), (2, 1, ""))
         self.npm_ci = lambda project: (0, b"", b"")
         self.verdict([{"status": "flagged", "reason": None, "ml": "hit", "known": "not_hit"}], 1)
         code, out, _ = cli()

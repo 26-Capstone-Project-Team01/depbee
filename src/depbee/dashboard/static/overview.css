@@ -11,6 +11,7 @@
 .ov-chart h2 { margin: 0; color: inherit; font-size: 1rem; }
 .ov-chart .ov-total { margin: .4rem 0; color: var(--rail-muted); }
 .ov-total b { color: var(--rail-ink); font: 800 2.25rem/1.1 var(--mono); }
+.ov-known { margin: .4rem 0 0; color: var(--rail-risk); font-weight: 650; }
 .ov-map { min-width: 0; padding: .45rem .15rem; max-height: 18rem; overflow: auto; scroll-padding: .5rem; }
 .ov-comb-row { display: flex; gap: .2rem; }
 .ov-comb-row + .ov-comb-row { margin-top: -.5rem; }
@@ -25,7 +26,7 @@
 .ov-map-link:hover::before, .ov-map-link:focus-visible::before { background: color-mix(in srgb,var(--face) 42%,var(--rail-bg)); }
 .ov-chart :focus-visible { outline-color: var(--rail-ink); }
 .ov-states { display: grid; gap: .25rem; padding: 0; margin: 0; list-style: none; }
-.ov-states li { display: flex; justify-content: space-between; gap: .5rem; border-bottom: 1px solid var(--rail-line); padding: .15rem 0; }
+.ov-states li { display: flex; align-items: center; justify-content: space-between; gap: .5rem; border-bottom: 1px solid var(--rail-line); padding: .15rem 0; }
 .ov-states li > span { display: inline-flex; align-items: center; gap: .4rem; }
 .ov-states b { font-family: var(--mono); }
 .ov-chart .cell { --mark: var(--rail-none); }
@@ -53,8 +54,7 @@
 .ov-result { grid-column: 1/-1; }
 .ov-result a, .ov-result .verdict { max-width: 100%; }
 .ov-result .verdict { white-space: normal; overflow-wrap: anywhere; }
-.ov-time { display: none; }
-.ov-discovery { grid-column: 1/-1; font-size: .9375rem; }
+.ov-discovery { font-size: .9375rem; }
 .overview .verdict.gone { --ground: var(--risk-wash); --tone: var(--risk); }
 .overview .verdict.stale,.overview .verdict.fail { --ground: var(--fail-wash); --tone: var(--fail); }
 @container overview (min-width: 34rem) {

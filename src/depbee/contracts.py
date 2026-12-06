@@ -1,5 +1,6 @@
 """Small, versioned contracts shared by adapters and the CLI."""
 
+import errno
 import hashlib
 import json
 import math
@@ -19,11 +20,28 @@ class OutOfScopeError(GuardError):
     """Input the model was not trained on. Reported as incomplete and never scored."""
 
 
+def error_message(exc: Exception) -> str:
+    """User-facing reason shared by the CLI and MCP error objects."""
+    if isinstance(exc, GuardError):
+        return str(exc)
+    if isinstance(exc, OSError):
+        message = {
+            errno.EEXIST: "같은 이름의 파일이나 폴더가 이미 있습니다",
+            errno.ENOTDIR: "경로의 상위 항목이 폴더가 아닙니다",
+            errno.ENOENT: "파일이나 폴더를 찾을 수 없습니다",
+            errno.EACCES: "파일이나 폴더에 접근할 권한이 없습니다",
+            errno.ENOSPC: "저장 공간이 부족합니다",
+            errno.ENOLCK: "파일 시스템에서 파일 잠금을 사용할 수 없습니다",
+        }.get(exc.errno, "파일 또는 폴더를 읽거나 쓰지 못했습니다")
+        return message + (f": {exc.filename!r}" if exc.filename is not None else ".")
+    return "입력 데이터를 처리하지 못했습니다. 파일의 형식과 내용을 확인하세요."
+
+
 def _unique_object(pairs: list) -> dict:
     result = {}
     for key, value in pairs:
         if key in result:
-            raise GuardError(f"Duplicate JSON key: {key}")
+            raise GuardError(f"JSON에 중복된 키가 있습니다: {key}")
         result[key] = value
     return result
 
@@ -31,13 +49,13 @@ def _unique_object(pairs: list) -> dict:
 def parse_json(raw: bytes, source: object) -> tuple[dict, str]:
     """Check JSON bytes from a file or Git and hash them as given; source names them in errors."""
     if len(raw) > MAX_JSON_BYTES:
-        raise GuardError(f"JSON exceeds {MAX_JSON_BYTES} bytes: {source}")
+        raise GuardError(f"JSON이 {MAX_JSON_BYTES}바이트 제한을 초과합니다: {source}")
     try:
         value = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique_object)
     except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
-        raise GuardError(f"Invalid JSON: {source}") from exc
+        raise GuardError(f"JSON 형식이 올바르지 않습니다: {source}") from exc
     if not isinstance(value, dict):
-        raise GuardError(f"Expected JSON object: {source}")
+        raise GuardError(f"JSON은 객체 형식이어야 합니다: {source}")
     return value, hashlib.sha256(raw).hexdigest()
 
 

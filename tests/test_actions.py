@@ -139,6 +139,22 @@ class GateTest(unittest.TestCase):
             self.assertIn("판정: 통과", summary)
             self.assertIn(actions.SAFETY_NOTE, summary)
 
+    def test_summary_names_only_hit_rules_and_the_stored_threshold(self):
+        data = json.loads((EXAMPLES / "01-rule-only.json").read_bytes())
+        code, lines, summary = self.run_gate(data, "ml-hit,incomplete")
+        self.assertEqual((code, lines), (0, []))
+        self.assertIn("` EXAMPLE-RULE-0001 `", summary)
+        self.assertNotIn("EXAMPLE-RULE-0002", summary)
+        self.assertIn("(`threshold`): 0.5", summary)
+        self.assertIn("lockfile 변경 항목", summary)
+        row = data["results"][0]
+        row.update(status="incomplete", reason="detection_failed")
+        row["rules"]["checks"][1]["status"] = "failed"
+        code, lines, summary = self.run_gate(data)
+        self.assertEqual(code, 0)
+        self.assertTrue(lines[0].startswith("::warning "))
+        self.assertIn("규칙 판정 실패 1개", summary)
+
     def test_scan_report_must_name_the_model_and_the_list(self):
         # A scan that ran without a model or without the index would otherwise only warn
         # (model_missing) or never fail on a known malicious match.
@@ -231,6 +247,7 @@ class GateTest(unittest.TestCase):
         self.assertEqual((code, lines), (0, []))
         self.assertIn("자기 검사(`report` 입력)입니다.", summary)
         self.assertIn("실제 검사 결과가 아닙니다.", summary)
+        self.assertNotIn("PR의 lockfile 변경 항목", summary)
         self.assertIn(f"{MODEL_LINE}보고서에 없음\n", summary)
         self.assertIn(f"{LIST_LINE}보고서에 없음\n", summary)
         # The verdict rules are the same there: a known malicious match fails.
@@ -263,6 +280,10 @@ class GateTest(unittest.TestCase):
             row() | {"ml": None},
             {k: v for k, v in row().items() if k != "known_malicious"},
             row(ml="maybe"),
+            row(ml=[]),
+            row(status={}),
+            row(status="flagged"),
+            row(status="flagged", known="hit", matches=42),
             row(status="passed"),
             row() | {"package": 1},
             "not a row",

@@ -39,7 +39,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: 26-Capstone-Project-Team01/depbee@863efe678224195ef5d026d693baaa1e13d3dbe8
+      - uses: 26-Capstone-Project-Team01/depbee@b10d164df3a522c83631d433b4fb9ff47b366498
         # with:
         #   fail-on: ml-hit, incomplete
 ```
@@ -56,7 +56,7 @@ jobs:
 고정한 커밋에 든 것과 다른 모델이나 색인을 쓰려면, 또는 이전 버전의 workflow처럼 Release 파일을 쓰려면 다음 다섯 입력을 모두 준다.
 
 ```yaml
-      - uses: 26-Capstone-Project-Team01/depbee@863efe678224195ef5d026d693baaa1e13d3dbe8
+      - uses: 26-Capstone-Project-Team01/depbee@b10d164df3a522c83631d433b4fb9ff47b366498
         with:
           model-version: <모델이 첨부된 Release 태그>
           model-sha256: <model.txt의 sha256>
@@ -120,7 +120,7 @@ action은 이 선택을 다음과 같이 고정한다. PR이나 runner에 남은
 
 ### 판정 규칙
 
-판정은 보고서 `results`의 항목별 `known_malicious.status`, `ml.status`, `status`와, 보고서가 모델과 색인의 이름을 밝혔는지로 한다(client-dev-handoff 2.3절 1번).
+Action은 PR이 바꾼 lockfile 항목만 검사한다. 설치 승인이나 최종 lockfile 전체 대조는 수행하지 않는다. job의 판정은 보고서 `results`의 항목별 `known_malicious.status`, `ml.status`, `status`와 모델 ID·색인 기준 시점 기록으로 정한다.
 
 | 상황 | 기본 | `fail-on` |
 |---|---|---|
@@ -130,7 +130,7 @@ action은 이 선택을 다음과 같이 고정한다. PR이나 runner에 남은
 | scan 보고서에 `model_id`나 `detectors.known_malicious.list_as_of`가 없음(없는 키, null, 비었거나 공백뿐인 문자열, 문자열이 아닌 값) | 실패, `::error` | 바꿀 수 없음 |
 | 입력 오류(Release 입력 일부만 지정·형식 오류, 기준 커밋 없음 포함), 모델·색인 sha256 불일치, depbee 설치 실패, 변경 수 초과, 보고서 없음·깨진 JSON·필요한 필드 없음 | 실패 | 바꿀 수 없음 |
 
-정적 규칙 적중(`rules.status`가 `hit`)은 이 표에 없다. 판정에 쓰지 않으므로 주석·실패를 만들지 않는다. summary의 항목 줄에 "정적 규칙 적중(사람이 검토할 근거, 판정에 쓰지 않음)"으로 덧붙고, 그 아래 CLI Markdown에도 보인다. 규칙 판정 불가나 규칙 스캔 오류가 있는 항목은 기지 악성 일치가 있으면 위험이라 기지 악성 행대로 실패하고, 그렇지 않으면 보류라 보류 행대로 다룬다. 보류 이유는 ML 경로가 끝났으면 `detection_failed`이고, 이미 보류였으면 원래 이유 그대로다.
+정적 규칙 적중(`rules.status`가 `hit`)은 검토 근거다. 적중만으로 주석이나 실패를 만들지 않는다. summary에는 적중한 규칙 ID를 항목마다 최대 3개까지 적고, 함께 실패한 규칙 수를 따로 표시한다. 규칙 판정 불가나 규칙 스캔 오류가 있는 항목은 기지 악성 일치가 있으면 위험이라 기지 악성 행대로 실패하고, 그렇지 않으면 보류라 보류 행대로 다룬다. 보류 이유는 ML 경로가 끝났으면 `detection_failed`이고, 이미 보류였으면 원래 이유 그대로다.
 보류는 검사를 끝내지 못한 항목이며 경고로 두더라도 통과로 바꾸지 않는다. summary와 주석은 "보류, 통과가 아님"으로 쓴다.
 모델이나 색인 없이 끝난 scan은 실패다. 모델이 없으면 모든 항목이 보류(경고)로만 남고 색인이 없으면 기지 악성 일치가 나올 수 없어, 그대로 두면 아무것도 검사하지 않은 실행이 성공으로 보이기 때문이다. 이 경우에도 항목별 주석과 개수는 그대로 나온다.
 `report` 입력으로 준 보고서(자기 검사)만 이 두 값 없이 판정한다. 그 summary에는 판정 제목 바로 아래에 실제 검사 결과가 아니라는 줄이 붙는다.
@@ -153,7 +153,7 @@ CLI 종료 코드 0/1/2의 의미는 그대로다.
 
 - 주석은 기지 악성 일치·ML 기준 이상·보류 항목마다 하나이고, `package-lock.json`에서 그 항목의 `packages` 키(`"node_modules/@scope/name":`) 줄에 단다. 줄을 찾지 못하면 파일 단위 주석이다.
 - 주석 문구는 `depbee: <패키지>@<버전> (<위치>): <이유>`이다. 패키지 유래 문자열은 CLI와 같이 출력할 수 없는 문자를 `\uXXXX`로 바꾼 뒤 workflow 명령 규칙으로 이스케이프한다. 메시지는 `%`, `\r`, `\n`을, 속성값(`file`)은 여기에 `:`, `,`까지 `%XX`로 바꾼다(actions/toolkit `command.ts`의 escapeData·escapeProperty와 같은 규칙).
-- job summary(`GITHUB_STEP_SUMMARY`)는 action 판정 절로 시작한다. 순서는 판정 제목(`### depbee Actions 판정: 실패`·`경고`·`통과`, 바뀐 의존성이 없거나 모두 삭제면 `검사한 버전 없음 (통과)`), 자기 검사면 실제 검사 결과가 아니라는 줄, 모델 ID나 색인 기준 시점이 없어 실패했으면 그 이유, 검사 대상 버전 수와 그중 검사를 끝낸 수(보류는 끝내지 못한 대상으로 따로 셈)와 실패·경고·통과·삭제 수, 그리고 항목마다 `실패`·`경고`·`통과`·`삭제`, `<패키지>@<버전>`, 위치, 이유 한 줄(실패, 경고, 통과, 삭제 순, 최대 20개, 나머지는 개수만)이다. 이어서 모델 ID와 색인 기준 시점, 기지 악성·ML·보류 개수와 각각 실패인지 경고인지, 최상위 `exit_code`를 쓰지 않았다는 안내가 오고, 그 아래에 depbee CLI의 Markdown 출력(CLI의 Markdown 이스케이프 그대로)을 붙인다. GitHub는 step 하나의 summary를 1 MiB로 제한하므로 CLI Markdown은 512 KiB(UTF-8)를 넘으면 줄 경계에서 자르고 잘렸다는 안내와 "'통과'는 ... 보증이 아닙니다" 문장을 덧붙인다. 잘려도 전체 보고서는 artifact의 `report.json`에 그대로 있다. 주석, 종료 코드, 판정 규칙은 이 순서와 무관하게 위 표 그대로다.
+- job summary(`GITHUB_STEP_SUMMARY`)는 action 판정 절로 시작한다. 순서는 판정 제목(`### depbee Actions 판정: 실패`·`경고`·`통과`, 바뀐 의존성이 없거나 모두 삭제면 `검사한 버전 없음 (통과)`), 자기 검사면 실제 검사 결과가 아니라는 줄, 모델 ID나 색인 기준 시점이 없어 실패했으면 그 이유, 검사 대상 버전 수와 그중 검사를 끝낸 수(보류는 끝내지 못한 대상으로 따로 셈)와 실패·경고·통과·삭제 수, 그리고 항목마다 `실패`·`경고`·`통과`·`삭제`, `<패키지>@<버전>`, 위치, 이유 한 줄(실패, 경고, 통과, 삭제 순, 최대 20개, 나머지는 개수만)이다. 이어서 모델 ID와 색인 기준 시점, 보고서에 저장된 ML 기준값과 검사 범위, 기지 악성·ML·보류 개수와 각각 실패인지 경고인지, 최상위 `exit_code`를 쓰지 않았다는 안내가 오고, 그 아래에 depbee CLI의 Markdown 출력(CLI의 Markdown 이스케이프 그대로)을 붙인다. GitHub는 step 하나의 summary를 1 MiB로 제한하므로 CLI Markdown은 512 KiB(UTF-8)를 넘으면 줄 경계에서 자르고 잘렸다는 안내와 "'통과'는 ... 보증이 아닙니다" 문장을 덧붙인다. 잘려도 전체 보고서는 artifact의 `report.json`에 그대로 있다. 주석, 종료 코드, 판정 규칙은 이 순서와 무관하게 위 표 그대로다.
 - 판정 절의 패키지 이름·버전·위치·기록 ID(`advisory_id`, 항목마다 최대 3개)·모르는 보류 이유 코드와 모델 ID·색인 기준 시점은 CLI와 같은 규칙의 code span으로만 넣고(제어 문자는 `\uXXXX`, 안에 있는 어떤 백틱 묶음보다 긴 백틱), 값 하나는 앞 256자까지만 보인다. 그래서 PR이 바꾼 lockfile의 이름에 든 HTML, 링크, 제목, 줄바꿈이 해석되지 않는다. 보고서에 없는 값은 지어내지 않고 "보고서에 없음"으로 적는다.
 - artifact `depbee-report`에는 `report.json` 하나가 들어 있다. 보고서가 없으면 업로드는 경고만 내고, 판정 단계가 실패한다.
 - artifact 이름이 고정이라 한 workflow run에서 이 action은 한 번만 쓸 수 있다(`actions/upload-artifact` v4 이후 같은 이름의 artifact는 실패). lockfile 여러 개나 matrix는 지원하지 않는다.
@@ -202,7 +202,7 @@ CLI 종료 코드 0/1/2의 의미는 그대로다.
 
 - depbee는 Git 소스로만 배포한다. PyPI 패키지와 GitHub Release는 없다. action은 `uses:`의 커밋에서 depbee를 설치하고, 분석기는 그 커밋이 고정한 Git 주소에서 받는다.
 - 모델과 기지 악성 색인을 첨부한 Release가 없다. Release 다섯 입력 경로는 입력 검사와 단계 배선만 확인했고 실제 다운로드는 확인하지 않았다.
-- depbee 저장소의 CI는 PR에서 이 action을 그대로 실행한다(아래 자기 검사). 다른 저장소에서는 공개 시연 저장소의 PR이 `759cc68`로 고정한 action을 실행했다. `ms` 2.1.1에서 2.1.3으로의 변경 하나는 통과로 판정됐고([run 45290776914](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo/actions/runs/45290776914)), lockfile을 바꾸지 않은 PR은 바뀐 항목 0개로 끝났다([run 45290763429](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo/actions/runs/45290763429)). 위 사용 예시의 SHA(`863efe6`)는 그 뒤의 `main` 병합 커밋이고, 다른 저장소에서 이 SHA로 실행한 기록은 아직 없다.
+- depbee 저장소의 CI는 PR에서 이 action을 그대로 실행한다(아래 자기 검사). 다른 저장소에서는 공개 시연 저장소의 PR이 `759cc68`로 고정한 action을 실행했다. `ms` 2.1.1에서 2.1.3으로의 변경 하나는 통과로 판정됐고([run 45290776914](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo/actions/runs/45290776914)), lockfile을 바꾸지 않은 PR은 바뀐 항목 0개로 끝났다([run 45290763429](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo/actions/runs/45290763429)). 위 사용 예시는 #74에서 scan의 기본 특징 추출을 도입한 병합 커밋(`b10d164`)을 가리킨다. 링크된 외부 실행은 당시 고정한 버전의 기록이다.
 - fork PR과 Dependabot PR에서의 실행, 같은 PR의 두 번째 실행에서 캐시가 복원되는지, 경고·실패 항목의 lockfile 줄 주석이 PR 화면에 놓이는 모습은 확인하지 않았다. secret과 쓰기 권한을 쓰지 않으므로 fork PR과 Dependabot PR에서도 조건 분기 없이 같은 방식으로 동작하도록 만들었다. 확인한 범위는 아래 자기 검사와 `docs/validation.md`에 있다.
 - Linux runner만 고려했다. Windows·macOS runner는 확인하지 않았다(`bash`, `curl`, `sed`, `mktemp`를 쓴다).
 

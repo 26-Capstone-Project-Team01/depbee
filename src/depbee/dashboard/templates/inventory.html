@@ -4,7 +4,7 @@
    its result, its counts by location, the list it used and how old that was, every match, and
    what was not checked and why. Only the index was asked: the scope line says so. #}
 {% block main %}
-{% with here = "기지 악성 확인" ~ (" #" ~ inventory_id if inventory_id is not none else "") %}{% include "trail.html" %}{% endwith %}
+{% with here = title ~ (" #" ~ inventory_id if inventory_id is not none else "") %}{% include "trail.html" %}{% endwith %}
 <h1>{{ title }}{% if inventory_id is not none %} #{{ inventory_id }}{% endif %}{% if checked_at %}, {{ checked_at|when }}{% endif %}</h1>
 {% if not counts %}<p class="warning">확인 당시 lockfile과 기지 악성 색인을 대조하지 못했습니다.</p>
 {% else %}

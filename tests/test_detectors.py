@@ -286,7 +286,7 @@ class ExitCodeTests(DetectorFixture):
                     "x": ("failed", "input_failed"),
                 })  # fmt: skip
                 self.assertIn(cause, slots["example"]["detail"])
-                self.assertIn("cannot be parsed", slots["x"]["detail"])
+                self.assertIn("tarball URL 형식이 올바르지 않습니다", slots["x"]["detail"])
                 self.assertEqual(known.calls, [("example", "1.1.0")])
                 self.assertEqual((report["status"], report["exit_code"]), ("incomplete", 2))
 
@@ -597,7 +597,7 @@ class InputTests(DetectorFixture):
         )
         self.assertEqual((renamed["known_malicious"]["status"], renamed["known_malicious"]["reason"]),
                          ("failed", "input_failed"))  # fmt: skip
-        self.assertIn("cannot be parsed", renamed["known_malicious"]["detail"])
+        self.assertIn("tarball URL 형식이 올바르지 않습니다", renamed["known_malicious"]["detail"])
         self.assertEqual(known.calls, [("example", "1.1.0")])
 
     def test_rules_without_analysis_input(self):

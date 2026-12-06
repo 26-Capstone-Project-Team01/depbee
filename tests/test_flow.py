@@ -11,6 +11,7 @@ import re
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 import bounded_jobs
@@ -28,7 +29,7 @@ from depbee.analysis.extractor import ExtractorAnalyzer
 from depbee.cli import main
 from depbee.contracts import GuardError
 from depbee.pipeline import scan
-from depbee.terminal import FlowLine
+from depbee.terminal import FlowLine, _width
 
 
 class Recorder:
@@ -183,6 +184,21 @@ class AnalyzerFlowTests(Fixture):
         self.assertNotIn("ml", recorder.active)  # no model: never announced as running
         self.assertEqual(followed.view()[4]["detail"], "모델 없음")
 
+    def test_cli_stream_moves_forward_when_child_and_pipeline_return_batched_results(self):
+        stream = io.StringIO()
+        followed = flow.Flow(FlowLine(stream, str, "project", "project"))
+        followed.begin("lockfile", "설치 전 프로젝트 파일 확인")
+        followed.begin("lockfile")
+        backend = NotingBackend(self.doc, self.full)
+        self.scan(backend, followed, known_malicious=Index())
+        followed.finish()
+        stages = [line.partition(" [")[0] for line in stream.getvalue().splitlines()[1:]]
+        self.assertEqual(stages, [
+            "lockfile 변경 확인 중", "패키지 소스 확보 중", "특징 추출 중", "정적 규칙 검사 중",
+            "정적 규칙 검사 완료", "모델 점수 계산 중", "기지 악성 대조 중", "기지 악성 대조 완료",
+            "판정 중", "판정 완료",
+        ])
+
     def test_no_baseline_skips_the_package_stages(self):
         doc = packument({"1.1.0": "2026-01-03T00:00:00Z"})
         followed = flow.Flow()
@@ -212,6 +228,24 @@ class AnalyzerFlowTests(Fixture):
         followed = flow.Flow()
         self.scan(NotingBackend(self.doc, {"error": "규칙 스캔 오류(X)"}), followed)
         self.assertEqual(states(followed)["rules"], "failed")
+
+    def test_partial_feature_extraction_finishes_with_a_warning(self):
+        backend = NotingBackend(self.doc, self.full)
+        backend.features["_x1_error"] = "synthetic missing context"
+        stream = io.StringIO()
+        followed = flow.Flow(FlowLine(stream, str, "project", "project"))
+        self.scan(backend, followed)
+        stage = followed.view()[2]
+        self.assertEqual(stage["state"], "done")
+        self.assertIn("코드 문맥(X1) 특징 추출 실패", stage["detail"])
+        self.assertRegex(stream.getvalue(), r"특징 추출 결과 [^\n]*코드 문맥\(X1\) 특징 추출 실패")
+
+    def test_partial_rules_report_the_undetermined_count(self):
+        checks = [convert(rule_id, "unknown" if i == 0 else "no_hit") for i, rule_id in enumerate(RULE_IDS)]
+        followed = flow.Flow()
+        self.scan(NotingBackend(self.doc, {"checks": checks, "cacheable": False}), followed)
+        rules = followed.view()[3]
+        self.assertEqual((rules["state"], rules["detail"]), ("failed", f"{len(checks)}개 중 1개 판정 불가"))
 
     def test_the_latest_package_owns_the_package_stages(self):
         self.old["packages"]["node_modules/other"] = lock_entry("other", "1.0.0")
@@ -271,7 +305,7 @@ class CachedFlowTests(CacheFixture):
         self.assertEqual(self.verdict(first), self.verdict(second))
         self.assertEqual(self.verdict(second), self.verdict(self.scan()))  # without a flow
 
-    def test_the_cli_line_is_on_an_interactive_stderr_only(self):
+    def test_stage_lines_on_tty_and_piped_stderr(self):
         args = ["scan", str(self.project), "--base-lock", str(self.base),
                 "--model-dir", "m", "--no-cache"]  # fmt: skip
 
@@ -286,19 +320,56 @@ class CachedFlowTests(CacheFixture):
             return code, re.sub(r"[0-9.]+초", "N초", out.getvalue()), err.getvalue()
 
         plain = cli()
-        self.assertEqual(plain[2], "분석 중 1/1: example@1.1.0\n")  # unchanged off a terminal
         size = os.terminal_size((100, 24))
         with mock.patch("shutil.get_terminal_size", return_value=size):
             code, out, err = cli(err=Terminal())
-        self.assertEqual((code, out), (plain[0], plain[1]))  # stdout is the same report
-        self.assertIn("lockfile 변경 확인 중", err)
-        self.assertIn("[1/1] example 1.0.0 -> 1.1.0 · 패키지 소스 확보 중", err)
+        self.assertEqual((code, out), plain[:2])
+        self.assertEqual(" ".join(err.split()), " ".join(plain[2].split()))
+        self.assertRegex(err, r"패키지 소스 확보 중 \[project#[0-9a-f]{8}\] \[1/1\] example 1.0.0 -> 1.1.0")
         self.assertNotIn("분석 중 1/1", err)
-        self.assertTrue(err.endswith("\r"))  # the line is taken away before the report
+        self.assertRegex(err, r"모델 점수 계산 중 .*\(example@1.1.0\)")
+        self.assertNotIn("\r", err)
+        self.assertEqual(err.count(str(self.project)), 1)
         with mock.patch("shutil.get_terminal_size", return_value=size):
             code, out, err = cli("--format", "json", err=Terminal())
         self.assertEqual(err, "")  # JSON: no progress at all
         self.assertEqual(json.loads(out)["exit_code"], code)
+
+    def test_two_live_scans_identify_their_projects_before_either_returns(self):
+        second = self.root / "second" / self.project.name
+        second.mkdir(parents=True)
+        self.write(second / "package-lock.json", self.new)
+        reached = threading.Barrier(3, timeout=10)
+        resume = threading.Event()
+        original = self.backend.extract
+
+        def extract(*args):
+            bounded.note("extract")
+            reached.wait()
+            if not resume.wait(10):
+                raise AssertionError("the scans were not released")
+            return original(*args)
+
+        self.backend.extract = extract
+        out, err = io.StringIO(), io.StringIO()
+        projects = [self.project, second]
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), ThreadPoolExecutor(2) as pool:
+            runs = [pool.submit(main, ["scan", str(p), "--base-lock", str(self.base),
+                                       "--model-dir", "m", "--no-cache"]) for p in projects]
+            try:
+                reached.wait()
+                self.assertEqual(out.getvalue(), "")
+                tags = set()
+                for p in projects:
+                    match = re.search(re.escape(f"--- 프로젝트: {p} ") + r"(\[project#[0-9a-f]{8}\])", err.getvalue())
+                    self.assertIsNotNone(match)
+                    tags.add(match[1])
+                    self.assertIn(f"특징 추출 중 {match[1]} [1/1] example 1.0.0 -> 1.1.0", err.getvalue())
+                self.assertEqual(len(tags), 2)
+                self.assertNotIn("판정 중", err.getvalue())
+            finally:
+                resume.set()
+            self.assertEqual([run.result() for run in runs], [0, 0])
 
     def test_a_stopped_cli_run_keeps_the_failed_stage_on_its_line(self):
         class Terminal(io.StringIO):
@@ -313,32 +384,45 @@ class CachedFlowTests(CacheFixture):
                 self.assertRaises(KeyboardInterrupt):  # fmt: skip
             main(["scan", str(self.project), "--base-lock", str(self.base),
                   "--model-dir", "m", "--no-cache"])  # fmt: skip
-        self.assertTrue(err.getvalue().endswith("패키지 소스 확보 실패\n"))
+        self.assertTrue(err.getvalue().splitlines()[-1].startswith("패키지 소스 확보 실패 "))
 
 
 class FlowLineTests(unittest.TestCase):
     def test_the_line_names_the_package_pair_and_escapes_it(self):
-        line = FlowLine(io.StringIO(), lambda text: str(text).replace("\x1b", "\\u001b"))
-        followed = flow.Flow()
+        stream = io.StringIO()
+        line = FlowLine(stream, lambda text: str(text).replace("\x1b", "\\u001b"), "project", "project")
+        followed = flow.Flow(line)
         followed.package(1, 2, {"before": {"version": "1.0.0"},
                                 "after": {"name": "evil\x1b[2J", "version": "1.1.0"}})  # fmt: skip
         followed.begin("extract")
-        self.assertEqual(line.text(followed), "[1/2] evil\\u001b[2J 1.0.0 -> 1.1.0 · 특징 추출 중")
-        followed.begin("ml")  # over every change: no package
-        self.assertEqual(line.text(followed), "모델 점수 중")
+        followed.begin("rules")
+        followed.begin("ml", subject="example@1.2.0")
         followed.fail()
-        self.assertEqual(line.text(followed), "모델 점수 실패")
+        self.assertEqual(stream.getvalue().splitlines(), [
+            f"--- project [{line.tag}] ---",
+            f"특징 추출 중 [{line.tag}] [1/2] evil\\u001b[2J 1.0.0 -> 1.1.0",
+            f"정적 규칙 검사 중 [{line.tag}] [1/2] evil\\u001b[2J 1.0.0 -> 1.1.0",
+            f"모델 점수 계산 중 [{line.tag}] (example@1.2.0)", f"모델 점수 계산 실패 [{line.tag}]",
+        ])
 
-    def test_the_line_never_wraps(self):
-        stream = io.StringIO()
-        line = FlowLine(stream, str)
-        followed = flow.Flow()
-        followed.begin("lockfile", None)
-        with mock.patch("shutil.get_terminal_size", return_value=os.terminal_size((10, 24))):
-            line(followed)
-        self.assertEqual(stream.getvalue(), "\rlockfile ")  # 9 columns
-        line.close()
-        self.assertEqual(stream.getvalue()[-11:], "\r" + " " * 9 + "\r")
+    def test_narrow_terminal_puts_stage_first_and_full_long_path_only_in_heading(self):
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        stream = Terminal()
+        name = "가나다라마바사아자차카타파하" * 3
+        subject = f"프로젝트: C:\\long parent directory\\{name}"
+        followed = flow.Flow(FlowLine(stream, str, subject, name))
+        with mock.patch("shutil.get_terminal_size", return_value=os.terminal_size((32, 20))):
+            followed.begin("lockfile")
+            followed.mark("known", "skipped", "색인 없음")
+        heading, *lines = stream.getvalue().splitlines()
+        self.assertIn(subject, heading)
+        self.assertTrue(lines[0].startswith("lockfile 변경 확인 중"))
+        self.assertIn("기지 악성 대조 건너뜀", lines)
+        self.assertNotIn(subject, "\n".join(lines))
+        self.assertTrue(all(_width(line) < 32 for line in lines), lines)
 
 
 class ChildNoteTests(Fixture):

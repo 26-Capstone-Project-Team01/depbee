@@ -41,7 +41,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .. import config
-from ..contracts import GuardError, parse_json
+from ..contracts import GuardError, error_message, parse_json
 from . import DEFAULT_PORT
 
 HOST = "127.0.0.1"  # the only address ever contacted, whatever a state file says
@@ -78,8 +78,7 @@ def _folder() -> Path:
         return config.user_dir()
     except RuntimeError as exc:
         raise GuardError(
-            "No home folder for the depbee settings folder; set DEPBEE_CONFIG_DIR to the "
-            "absolute path of a folder of yours"
+            "depbee 설정을 저장할 홈 폴더가 없습니다. DEPBEE_CONFIG_DIR에 본인 소유 폴더의 절대 경로를 지정하세요."
         ) from exc
 
 
@@ -268,7 +267,7 @@ def _child(job: dict) -> None:
                  for key in ("model_dir", "cache_dir", "known_malicious_dir")})  # fmt: skip
     except (GuardError, OSError, ValueError) as exc:
         # The last line of the log, as the CLI's stderr: start() reports it (_failure).
-        error = {"status": "error", "exit_code": 2, "error": str(exc)}
+        error = {"status": "error", "exit_code": 2, "error": error_message(exc)}
         print(json.dumps(error, ensure_ascii=True), file=sys.stderr, flush=True)
         raise SystemExit(2) from None
     finally:
@@ -285,7 +284,7 @@ def _failure(folder: Path, code: int, since: float) -> str:
             last = stream.read().decode("utf-8", "replace").strip().splitlines()[-1]
         return str(json.loads(last)["error"])
     except (OSError, ValueError, LookupError, TypeError):
-        return f"its process ended with exit code {code} (log: {folder / LOG})"
+        return f"프로세스가 종료 코드 {code}로 끝났습니다. 로그: {folder / LOG}"
 
 
 def start(
@@ -310,7 +309,7 @@ def start(
     try:
         config.make_dir(folder)
     except OSError as exc:
-        raise GuardError(f"The depbee settings folder cannot be created: {folder}") from exc
+        raise GuardError(f"depbee 설정 폴더를 만들 수 없습니다: {folder}") from exc
     token = secrets.token_urlsafe(32)
 
     def absolute(value: Path | None) -> str | None:
@@ -351,18 +350,16 @@ def start(
             code = process.poll()
             if code not in (None, ALREADY):  # ALREADY: wait for the instance that has the lock
                 raise GuardError(
-                    f"The background dashboard did not start: {_failure(folder, code, created)}"
+                    f"백그라운드 대시보드를 시작하지 못했습니다: {_failure(folder, code, created)}"
                 )
             time.sleep(0.1)
         if process.poll() == ALREADY:
             raise GuardError(
-                "Another background dashboard keeps the lock but has not answered within "
-                f"{START_SECONDS} s (it is starting, or finishing work before it ends); check "
-                "depbee dashboard --status"
+                f"다른 백그라운드 대시보드가 시작 또는 종료 중이며 {START_SECONDS}초 동안 응답하지 않았습니다. "
+                "depbee dashboard --status로 확인하세요."
             )
         raise GuardError(
-            f"The background dashboard was not ready within {START_SECONDS} s and was not "
-            f"left running (log: {folder / LOG})"
+            f"백그라운드 대시보드가 {START_SECONDS}초 동안 준비되지 않아 종료했습니다. 로그: {folder / LOG}"
         )
     finally:
         # Unless the child is the instance returned, it must not stay: one still waiting for the
@@ -406,9 +403,8 @@ def stop() -> bool:
         if status()[0] == "stopped":
             return False
         raise GuardError(
-            "A background dashboard is alive but did not take the stop request (it is starting, "
-            "or finishing work before it ends); try again shortly. depbee never ends it by "
-            "process ID"
+            "백그라운드 대시보드가 시작 또는 종료 중이라 종료 요청에 응답하지 않았습니다. "
+            "잠시 뒤 다시 시도하세요. 프로세스 ID로 강제 종료하지 않았습니다."
         )
     deadline = time.monotonic() + STOP_SECONDS
     while _alive(folder):
@@ -417,9 +413,8 @@ def stop() -> bool:
             return True  # the lock is a newer instance's now
         if time.monotonic() > deadline:
             raise GuardError(
-                f"The background dashboard took the stop request but has not ended within "
-                f"{STOP_SECONDS} s: it finishes a running check or apply first. Its address no "
-                "longer opens; check again with depbee dashboard --status"
+                f"백그라운드 대시보드가 종료 요청을 받은 뒤 {STOP_SECONDS}초가 지났습니다. "
+                "진행 중인 검사나 반영을 마치면 종료합니다. depbee dashboard --status로 다시 확인하세요."
             )
         time.sleep(0.1)
     _sweep(folder)
