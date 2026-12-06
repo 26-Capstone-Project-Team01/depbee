@@ -744,6 +744,21 @@ def get_inventory(inventory_id: int) -> dict | None:
     return found[0] if found else None
 
 
+_INSTALLED_KNOWN_ID = """CASE WHEN kind = 'update_preview' AND json_valid(preview)
+    THEN CASE WHEN json_type(preview, '$.installed_known_id') = 'integer'
+              THEN json_extract(preview, '$.installed_known_id') END END"""
+
+
+def inventory_run_id(project_id: int, inventory_id: int) -> int | None:
+    """Return the preview that saved this project's pre-update inventory."""
+    rows = _read(
+        f"SELECT id FROM runs WHERE project_id = ? AND {_INSTALLED_KNOWN_ID} = ? "
+        "ORDER BY id LIMIT 1",
+        (project_id, inventory_id),
+    )
+    return rows[0]["id"] if rows else None
+
+
 def _read(query: str, parameters: tuple = (), since: int = 1) -> list[sqlite3.Row]:
     """Rows of a read-only query; none if there is no database (it is not created) or it is
     older than version since (a version 1 file has no applies table and is not upgraded here).
@@ -811,10 +826,7 @@ def list_runs(
     if with_peak:
         columns += f""", (SELECT MAX(item.score) FROM results AS item
                           WHERE item.run_id = runs.id AND {VALID_SCORE}) AS peak_score,
-                    CASE WHEN kind = 'update_preview' AND json_valid(preview)
-                         THEN CASE WHEN json_type(preview, '$.installed_known_id') = 'integer'
-                                   THEN json_extract(preview, '$.installed_known_id') END
-                    END AS installed_known_id"""
+                    {_INSTALLED_KNOWN_ID} AS installed_known_id"""
     query = f"SELECT {columns} FROM runs WHERE project_id = ?"
     parameters: tuple = (project_id,)
     if kind is not None:

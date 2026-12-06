@@ -6,6 +6,8 @@
 {% block main %}
 {% with here = title ~ (" #" ~ inventory_id if inventory_id is not none else "") %}{% include "trail.html" %}{% endwith %}
 <h1>{{ title }}{% if inventory_id is not none %} #{{ inventory_id }}{% endif %}{% if checked_at %}, {{ checked_at|when }}{% endif %}</h1>
+{% if origin_run_id %}<p><a class="action" href="/runs/{{ origin_run_id }}">업데이트 검사 실행 #{{ origin_run_id }} 보기</a></p>
+{% elif project is not none %}<p><a class="action" href="/projects/{{ project.id }}/history">이 프로젝트의 기록 보기</a></p>{% endif %}
 {% if not counts %}<p class="warning">확인 당시 lockfile과 기지 악성 색인을 대조하지 못했습니다.</p>
 {% else %}
 <div class="summary">
@@ -64,5 +66,4 @@
 </section>
 {% endif %}
 {% endif %}
-{% if project is not none %}<p><a class="action" href="/projects/{{ project.id }}/history">이 프로젝트의 기록 보기</a></p>{% endif %}
 {% endblock %}

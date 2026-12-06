@@ -320,15 +320,12 @@ body.start { display: grid; grid-template-columns: minmax(0, 1fr); place-items: 
 .tabs { flex: 1 1 15rem; min-width: 0; }
 .tabs ul { display: flex; gap: .25rem; max-width: none; margin: 0; padding: 0; list-style: none; }
 .tabs li { min-width: 0; }
-/* A project on one line: its mark, its name cut short with an ellipsis, and on the right its
-   state in words and the risk and hold counts of its newest run, in the rail's verdict colours.
-   Short of room, the words go under the name rather than cut it to a letter. The tab holds its
-   hidden state words (position: relative), so that they stay inside the bar that scrolls
-   sideways and never widen the page. Scrolled to for the focus, it brings room for its ring. */
+/* The name and mark share the first row. The status aligns to the right on the second row. */
 .tab { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .5rem; min-height: 2.75rem; padding: .3rem .7rem; scroll-margin: .5rem; }
 .tab .cell { flex: none; }
-.tab-name { flex: 1 1 5rem; min-width: 0; overflow: hidden; font-size: .9375rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
-.tab-count { display: flex; gap: .4rem; margin-left: auto; font-size: .8125rem; font-weight: 700; white-space: nowrap; }
+.tabs .tab { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+.tab-name { min-width: 0; overflow: hidden; font-size: .9375rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.tab-count { grid-column: 1 / -1; justify-self: end; display: flex; flex-wrap: wrap; justify-content: end; gap: 0 .4rem; font-size: .8125rem; font-weight: 700; }
 .tab-count .n-risk, .tab-count .n-gone { color: var(--rail-risk); }
 .tab-count .n-hold { color: var(--rail-hold); }
 .tab-count .n-pass { color: var(--rail-pass); }
@@ -678,10 +675,8 @@ ul.detectors { margin: .3rem 0 0; padding: 0; color: var(--muted); font-size: .8
   .rail-foot { order: 0; }
   .tabs { flex-basis: 100%; }
   .tabs ul { margin: -.375rem; padding: .375rem; overflow-x: auto; scroll-padding-inline: .5rem; }
-  /* A project is one line here, its name cut at 10rem: a line that may wrap is only as wide as
-     its widest part, which would put every count under its name. */
+  /* Keep individual project links together in the horizontal rail. */
   .tabs li { display: flex; align-items: center; flex: none; }
-  .tab { flex-wrap: nowrap; }
   .tab-name { max-width: 10rem; }
 }
 @media (scripting: none) and (min-width: 46rem) and (max-width: 79.99rem) {

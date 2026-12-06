@@ -4,7 +4,7 @@
   {% if installed.cell == "risk" %}<p class="note">{{ snapshot_note }}</p>{% endif %}
   {% if installed.counts %}
   <p>설치 위치 {{ installed.counts.locations }}개 중 {{ installed.counts.checked }}개를 대조했습니다.</p>
-  {% else %}<p>현재 lockfile과 기지 악성 색인을 대조하지 못했습니다.</p>{% endif %}
+  {% else %}<p>검사 당시 lockfile과 기지 악성 색인을 대조하지 못했습니다.</p>{% endif %}
   {% if installed.hits %}
   <ul>{% for hit in installed.hits[:8] %}<li><code>{{ hit.name }}@{{ hit.version }}</code> · {{ hit.location }}</li>{% endfor %}</ul>
   {% if installed.hits|length > 8 %}<p>외 {{ installed.hits|length - 8 }}개 위치</p>{% endif %}
