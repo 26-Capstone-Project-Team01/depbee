@@ -443,6 +443,38 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
         self.assertIn("설치까지", summary(run))
         self.assertIn("반영 기록 없음", summary(second))
 
+    def test_candidate_summary_keeps_the_only_incoming_version_beside_removals(self):
+        history.register_project(self.project)
+        self.old["packages"]["node_modules/gone"] = reg("gone")
+        self.save_locks()
+        report = self.scan_with(0.1, known_malicious=KnownList())
+        run = history.record("update_preview", self.project, report, test_dashboard.PREVIEW)
+        card = self.page(f"/runs/{run}").split("<dt>업데이트 후보 검사</dt>")[1].split("</dd>")[0]
+        self.assertIn("통과", card)
+        self.assertIn("example@1.1.0", card)
+        self.assertIn("삭제 1건", card)
+        self.assertNotIn("gone@", card)
+
+    def test_apply_summary_reports_replaced_lockfile_when_install_fails(self):
+        history.register_project(self.project)
+        self.save_locks()
+        report = self.scan_with(0.1, known_malicious=KnownList())
+        applied = {**apply_document(), "outcome": "failed", "reason": "install_failed",
+                   "confirmation_required": []}
+        for files, code, expected in (
+            ([], None, "실패"),
+            ([{**applied["files"][0], "path": "package.json"}], 1, "실패"),
+            (applied["files"], 1, "lockfile 반영됨 · 설치 실패"),
+            (applied["files"], None, "lockfile 반영됨 · 설치 실패"),
+            (applied["files"], 0, "lockfile 교체 후 처리 실패"),
+        ):
+            with self.subTest(files=bool(files), code=code):
+                run = history.record("update_preview", self.project, report, test_dashboard.PREVIEW)
+                history.record_apply(run, test_dashboard.PREVIEW,
+                                     {**applied, "files": files, "npm_ci_exit_code": code})
+                card = self.page(f"/runs/{run}").split("<dt>이 실행의 반영 상태</dt>")[1].split("</dd>")[0]
+                self.assertIn(f"<strong>{expected}</strong>", card)
+
     def test_a_match_stands_until_a_check_settles_it(self):
         """A recheck that could not look the matched location up (nothing to look up, some
         locations unchecked, a failed lookup) never brings back an older pass; a full miss and

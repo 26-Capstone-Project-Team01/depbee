@@ -3840,7 +3840,7 @@ class ApplyScreenTests(ScreenFixture):
             (applied_document("failed", "install_failed", mode="install",
                               error="npm ci failed with exit code 1", npm_version="11.6.1",
                               npm_ci_exit_code=1),
-             ["업데이트 반영: 실패", "이유: npm ci 실패", "오류: npm ci failed with exit code 1",
+             ["업데이트 반영: lockfile 반영됨 · 설치 실패", "이유: npm ci 실패", "오류: npm ci failed with exit code 1",
               f"원본 백업: {BACKUP}", "npm 11.6.1, npm ci 종료 코드 1"]),
         ]  # fmt: skip
         for document, lines in cases:

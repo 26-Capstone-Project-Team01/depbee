@@ -9,7 +9,10 @@
 <div class="report-signal {{ installed.cell if installed else 'none' }}"><dt>검사 당시 lockfile</dt><dd><strong>{{ installed.label if installed else "대조 기록 없음" }}</strong>
 {% if installed and installed.hits %}<small>{{ installed.hits[0].name }}@{{ installed.hits[0].version }}{% if installed.hits|length > 1 %} 외 {{ installed.hits|length - 1 }}개 위치{% endif %}</small>{% endif %}</dd></div>
 <div class="report-signal {{ overall_cell }}"><dt>업데이트 후보 검사</dt><dd><strong>{{ overall_label }}</strong>
-{% if results|length == 1 and results[0].after %}<small>{{ results[0].package }}@{{ results[0].after }}</small>{% elif results %}<small>바뀐 의존성 {{ counts.all }}건 · 삭제 {{ counts.removed }}건</small>{% endif %}</dd></div>
+{% set incoming = results|rejectattr("status", "equalto", "removed")|list %}
+{% if incoming|length == 1 and incoming[0].after %}
+<small>{{ incoming[0].package }}@{{ incoming[0].after }}{% if counts.removed %} · 삭제 {{ counts.removed }}건{% endif %}</small>
+{% elif results %}<small>바뀐 의존성 {{ counts.all }}건 · 삭제 {{ counts.removed }}건</small>{% endif %}</dd></div>
 <div class="report-signal"><dt>이 실행의 반영 상태</dt><dd><strong>{{ apply.outcome if apply else "반영 기록 없음" }}</strong>{% if apply %}<small>요청 범위 · {{ apply.mode }}</small>{% endif %}</dd></div>
 </dl>
 {% endif %}

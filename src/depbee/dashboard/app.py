@@ -2342,8 +2342,15 @@ def _apply_view(
 ) -> dict:
     """An apply document as cli._apply_lines shows it, with the dashboard's wording. threshold:
     the threshold of the report it was decided from."""
+    outcome = _text_label(OUTCOME_LABELS, applied["outcome"])
+    if applied["outcome"] == "failed" and any(
+        changed["path"] == "package-lock.json" for changed in applied["files"]
+    ):
+        outcome = "lockfile 교체 후 처리 실패"
+        if applied["reason"] == "install_failed" and applied["npm_ci_exit_code"] != 0:
+            outcome = "lockfile 반영됨 · 설치 실패"
     return {
-        "outcome": _text_label(OUTCOME_LABELS, applied["outcome"]),
+        "outcome": outcome,
         "mode": _text_label(MODE_LABELS, applied.get("mode")),
         "backup": applied["backup"],
         "lines": _apply_lines(
