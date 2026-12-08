@@ -405,6 +405,16 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
 
         journal = test_dashboard.main_of(self.page(f"/projects/{project_id}/history"))
         card = journal.split(f'class="journal-card" href="/runs/{run}"', 1)[1].split("</a>")[0]
+        link = next(attrs for tag, attrs in test_dashboard.Elements(journal).found
+                    if tag == "a" and attrs.get("href") == f"/runs/{run}" and attrs.get("class") == "journal-card")
+        title = link["aria-labelledby"]
+        candidate, snapshot = link["aria-describedby"].split()
+        self.assertEqual(len({title, candidate, snapshot}), 3)
+        for ref in (title, candidate, snapshot):
+            self.assertEqual(journal.count(f'id="{ref}"'), 1)
+        self.assertIn(f'<strong id="{title}">#{run} ', card)
+        self.assertIn(f'id="{candidate}">새로 들어오는 버전 ', card)
+        self.assertIn(f'id="{snapshot}">업데이트 전 lockfile (검사 당시) ', card)
         for label in ("새로 들어오는 버전", "통과", "업데이트 전 lockfile", "기지 악성 일치 있음",
                       "검사 당시"):
             self.assertIn(label, card)

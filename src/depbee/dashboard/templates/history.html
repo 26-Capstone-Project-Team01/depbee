@@ -12,10 +12,10 @@
 <h3 class="journal-date">{{ day }}</h3>
 <ol class="journal-day">
 {% for run in entries %}
-<li><a class="journal-card" href="/runs/{{ run.id }}" aria-labelledby="run-title-{{ run.id }}">
+<li><a class="journal-card" href="/runs/{{ run.id }}" aria-labelledby="run-title-{{ run.id }}" aria-describedby="run-verdict-{{ run.id }}{% if run.installed %} run-snapshot-{{ run.id }}{% endif %}">
 <div class="journal-heading"><strong id="run-title-{{ run.id }}">#{{ run.id }} {{ run.kind }}</strong>
-<span>{% if run.preview %}새로 들어오는 버전 {% endif %}<span class="verdict {{ run.cell }}"><span class="cell {{ run.cell }}" aria-hidden="true"></span>{{ run.status }}</span></span>
-{% if run.installed %}<span>업데이트 전 lockfile (검사 당시) <span class="verdict {{ run.installed.cell }}"><span class="cell {{ run.installed.cell }}" aria-hidden="true"></span>{{ run.installed.label }}</span></span>{% endif %}</div>
+<span id="run-verdict-{{ run.id }}">{% if run.preview %}새로 들어오는 버전 {% endif %}<span class="verdict {{ run.cell }}"><span class="cell {{ run.cell }}" aria-hidden="true"></span>{{ run.status }}</span></span>
+{% if run.installed %}<span id="run-snapshot-{{ run.id }}">업데이트 전 lockfile (검사 당시) <span class="verdict {{ run.installed.cell }}"><span class="cell {{ run.installed.cell }}" aria-hidden="true"></span>{{ run.installed.label }}</span></span>{% endif %}</div>
 {# Only the recent runs have their threshold loaded. Keep older peaks exact. #}
 <div class="journal-data"><span>{{ run.time }}</span> <span>{% if run.peak_score is not none %}최고 점수 <span class="score">{{ run.peak_score|score(run.score_details.threshold) if run.score_details else (run.peak_score or 0)|plain }}</span>{% else %}점수 없음{% endif %}</span></div>
 {% if run.risk %}<p class="journal-risk"><strong>{{ run.risk }}</strong></p>{% endif %}

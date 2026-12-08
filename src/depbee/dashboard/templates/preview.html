@@ -39,7 +39,7 @@
 <div><dt>ML 위험 점수</dt><dd>{% if single.score is not none %}<b class="score">{{ single.score }}</b>{% elif single.status == "removed" %}해당 없음(삭제){% else %}점수 없음(0점이 아님){% endif %}{% if threshold is not none and single.status != "removed" %} <span class="note">판정 기준 약 {{ "%.3g"|format(threshold) }}<span class="visually-hidden">, 정확한 값은 아래 검사 결과의 판정 기준 점수</span></span>{% endif %}</dd></div>
 </dl>
 {% endif %}
-<p class="note">프로젝트 파일은 아직 그대로입니다.{% if package_json_changed %} 미리보기에서 package.json도 변경됐습니다.{% endif %}</p>
+<p class="note">이 검사는 프로젝트 파일을 바꾸지 않았습니다.{% if package_json_changed %} 반영에 성공하면 package.json도 바뀝니다.{% endif %}</p>
 {% if changed %}<a class="action" href="#apply">{{ "거부 항목 보기" if blocked else "반영 단계로 이동" }}</a>{% endif %}
 </section>
 {% include "installed_known.html" %}

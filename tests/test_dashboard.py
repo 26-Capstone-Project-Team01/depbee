@@ -473,6 +473,11 @@ class PageTests(DashboardFixture):
         self.assertEqual([int(i) for i in re.findall(r'href="/runs/(\d+)"', journal)], ids[::-1])
         entries = re.findall(r'<li><a class="journal-card".*?</a></li>', journal, re.S)
         self.assertEqual(len(entries), len(ids))
+        for entry in entries:
+            link = next(attrs for tag, attrs in Elements(entry).found if tag == "a")
+            (verdict,) = link["aria-describedby"].split()
+            self.assertEqual(journal.count(f'id="{verdict}"'), 1)
+            self.assertIn(f'id="{verdict}"><span class="verdict ', entry)
         self.assertNotIn("판정 기준 점수", journal)
         self.assertIn("점수 없음", entries[-1])
         self.assertIn("점수 없음", entries[-2])
@@ -2631,7 +2636,8 @@ class CheckFlowTests(ScreenFixture):
 
     def lists(self, html):
         """(the heading, the names) of each list of names on a confirmation."""
-        found = re.findall(r'<h2>([^<]*)</h2>\s*<ul class="target-list[^>]*>(.*?)</ul>', html, re.S)
+        found = re.findall(r'<h2(?: id="[^"]+")?>([^<]*)</h2>\s*'
+                           r'<ul class="target-list[^>]*>(.*?)</ul>', html, re.S)
         return [(title, re.findall(r"<li>([^<]*)</li>", names)) for title, names in found]
 
     def words(self, html):
@@ -2695,6 +2701,13 @@ class CheckFlowTests(ScreenFixture):
             ("대상에서 뺀 이름: 피어 의존성으로만 선언됨 1개", ["peer"]),
             ("대상에서 뺀 입력: 패키지 이름이 아님 2개", ["lodash@4", "../x"]),
         ])  # fmt: skip
+        excluded = re.findall(r'(<h2[^>]*>[^<]+</h2>)\s*(<ul class="target-list left-out"[^>]*>)', html)
+        self.assertEqual(len(excluded), 3)
+        for heading, listing in excluded:
+            label = Elements(listing).found[0][1]["aria-labelledby"]
+            self.assertIn(f'id="{label}"', heading)
+            self.assertEqual(html.count(f'id="{label}"'), 1)
+            self.assertIn('tabindex="0"', listing)
         self.assertIn("<code>npm update example other</code>", html)
         self.assertIn("프로젝트 파일은 바꾸지 않습니다.", html)
         self.assertIn("반영은 결과 화면에서 선택합니다.", html)
@@ -3203,8 +3216,8 @@ class PreviewOpensTests(ScreenFixture):
         self.returns("example")
         preview_id = self.preview_id()
         html = self.page(f"/previews/{preview_id}")
-        # What is still untouched, and the way down to where it is applied.
-        self.assertIn("프로젝트 파일은 아직 그대로입니다.", html)
+        self.assertIn("이 검사는 프로젝트 파일을 바꾸지 않았습니다.", html)
+        self.assertNotIn("반영에 성공하면 package.json도 바뀝니다.", html)
         self.assertIn('<a class="action" href="#apply">반영 단계로 이동</a>', html)
         self.assertLess(html.index('<div class="summary">'), html.index('id="apply"'))
         gate = html.split('id="apply"', 1)[1]
@@ -3674,6 +3687,7 @@ class GateDisplayTests(ScreenFixture):
         with mock.patch.dict(PREVIEW, package_json_changed=True):
             preview_id = self.preview_id()
         html = self.page(f"/previews/{preview_id}")
+        self.assertIn("반영에 성공하면 package.json도 바뀝니다.", html)
         self.assertIn('value="lockfile" checked', html)
         self.assertIn('id="effect-lockfile">package-lock.json과 package.json을 반영하고 node_modules는 그대로', html)
         response = self.apply(preview_id, mode="install", confirm=False)
@@ -4053,7 +4067,7 @@ class EndToEndTests(ApplyFixture):
     def test_from_the_packages_view_to_an_applied_lockfile(self):
         page = self.preview()  # the head's button for everything, on the packages view
         self.assert_unchanged()  # the preview changed nothing
-        self.assertIn("프로젝트 파일은 아직 그대로입니다.", page)
+        self.assertIn("이 검사는 프로젝트 파일을 바꾸지 않았습니다.", page)
         self.assertIn("확인이 필요한 항목 1개", page)  # FakePredictor flags it
         self.look(self.views)  # the views list the candidate: still nothing written
         self.look(f"{self.views}/updates")
@@ -4242,6 +4256,10 @@ class EndToEndTests(ApplyFixture):
         page = self.preview()
         edited = self.original["package-lock.json"] + b"\n"  # the user's own edit, meanwhile
         (self.upd / "package-lock.json").write_bytes(edited)
+        action, _ = self.form(page, 'method="post" action="[^"]+/apply')
+        page = self.look(action.partition("/apply")[0])
+        self.assertIn("이 검사는 프로젝트 파일을 바꾸지 않았습니다.", page)
+        self.assertNotIn("프로젝트 파일은 아직 그대로입니다.", page)
         # The views say so before anything is sent.
         self.assertIn("반영을 시도하면 거부됩니다. 업데이트 검사를 다시 실행하세요.",
                       self.look(f"{self.views}/updates"))  # fmt: skip

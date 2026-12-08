@@ -39,20 +39,20 @@
 <p class="error">입력한 이름 가운데 npm에 넘길 수 있는 대상이 없어 검사를 시작할 수 없습니다.</p>
 {% endif %}
 {% if absent %}
-<h2>대상에서 뺀 이름: package.json에 선언되지 않음 {{ absent|length }}개</h2>
-<ul class="target-list left-out" tabindex="0">
+<h2 id="excluded-absent">대상에서 뺀 이름: package.json에 선언되지 않음 {{ absent|length }}개</h2>
+<ul class="target-list left-out" tabindex="0" aria-labelledby="excluded-absent">
 {% for name in absent %}<li>{{ name }}</li>
 {% endfor %}</ul>
 {% endif %}
 {% if unnameable %}
-<h2>대상에서 뺀 이름: 피어 의존성으로만 선언됨 {{ unnameable|length }}개</h2>
-<ul class="target-list left-out" tabindex="0">
+<h2 id="excluded-peer">대상에서 뺀 이름: 피어 의존성으로만 선언됨 {{ unnameable|length }}개</h2>
+<ul class="target-list left-out" tabindex="0" aria-labelledby="excluded-peer">
 {% for name in unnameable %}<li>{{ name }}</li>
 {% endfor %}</ul>
 {% endif %}
 {% if invalid %}
-<h2>대상에서 뺀 입력: 패키지 이름이 아님 {{ invalid|length }}개</h2>
-<ul class="target-list left-out" tabindex="0">
+<h2 id="excluded-invalid">대상에서 뺀 입력: 패키지 이름이 아님 {{ invalid|length }}개</h2>
+<ul class="target-list left-out" tabindex="0" aria-labelledby="excluded-invalid">
 {% for name in invalid %}<li>{{ name }}</li>
 {% endfor %}</ul>
 {% endif %}
