@@ -58,6 +58,21 @@ class ScopeNoteTests(ScreenFixture):
         (line,) = (line for line in html.splitlines() if LEAD in line)
         self.assertNotIn("HEAD", line)
 
+    def test_a_removal_only_preview_offers_the_gate_without_a_pass_verdict(self):
+        for removed in (("gone",), ("gone", "other")):
+            with self.subTest(removed=removed):
+                self.report = self.scanned(removed=removed)
+                html = self.page(f"/previews/{self.preview_id()}")
+                self.assertIn('class="answer none"', html)
+                self.assertIn("lockfile에서 삭제되는 항목만 있습니다.", html)
+                self.assert_note(html, REMOVALS)
+                self.assertNotIn('class="band-counts"', html)
+                self.assert_form(html, True)
+                self.assertNotIn('name="confirm"', html)
+                for index, row in enumerate(self.report["results"]):
+                    self.assertIn(f'<a href="#r{index}">{row["package"]}</a>', html)
+                    self.assertIn(f'id="r{index}"', html)
+
     def test_one_version_checked_alone_has_no_note(self):
         # A depbee check report has no lockfile, so no changed dependency to speak of. Its one
         # result is never a removal; an empty stored one is what would reach the lockfile wording.

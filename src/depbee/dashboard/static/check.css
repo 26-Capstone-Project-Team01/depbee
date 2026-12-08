@@ -8,11 +8,6 @@
 .confirm-check { max-width: 46rem; padding: 1.1rem 1.25rem 1.2rem; border: 2px solid var(--ink); border-radius: 8px; background: var(--sheet); }
 .confirm-check h1 { margin: 0 0 .35rem; font-size: 1.3125rem; }
 .confirm-check h2 { margin: 1.1rem 0 .4rem; font-size: 1rem; }
-.confirm-sequence { max-width: none; margin: 1rem 0; padding-left: 2.2rem; list-style-type: decimal-leading-zero; }
-.confirm-sequence > li { padding: .7rem 0 .7rem .45rem; border-top: 1px solid var(--line); }
-.confirm-sequence > li::marker { color: var(--muted); font: 700 .9375rem var(--mono); }
-.confirm-sequence > li > h2:first-child { margin-top: 0; }
-.confirm-sequence > li > :last-child { margin-bottom: 0; }
 .confirm-project { margin: 0; }
 .confirm-project .path { margin-left: .4rem; color: var(--muted); font-size: .875rem; overflow-wrap: anywhere; }
 /* The names as npm is handed them. Many of them scroll inside the list, which the keyboard
@@ -21,11 +16,8 @@
 .target-list li { padding: .1rem .55rem; border: 1px solid var(--line-2); border-radius: 4px; background: var(--sheet); font-weight: 600; font-size: .9375rem; overflow-wrap: anywhere; }
 /* Left out of the check: the heading above says so and why; the dashed edge only repeats it. */
 .target-list.left-out li { border-style: dashed; background: transparent; color: var(--muted); }
-.confirm-facts { max-width: none; margin: 0; padding-left: 1.15rem; font-size: .9375rem; }
-.confirm-facts li + li { margin-top: .3rem; }
 .confirm-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-top: 1.1rem; }
 .confirm-actions form { margin: 0; }
-.confirm-check > .note:last-child { margin-bottom: 0; }
 
 /* The same sheet in the script's dialog, over the page the check was asked from. */
 dialog.confirm-modal { width: min(46rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 1.5rem); padding: 0; overflow: auto; border: 0; border-radius: 10px; background: transparent; color: var(--ink); box-shadow: var(--shadow-pop); }
@@ -88,10 +80,6 @@ dialog.confirm-modal .confirm-check { max-width: none; }
 /* The big count is hidden from screen readers already; its words (.check-done) stay. */
 .check-progress.compact .check-count { display: none; }
 .check-progress.compact .check-done { color: var(--ink); font-weight: 700; }
-.check-steps { max-width: 46rem; margin: 0 0 1rem; padding-left: 1.5rem; color: var(--muted); }
-.check-steps li + li { margin-top: .3rem; }
-.check-steps li[aria-current] { color: var(--ink); }
-.check-steps li[aria-current]::marker { font-weight: 800; }
 
 /* A finished check: what was asked for next to what the new lockfile changes. */
 .scope { max-width: 46rem; margin: 1rem 0; padding: .9rem 1.1rem 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--sheet); box-shadow: var(--shadow); }
@@ -102,9 +90,14 @@ dialog.confirm-modal .confirm-check { max-width: none; }
 .scope details > summary { min-height: 2.75rem; display: flex; align-items: center; font-weight: 700; cursor: pointer; }
 .scope .row-tags { margin-left: 0; margin-right: .4rem; }
 
-/* Conditions precede the choice of how to apply. */
-.gate-conditions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .75rem; margin: 1rem 0; }
-.gate-conditions > div { padding: .75rem; border: 1px solid var(--line); border-radius: 6px; }
-.gate-conditions dt { font-weight: 750; }
-.gate-conditions dd { margin: .3rem 0 0; }
+/* Native selection drives the visible side effects, including with scripting disabled. */
+.mode-choice { padding: .4rem .65rem; }
+.mode-choice + .mode-choice { border-top: 1px solid var(--line); }
+.mode-choice label { display: inline-flex; align-items: center; min-height: 2.75rem; cursor: pointer; }
+.mode-effect { margin: 0 0 .55rem; padding-left: 1.5rem; }
+.mode-choice input:not(:checked) ~ .mode-effect { display: none; }
+
+.preview-page #main > :is(.answer, .flow, .scope, .summary, .gate, .report-ledger) { max-width: none; margin-block: 1rem; }
+.apply-lines { display: grid; gap: .55rem; max-width: 58rem; padding-left: 1.25rem; overflow-wrap: anywhere; }
+.apply-lines ul { margin-block: .3rem 0; }
 .apply-backup { max-width: none; padding: .8rem 1rem; border: 1px solid var(--line); border-radius: 6px; background: var(--sheet); font-family: var(--mono); overflow-wrap: anywhere; }

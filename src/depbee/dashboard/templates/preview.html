@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}업데이트 검사 결과 - depbee{% endblock %}
+{% block shell %} class="preview-page"{% endblock %}
 {% block main %}
 {% with here = "업데이트 검사 결과" %}{% include "trail.html" %}{% endwith %}
 {# The heading is what changes: the one package and its two versions, or how many change; the
@@ -11,94 +12,63 @@
 {% else %}
 <h1>업데이트 검사 결과: 바뀌는 항목 {{ results|length }}개</h1>
 {% endif %}
-<p class="subject-when">업데이트 검사 결과 · 끝난 시각 {{ created_at|when }}</p>
+<p class="subject-when">검사 완료 {{ created_at|when }}{% if run_id is not none %} · <a href="/runs/{{ run_id }}">실행 #{{ run_id }}</a>{% endif %}</p>
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 {# Quick read first: the question this page answers, the update gate's answer for the whole
    preview (blocked, nothing changed, to confirm, else free: the order the apply form below
-   decides in), why in one line, and each change by name, old -> new, with its own answer
-   (app._decision). The mark repeats the words. #}
+   decides in),   with its reason. #}
 {% set hero = ("risk", "반영 거부", "기지 악성 기록과 일치한 버전이 있어 확인으로도 반영할 수 없습니다.") if blocked
    else ("none", "반영할 것 없음", "lockfile에서 바뀌는 항목이 없습니다.") if not changed
    else ("hold", "확인 필요", "근거를 검토하고 확인란을 선택해야 반영할 수 있는 항목이 " ~ required|length ~ "개 있습니다.") if required
-   else ("pass", "추가 확인 없음", "변경 항목 중 사용자 확인이 필요한 항목은 없습니다. 검사 결과일 뿐 안전 보증이 아닙니다.") %}
+   else ("none", "추가 확인 없음", "lockfile에서 삭제되는 항목만 있습니다.") if counts.all == counts.removed
+   else ("pass", "추가 확인 없음", "변경 항목 중 사용자 확인이 필요한 항목은 없습니다.") %}
 <section class="answer {{ hero[0] }}" aria-labelledby="answer-title">
 <h2 id="answer-title">변경 항목 반영 판정</h2>
 <p class="answer-a"><span class="cell {{ hero[0] }}" aria-hidden="true"></span><strong>{{ hero[1] }}</strong></p>
-<p class="answer-why">이유: {{ single.decision.why if single is not none else hero[2] }}</p>
+<p class="answer-why">이유: {{ single.decision.why if single is not none and single.status != "removed" else hero[2] }}</p>
 {% if changed and not blocked %}
 {% if installed and installed.hits %}<p class="warning">업데이트 전 lockfile에서 기지 악성 버전이 확인됐습니다. 새 lockfile에 일치 버전이 남으면 설치가 거부됩니다.</p>
 {% elif installed and installed.cell == "hold" %}<p class="warning">업데이트 전 lockfile의 기지 악성 대조를 마치지 못했습니다.</p>{% endif %}
-<p>lockfile만 반영하면 패키지를 설치하지 않습니다.{% if not npmrc %} 설치 여부는 반영 직전에 새 lockfile 전체를 검사해 결정합니다.{% endif %}</p>
 {% endif %}
 {# One change: its own evidence in the first screen, each from the row (app._result), a missing
-   one said to be missing. More: each change by name, at most eight here, the rest below. #}
-{% if single is not none %}
+   one said to be missing. #}
+{% if single is not none and single.status != "removed" %}
 <dl class="answer-facts">
 <div><dt>기지 악성 색인</dt><dd>{% if single.known.cell %}<span class="cell {{ single.known.cell }}" aria-hidden="true"></span>{% endif %}{{ single.known.status }}</dd></div>
 <div><dt>정적 규칙</dt><dd>{% if single.rules.cell %}<span class="cell {{ single.rules.cell }}" aria-hidden="true"></span>{% endif %}{{ single.rules.status }}{% if single.rules.lines %} <span class="note">결과 {{ single.rules.lines|length }}건</span>{% endif %}</dd></div>
 <div><dt>ML 위험 점수</dt><dd>{% if single.score is not none %}<b class="score">{{ single.score }}</b>{% elif single.status == "removed" %}해당 없음(삭제){% else %}점수 없음(0점이 아님){% endif %}{% if threshold is not none and single.status != "removed" %} <span class="note">판정 기준 약 {{ "%.3g"|format(threshold) }}<span class="visually-hidden">, 정확한 값은 아래 검사 결과의 판정 기준 점수</span></span>{% endif %}</dd></div>
 </dl>
-{% elif results %}
-<ul class="answer-moves">
-{% for row in results[:8] %}<li><span class="verdict {{ row.decision.cell }}"><span class="cell {{ row.decision.cell }}" aria-hidden="true"></span>{{ row.decision.label }}</span> <a class="ident" href="#r{{ row.position }}">{{ row.package }}</a> <span class="move">{% if row.before is none %}새로 추가{% else %}{{ row.before }}{% endif %} <span aria-hidden="true">→</span><span class="visually-hidden">에서</span> {% if row.after is none %}삭제{% else %}{{ row.after }}{% endif %}</span>{% if row.score is not none %} <span class="note">ML {{ row.score }}</span>{% endif %}</li>
-{% endfor %}</ul>
-{% if results|length > 8 %}<p class="note">나머지 {{ results|length - 8 }}개는 아래 검사 결과에 있습니다.</p>{% endif %}
 {% endif %}
-<p><a class="action" href="#apply">반영 단계로 이동</a></p>
+<p class="note">프로젝트 파일은 아직 그대로입니다.{% if package_json_changed %} 미리보기에서 package.json도 변경됐습니다.{% endif %}</p>
+{% if changed %}<a class="action" href="#apply">{{ "거부 항목 보기" if blocked else "반영 단계로 이동" }}</a>{% endif %}
 </section>
-{% include "flow.html" %}
 {% include "installed_known.html" %}
-<section class="preview">
-<ul>
-{% for line in lines %}<li>{{ line }}</li>
-{% endfor %}
-</ul>
-{% if run_id is not none %}<p>이력: <a href="/runs/{{ run_id }}">실행 #{{ run_id }}</a></p>{% endif %}
-{# Worded for every preview: one that is refused or changes nothing has no way to choose. #}
-<p>프로젝트 파일은 아직 그대로입니다. 아래 요청한 대상과 실제 변경, 검사 결과와 <a href="#apply">업데이트 반영</a> 가능 여부를 확인하세요.</p>
-<p class="note">반영은 한 미리보기에 한 번만 시도할 수 있습니다. <button type="button" class="help" popovertarget="help-kept" aria-label="미리보기는 언제 사라지나요"><span aria-hidden="true">?</span></button></p>
-<div class="help-pop" id="help-kept" popover><p>이 미리보기(새 lockfile)는 대시보드 프로세스 메모리에만 있습니다. 대시보드를 끄거나 다시 시작하면, 또는 새 미리보기가 쌓여 오래된 것부터 지워지면 사라집니다.</p></div>
-</section>
-{# What was asked for next to what the new lockfile changes (app._scope): a named target may stay
-   as it is, and npm also moves what the targets need. A named target's own entry is said with
-   the target and not listed again. No macro: the environment's finalize would escape its output. #}
-{% set others = scope.direct + scope.indirect %}
+{% if npmrc %}<p class="warning">{{ npmrc }}</p>{% endif %}
+{% if scope.total or scope.asked %}
 <section class="scope" aria-labelledby="scope-title">
-<h2 id="scope-title">요청한 대상과 실제 변경</h2>
-{% if scope.everything %}
-<p>요청한 대상: 전체(이름 없이 npm update, lockfile의 직접·간접 의존성 모두).</p>
-{% else %}
+<h2 id="scope-title">의존성 변경</h2>
+{% if scope.asked %}
 <h3>요청한 직접 의존성 {{ scope.asked|length }}개</h3>
 <ul>
-{% for item in scope.asked %}<li><strong>{{ item.name }}</strong>: {% if item.change is none %}바뀌지 않음 <span class="note">(package.json 범위 안에서 npm이 고른 버전이 지금과 같음)</span>{% else %}{% if item.change.before is none %}새로 추가{% else %}{{ item.change.before }}{% endif %} <span aria-hidden="true">→</span><span class="visually-hidden">에서</span> {% if item.change.after is none %}삭제{% else %}{{ item.change.after }}{% endif %}{% endif %}</li>
+{% for item in scope.asked %}<li>{% if item.change %}<a href="#r{{ item.change.position }}">{{ item.name }}</a>{% else %}<strong>{{ item.name }}</strong>{% endif %}: {% if item.change is none %}바뀌지 않음{% else %}{% if item.change.before is none %}새로 추가{% else %}{{ item.change.before }}{% endif %} <span aria-hidden="true">→</span><span class="visually-hidden">에서</span> {% if item.change.after is none %}삭제{% else %}{{ item.change.after }}{% endif %}{% endif %}</li>
 {% endfor %}</ul>
-{% endif %}
-{% if not scope.total %}
-<p class="state">실제 변경: lockfile에서 바뀌는 항목이 없습니다. 요청한 대상은 package.json 범위 안에서 npm이 고른 버전이 지금과 같아 반영할 것이 없습니다.</p>
-{% else %}
-{% if scope.everything %}
-<h3>실제로 바뀌는 lockfile 항목 {{ scope.total }}개: 직접 의존성 {{ scope.direct|length }}개, 간접 의존성 {{ scope.indirect|length }}개</h3>
-{% elif others %}
-<h3>요청하지 않았지만 함께 바뀌는 항목 {{ others|length }}개</h3>
-<p class="note">이름을 지정하지 않았지만 npm이 함께 다시 계산해 바뀌는 항목입니다. 요청한 대상이 필요로 하는 간접 의존성이 대부분입니다.</p>
-{% else %}
-<p class="note">요청한 대상 말고 함께 바뀌는 항목은 없습니다.</p>
 {% endif %}
 {% for title, rows in (("바뀌는 직접 의존성", scope.direct), ("함께 바뀌는 간접 의존성", scope.indirect)) if rows %}
 <details{% if loop.first or not scope.everything %} open{% endif %}><summary>{{ title }} {{ rows|length }}개</summary>
 <ul>
-{% for row in rows %}<li><span class="row-tags">{{ "직접 의존성" if row.direct else "간접 의존성" }}</span>{{ row.package }} <span class="quiet">{{ row.location }}</span>: {% if row.before is none %}새로 추가{% else %}{{ row.before }}{% endif %} <span aria-hidden="true">→</span><span class="visually-hidden">에서</span> {% if row.after is none %}삭제{% else %}{{ row.after }}{% endif %}</li>
+{% for row in rows %}<li><span class="row-tags">{{ "직접 의존성" if row.direct else "간접 의존성" }}</span><a href="#r{{ row.position }}">{{ row.package }}</a> <span class="quiet">{{ row.location }}</span>: {% if row.before is none %}새로 추가{% else %}{{ row.before }}{% endif %} <span aria-hidden="true">→</span><span class="visually-hidden">에서</span> {% if row.after is none %}삭제{% else %}{{ row.after }}{% endif %}</li>
 {% endfor %}</ul>
 </details>
 {% endfor %}
-{% endif %}
-<p class="note">간접 의존성은 package.json에 선언하지 않았지만 다른 패키지가 필요로 해서 설치되는 패키지입니다. 아래 검사 결과에는 요청 여부와 관계없이 바뀌는 항목이 모두 있습니다.</p>
 </section>
-{% include "report.html" %}
+{% endif %}
+{% with report_heading = "업데이트 후보 검사" %}{% include "report.html" %}{% endwith %}
+{% include "flow.html" %}
 {# The one place an update is applied: a POST of this form, as depbee update --apply does. The
    two ways are the CLI's own (--apply lockfile, --apply install). #}
+{% if changed %}
 <section class="gate" id="apply" aria-labelledby="gate-title">
-<h2 id="gate-title">업데이트 반영(update --apply)</h2>
+<h2 id="gate-title">업데이트 반영</h2>
 {% if blocked %}
 <p class="error">반영할 수 없습니다: {{ blocked_reason }}. 확인으로도 바꿀 수 없습니다.</p>
 <p>기지 악성 기록 일치로 거부한 항목 {{ blocked|length }}개:</p>
@@ -106,8 +76,6 @@
 {% for item in blocked %}<li>{{ item }}</li>
 {% endfor %}
 </ul>
-{% elif not changed %}
-<p>lockfile에서 바뀐 항목이 없어 반영할 것이 없습니다.</p>
 {% elif project is not none and not project.found %}
 <p class="error">등록한 프로젝트 폴더를 찾을 수 없어 반영할 수 없습니다. <a href="/projects/{{ project.id }}/history">저장된 기록 열기</a></p>
 {% else %}
@@ -120,31 +88,31 @@
 </ul>
 </div>
 {% endif %}
-<h3>반영 조건</h3>
-<dl class="gate-conditions">
-<div><dt>파일 확인</dt><dd>반영 직전에 package.json·package-lock.json과 미리보기 때의 파일을 대조합니다. 반영할 lockfile도 검사한 것과 같아야 합니다. 다르면 아무것도 바꾸지 않습니다.</dd></div>
-<div><dt>원본 백업</dt><dd>바꾸기 전에 원본 두 파일을 이력 파일 옆 backups 폴더에 백업합니다. depbee는 자동으로 되돌리지 않습니다.</dd></div>
-<div><dt>설치까지</dt><dd>바뀌지 않은 간접 의존성을 포함해 새 lockfile 전체를 기지 악성 색인과 대조합니다. 일치하는 버전이 있거나 색인을 읽지 못하면 설치를 거부합니다. 패키지 이름·버전과 배포 파일 출처를 확인할 수 없는 경우에도 거부합니다. 모든 항목에 유효한 integrity가 있어야 합니다. 반영 뒤 <code>npm ci --ignore-scripts</code>로 설치하며 설치 스크립트는 실행하지 않습니다.</dd></div>
-</dl>
-{% if npmrc %}<p class="warning">{{ npmrc }}</p>{% endif %}
+<p>프로젝트 파일과 반영할 lockfile이 검사 때와 다르면 중단합니다. 파일 교체 전 원본 두 개를 백업합니다.</p>
 <form method="post" action="/previews/{{ preview_id }}/apply{{ carried }}">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <fieldset>
 <legend>반영 방식</legend>
+{% set files = "package-lock.json과 package.json을" if package_json_changed else "package-lock.json을" %}
 {% for mode, label in modes %}
-<p><input type="radio" id="mode-{{ mode }}" name="mode" value="{{ mode }}"{% if mode == "install" and npmrc %} disabled{% endif %}{% if loop.first %} checked{% endif %}> <label for="mode-{{ mode }}">{{ label }} <code>--apply {{ mode }}</code></label></p>
+<div class="mode-choice">
+<input type="radio" id="mode-{{ mode }}" aria-describedby="effect-{{ mode }}" name="mode" value="{{ mode }}"{% if mode == "install" and npmrc %} disabled{% endif %}{% if mode == selected_mode %} checked{% endif %}>
+<label for="mode-{{ mode }}">{{ label }}</label>
+<p class="mode-effect" id="effect-{{ mode }}">{% if mode == "lockfile" %}{{ files }} 반영하고 node_modules는 그대로 둡니다.{% else %}새 lockfile 전체를 기지 악성 색인과 대조합니다. 일치 항목이 있거나 색인·패키지 이름·버전·출처·무결성을 확인할 수 없으면 반영하지 않습니다. 통과하면 {{ files }} 반영한 뒤 <code>npm ci --ignore-scripts</code>로 node_modules를 다시 설치합니다.{% endif %}</p>
+</div>
 {% endfor %}
 </fieldset>
 {% if required %}
 <p><input type="checkbox" id="confirm" name="confirm" value="yes" required> <label for="confirm">확인이 필요한 변경 항목 {{ required|length }}개를 검토했습니다.</label> 설치 거부 조건은 확인 후에도 적용됩니다.</p>
 {% endif %}
-<p class="warning">선택한 방식의 검사를 통과하면 프로젝트의 package-lock.json을 바꿉니다. npm이 package.json도 수정했다면 함께 반영합니다. 검사에서 거부되면 파일은 그대로입니다.</p>
+<p class="note">이 미리보기로 한 번만 반영을 시도할 수 있습니다.</p>
 <button type="submit" data-busy-label="반영 중…">고른 방식으로 프로젝트에 반영</button>
 </form>
+{% endif %}
+</section>
 {% endif %}
 {# The way out without applying: the packages view as it was when the preview was sent from it
    (back, app._back: its search, filter and open candidate), else the updates view. A link:
    nothing is applied and the preview stays held. #}
 {% if project is not none %}<p>{% if back is not none %}<a class="action" href="/projects/{{ project.id }}{% if back %}?{{ back }}{% endif %}">반영하지 않고 패키지 목록으로</a>{% else %}<a class="action" href="/projects/{{ project.id }}/updates">반영하지 않고 업데이트 화면으로</a>{% endif %}</p>{% endif %}
-</section>
 {% endblock %}

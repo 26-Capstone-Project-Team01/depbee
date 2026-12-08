@@ -29,7 +29,7 @@
 <h2 id="flow-title">검사 흐름{% if not running %} (기록){% endif %}</h2>
 {% if target is not none and target.get("name") is not none %}
 <p class="flow-target"><span class="flow-target-label">{{ "지금 패키지" if running else "마지막 패키지" }}</span> <strong>{{ target.name }}</strong> <span class="move">{% if target.get("before_version") is none %}새로 추가{% else %}{{ target.before_version }}{% endif %} <span aria-hidden="true">→</span><span class="visually-hidden">에서</span> {{ target.after_version if target.get("after_version") is not none else "버전 기록 없음" }}</span>{% if target.get("total") %} <span class="note">변경 {{ target.total }}개 가운데 {{ target.index }}번째</span>{% endif %}</p>
-<p class="note">패키지 소스 확보, 특징 추출, 정적 규칙은 이 패키지의 단계이고, 나머지는 모든 변경에 걸친 단계입니다.</p>
+{% if not running %}<p class="note">패키지 소스 확보, 특징 추출, 정적 규칙은 이 패키지의 단계이고, 나머지는 모든 변경에 걸친 단계입니다.</p>{% endif %}
 {# outcomes (depbee.flow.Flow.target): packages so far by how their own stages ended, so an
    earlier package's failure stays said after a later one succeeds. A target recorded before it
    existed, or with a value that is not a count, shows no count rather than a made-up one. #}
@@ -48,8 +48,7 @@
 {% if step.get("detail") %}<span class="flow-detail">{{ step.detail }}</span>{% endif %}
 </li>
 {% endfor %}</ol>
-{% if running %}<p class="note">움직이는 연결선은 지금 진행 중인 단계를 가리킬 뿐이며, 단계와 시간은 다시 읽을 때 엔진이 알려 준 값 그대로입니다. 시간은 끝난 단계에만 있습니다.</p>
-{% else %}<div class="flow-replay" hidden>
+{% if not running %}<div class="flow-replay" hidden>
 <button type="button" class="replay">검사 기록 재생</button>
 </div>
 {% endif %}

@@ -1,5 +1,7 @@
 {# cli._apply_lines with the dashboard's wording: lines and their sub-lines. #}
-<ul>
+<ul class="apply-lines">
 {% for line, subs in apply.lines %}<li>{{ line }}{% if subs %}<ul>{% for sub in subs %}<li>{{ sub }}</li>{% endfor %}</ul>{% endif %}</li>
 {% endfor %}
 </ul>
+{% if apply.backup %}<p class="apply-backup"><strong>원본 백업: {{ apply.backup }}</strong></p>{% endif %}
+{% if apply.restore %}<details><summary>백업 복원 방법</summary><p>{{ apply.restore }}</p></details>{% endif %}

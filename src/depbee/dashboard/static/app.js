@@ -212,7 +212,7 @@
           /* The result of a check whose packages were being counted (templates/preview.html):
              all of them are analyzed, so the bee ends on the goal cell before the result is
              loaded (check.css .landed). Anything else, such as a failure, is loaded at once. */
-          const bee = answer.querySelector('section.preview')
+          const bee = answer.querySelector('.preview-page')
             && shown.querySelector('.groove + .air .bee');
           if (!bee) { location.reload(); return; }
           fly(shown, () => bee.setAttribute('x', '100%'));

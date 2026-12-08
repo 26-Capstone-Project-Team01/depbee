@@ -13,15 +13,13 @@
 <ol class="journal-day">
 {% for run in entries %}
 <li><a class="journal-card" href="/runs/{{ run.id }}" aria-labelledby="run-title-{{ run.id }}">
-<div class="journal-heading" id="run-title-{{ run.id }}"><strong>#{{ run.id }} {{ run.kind }}</strong>
-<span>{% if run.installed %}새로 들어오는 버전 {% endif %}<span class="verdict {{ run.cell }}"><span class="cell {{ run.cell }}" aria-hidden="true"></span>{{ run.status }}</span></span>
-{% if run.installed %}<span>업데이트 전 lockfile <span class="verdict {{ run.installed.cell }}"><span class="cell {{ run.installed.cell }}" aria-hidden="true"></span>{{ run.installed.label }}</span></span>{% endif %}</div>
-{% if run.installed and run.installed.cell == "risk" %}<p class="note">{{ snapshot_note }}</p>{% endif %}
+<div class="journal-heading"><strong id="run-title-{{ run.id }}">#{{ run.id }} {{ run.kind }}</strong>
+<span>{% if run.preview %}새로 들어오는 버전 {% endif %}<span class="verdict {{ run.cell }}"><span class="cell {{ run.cell }}" aria-hidden="true"></span>{{ run.status }}</span></span>
+{% if run.installed %}<span>업데이트 전 lockfile (검사 당시) <span class="verdict {{ run.installed.cell }}"><span class="cell {{ run.installed.cell }}" aria-hidden="true"></span>{{ run.installed.label }}</span></span>{% endif %}</div>
 {# Only the recent runs have their threshold loaded. Keep older peaks exact. #}
-<div class="journal-data"><span>{{ run.time }}</span> <span>{% if run.peak_score is not none %}최고 점수 <span class="score">{{ run.peak_score|score(run.score_details.threshold) if run.score_details else (run.peak_score or 0)|plain }}</span>{% else %}점수 없음{% endif %}</span>{% if run.exit_code is not none %} <span>종료 코드 {{ run.exit_code }}</span>{% endif %}</div>
+<div class="journal-data"><span>{{ run.time }}</span> <span>{% if run.peak_score is not none %}최고 점수 <span class="score">{{ run.peak_score|score(run.score_details.threshold) if run.score_details else (run.peak_score or 0)|plain }}</span>{% else %}점수 없음{% endif %}</span></div>
 {% if run.risk %}<p class="journal-risk"><strong>{{ run.risk }}</strong></p>{% endif %}
-<p class="journal-counts">위험 {{ run.counts.flagged }} · 보류 {{ run.counts.incomplete }} · 통과 {{ run.counts.not_flagged }} · 삭제 {{ run.counts.removed }}</p>
-<p class="journal-model">모델 {{ run.model_id if run.model_id is not none else "기록 없음" }}{% if run.score_details %} · 점수 산출 항목 {{ run.score_details.scored_count }}개{% endif %}</p>
+{% if run.counts.incomplete %}<p class="journal-counts">보류 {{ run.counts.incomplete }}건</p>{% endif %}
 </a></li>
 {% endfor %}
 </ol>
@@ -72,7 +70,6 @@
 </tbody>
 </table>
 </div>
-<p class="note">백업 위치는 반영 전에 원본 두 파일을 둔 폴더입니다. depbee는 자동으로 되돌리지 않습니다.</p>
 {% else %}
 <p class="empty">기록된 반영이 없습니다.{% if project.found %} <a href="{{ url }}/updates">업데이트</a>에서 업데이트 검사를 실행해 검토하고 반영하면 여기에 남습니다. CLI의 depbee update --apply도 같은 곳에 기록됩니다.{% endif %}</p>
 {% endif %}
