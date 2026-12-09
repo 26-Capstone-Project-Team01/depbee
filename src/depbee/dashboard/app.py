@@ -371,8 +371,8 @@ TARGETS_BLANK = (
 CHOOSE_MODE = "반영 방식(lockfile 반영 또는 설치까지)을 하나 고르세요."
 CONFIRM_NEEDED = "확인이 필요한 항목이 있습니다. 목록을 검토하고 확인란을 선택한 뒤 진행하세요."
 NPMRC_NO_INSTALL = (
-    "이 미리보기 때 프로젝트 .npmrc가 있어 설치까지는 고를 수 없습니다. "
-    "lockfile만 반영하면 패키지는 설치하지 않습니다."
+    "검사에서 프로젝트 .npmrc는 제외했습니다. 사용자·전역 npm 설정은 적용될 수 있습니다. "
+    ".npmrc가 있어 파일 반영 후 설치는 선택할 수 없습니다."
 )
 PREVIEW_NOT_RECORDED = (
     "이 미리보기를 로컬 이력에 기록하지 못했습니다. 이 미리보기로 시도한 반영도 이력에 남지 않습니다."
@@ -962,7 +962,7 @@ def build_app(
     busy = threading.Lock()  # one check, scan or apply at a time; pages stay open meanwhile
 
     def preview_page(request: Request, kept: dict, preview_id: str, status: int = 200,
-                     error: str | None = None) -> Response:  # fmt: skip
+                     error: str | None = None, selected_mode: str = "lockfile") -> Response:  # fmt: skip
         """The page of a kept preview: its report, and the form that applies it. back: the
         packages view it was sent from (_back of the address, which the apply form's address
         keeps), where its way out without applying leads; None: the updates view."""
@@ -979,14 +979,15 @@ def build_app(
             installed=_inventory_view(result["preview"]["installed_known"])
             if "installed_known" in result["preview"] else None,
             run_id=kept["run_id"], not_recorded=PREVIEW_NOT_RECORDED if kept["run_id"] is None
-            else None, lines=_preview_lines(result["preview"], _clean),
+            else None, package_json_changed=result["preview"]["package_json_changed"],
+            selected_mode=selected_mode,
             blocked=[_apply_item(item, _clean, _text_label, threshold) for item in blocked],
             blocked_reason=APPLY_REASON_LABELS["known_malicious_hit"],
             **_flow_context(kept),
             required=[_apply_item(item, _clean, _text_label, threshold) for item in required],
             changed=bool(result["report"]["results"]),
             npmrc=NPMRC_NO_INSTALL if result["preview"]["project_npmrc_ignored"] else None,
-            modes=(("lockfile", "lockfile만 반영 (설치 안 함)"), ("install", MODE_LABELS["install"])),
+            modes=(("lockfile", "파일만 반영"), ("install", "파일 반영 후 설치")),
             **_report(result["report"]),
         )  # fmt: skip
 
@@ -1266,7 +1267,8 @@ def build_app(
         mode, confirmed = modes[0], form.get("confirm", []) == ["yes"]
         _, required = service.update_gate(kept["result"]["report"])
         if required and not confirmed:
-            return preview_page(request, kept, preview_id, 400, CONFIRM_NEEDED)
+            return preview_page(request, kept, preview_id, 400, CONFIRM_NEEDED,
+                                "lockfile" if kept["result"]["preview"]["project_npmrc_ignored"] else mode)
         if mode == "install" and kept["result"]["preview"]["project_npmrc_ignored"]:
             return preview_page(request, kept, preview_id, 400, NPMRC_NO_INSTALL)
         found = _project(kept["project_id"])
@@ -1298,6 +1300,7 @@ def build_app(
             run_id=kept["run_id"] if recorded else None,
             not_recorded=None if recorded else (
                 APPLY_NOT_RECORDED if kept["run_id"] is not None else PREVIEW_NOT_RECORDED),
+            retry_apply=applied["outcome"] in ("failed", "refused"),
             apply=_apply_view(applied, CONFIRMED_HERE, RETRY_HERE,
                               kept["result"]["report"].get("threshold")),
         )  # fmt: skip
@@ -2148,10 +2151,10 @@ def _scope(result: dict, before: frozenset[str], after: frozenset[str] | None) -
     targets = result["preview"].get("targets")
     names = [name for name in targets if isinstance(name, str)] if isinstance(targets, list) else []
     kept = before if after is None else after
-    rows = [{"package": row["package"], "location": row["location"],
+    rows = [{"package": row["package"], "location": row["location"], "position": index,
              "before": row.get("before_version"), "after": row.get("after_version"),
              "direct": row["location"] in (before if row.get("status") == "removed" else kept)}
-            for row in result["report"]["results"]]  # fmt: skip
+            for index, row in enumerate(result["report"]["results"])]  # fmt: skip
     at = {row["location"]: row for row in rows}
     own = {f"node_modules/{name}" for name in names}
     rest = [row for row in rows if row["location"] not in own]
@@ -2337,27 +2340,40 @@ def _report(report: dict) -> dict:
     }  # fmt: skip
 
 
+def _apply_outcome(applied: dict) -> str:
+    if applied["outcome"] == "failed" and any(
+        changed["path"] == "package-lock.json" for changed in applied["files"]
+    ):
+        if applied["reason"] == "install_failed" and applied["npm_ci_exit_code"] != 0:
+            return "lockfile 반영됨 · 설치 실패"
+        return "lockfile 교체 후 처리 실패"
+    return _text_label(OUTCOME_LABELS, applied["outcome"])
+
+
+def _apply_reasons(applied: dict) -> dict:
+    if applied["reason"] == "install_failed" and applied["npm_ci_exit_code"] == 0:
+        return {**DASHBOARD_REASONS, "install_failed": "설치 후 처리 실패"}
+    if applied["reason"] == "install_failed" and applied["npm_ci_exit_code"] is None:
+        return {**DASHBOARD_REASONS, "install_failed": "설치를 완료하지 못함"}
+    return DASHBOARD_REASONS
+
+
 def _apply_view(
     applied: dict, confirmed: str, retry: str | None = None, threshold: object = None
 ) -> dict:
     """An apply document as cli._apply_lines shows it, with the dashboard's wording. threshold:
     the threshold of the report it was decided from."""
-    outcome = _text_label(OUTCOME_LABELS, applied["outcome"])
-    if applied["outcome"] == "failed" and any(
-        changed["path"] == "package-lock.json" for changed in applied["files"]
-    ):
-        outcome = "lockfile 교체 후 처리 실패"
-        if applied["reason"] == "install_failed" and applied["npm_ci_exit_code"] != 0:
-            outcome = "lockfile 반영됨 · 설치 실패"
+    restore = service.RESTORE_NOTICE
     return {
-        "outcome": outcome,
+        "outcome": _apply_outcome(applied),
+        "restore": restore if restore in applied["notices"] else None,
         "mode": _text_label(MODE_LABELS, applied.get("mode")),
         "backup": applied["backup"],
         "lines": _apply_lines(
-            {**applied, "backup": None},  # The page shows the backup next to the outcome.
+            {**applied, "backup": None, "notices": [n for n in applied["notices"] if n != restore]},
             _clean,
             _text_label,
-            reasons=DASHBOARD_REASONS,
+            reasons=_apply_reasons(applied),
             confirmed=confirmed,
             retry=retry,
             threshold=threshold,
@@ -2370,8 +2386,8 @@ def _apply_row(row: dict) -> dict:
     return {
         "run_id": row["run_id"], "created_at": row["created_at"],
         "mode": _text_label(MODE_LABELS, row["mode"]),
-        "outcome": _text_label(OUTCOME_LABELS, row["outcome"]),
-        "reason": "-" if row["reason"] is None else _text_label(DASHBOARD_REASONS, row["reason"]),
+        "outcome": _apply_outcome(row["apply"]),
+        "reason": "-" if row["reason"] is None else _text_label(_apply_reasons(row["apply"]), row["reason"]),
         "confirmed": "예" if row["confirmed"] else "아니요",
         "backup": row["backup"], "npm_ci_exit_code": row["npm_ci_exit_code"],
     }  # fmt: skip

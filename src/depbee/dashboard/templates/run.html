@@ -31,7 +31,6 @@
 {% if apply is not none %}
 <section class="apply">
 <h2>업데이트 반영: {{ apply.outcome }}</h2>
-{% if apply.backup %}<p class="apply-backup"><strong>원본 백업: {{ apply.backup }}</strong></p>{% endif %}
 {% include "apply_lines.html" %}
 </section>
 {% endif %}

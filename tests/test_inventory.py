@@ -405,9 +405,21 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
 
         journal = test_dashboard.main_of(self.page(f"/projects/{project_id}/history"))
         card = journal.split(f'class="journal-card" href="/runs/{run}"', 1)[1].split("</a>")[0]
+        link = next(attrs for tag, attrs in test_dashboard.Elements(journal).found
+                    if tag == "a" and attrs.get("href") == f"/runs/{run}" and attrs.get("class") == "journal-card")
+        title = link["aria-labelledby"]
+        candidate, snapshot = link["aria-describedby"].split()
+        self.assertEqual(len({title, candidate, snapshot}), 3)
+        for ref in (title, candidate, snapshot):
+            self.assertEqual(journal.count(f'id="{ref}"'), 1)
+        self.assertIn(f'<strong id="{title}">#{run} ', card)
+        self.assertIn(f'id="{candidate}">새로 들어오는 버전 ', card)
+        self.assertIn(f'id="{snapshot}">업데이트 전 lockfile (검사 당시) ', card)
         for label in ("새로 들어오는 버전", "통과", "업데이트 전 lockfile", "기지 악성 일치 있음",
-                      "다음 업데이트 검사"):
+                      "검사 당시"):
             self.assertIn(label, card)
+        self.assertNotIn("점수 산출 항목", card)
+        self.assertNotIn("journal-model", card)
         self.assertNotIn(f'class="journal-card" href="/inventories/{matched}"', journal)
         self.assertEqual(journal.count('class="journal-card"'), 3)
         self.assertIn(f'class="journal-card" href="/inventories/{legacy}"', journal)
@@ -474,6 +486,9 @@ class InventoryTests(IndexMixin, test_dashboard.DashboardFixture):
                                      {**applied, "files": files, "npm_ci_exit_code": code})
                 card = self.page(f"/runs/{run}").split("<dt>이 실행의 반영 상태</dt>")[1].split("</dd>")[0]
                 self.assertIn(f"<strong>{expected}</strong>", card)
+                table = self.page("/projects/1/history").split('<table class="applies">')[1]
+                newest = table.split("</tr>", 2)[1]
+                self.assertIn(f"<td>{expected}</td>", newest)
 
     def test_a_match_stands_until_a_check_settles_it(self):
         """A recheck that could not look the matched location up (nothing to look up, some

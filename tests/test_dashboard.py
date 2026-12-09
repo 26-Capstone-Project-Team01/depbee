@@ -473,6 +473,11 @@ class PageTests(DashboardFixture):
         self.assertEqual([int(i) for i in re.findall(r'href="/runs/(\d+)"', journal)], ids[::-1])
         entries = re.findall(r'<li><a class="journal-card".*?</a></li>', journal, re.S)
         self.assertEqual(len(entries), len(ids))
+        for entry in entries:
+            link = next(attrs for tag, attrs in Elements(entry).found if tag == "a")
+            (verdict,) = link["aria-describedby"].split()
+            self.assertEqual(journal.count(f'id="{verdict}"'), 1)
+            self.assertIn(f'id="{verdict}"><span class="verdict ', entry)
         self.assertNotIn("판정 기준 점수", journal)
         self.assertIn("점수 없음", entries[-1])
         self.assertIn("점수 없음", entries[-2])
@@ -2067,7 +2072,7 @@ class EscapeTests(DashboardFixture):
         assert_one_script(self, html)
         self.assertNotIn("<img", html)
         self.assertNotIn("onmouseover='x", html)
-        self.assertNotRegex(html, r'href="(?!/|#main"|#apply"|https://www\.npmjs\.com/package/)')
+        self.assertNotRegex(html, r'href="(?!/|#main"|#apply"|#r[0-9]+"|https://www\.npmjs\.com/package/)')
         # A hostile string is text wherever it lands (a title, an aria-label), never an address.
         held = [(tag, name) for tag, attrs in Elements(html).found for name, value in attrs.items()
                 if name in ("href", "src", "action", "formaction") and "javascript:" in value]  # fmt: skip
@@ -2432,13 +2437,13 @@ class UpdateCheckTests(ScreenFixture):
         self.assertEqual((stored["kind"], stored["report"]), ("update_preview", self.report))
         self.assertEqual(stored["preview"]["targets"], ["example", "other", "third"])
         html = self.page(f"/previews/{preview_id}")
-        self.assertIn("<li>대상: example, other, third</li>", html)
+        self.assertIn("요청한 직접 의존성 3개", html)
+        for name in names:
+            self.assertRegex(html, rf"<(?:a [^>]+|strong)>{name}</(?:a|strong)>:")
         self.assertIn(f'<a href="/runs/{run["id"]}">실행 #{run["id"]}</a>', html)
-        self.assertIn("검사 결과: ", html)  # the report, rendered as on the run page
-        self.assertIn("반영은 한 미리보기에 한 번만 시도할 수 있습니다.", html)
-        # How long the preview is kept is behind a question mark.
-        self.assertRegex(html, r'<div class="help-pop" id="[\w-]+" popover><p>[^<]*'
-                               r"대시보드 프로세스 메모리에만 있습니다")  # fmt: skip
+        self.assertIn("업데이트 후보 검사", html)
+        self.assertIn("이 미리보기로 한 번만 반영을 시도할 수 있습니다.", html)
+        self.assertNotIn('<section class="preview">', html)
         self.assertNotIn(self.app.PREVIEW_NOT_RECORDED, html)
         self.preview_id()
         self.assertEqual(self.previewed[1][1], [])  # an empty field previews everything
@@ -2591,7 +2596,7 @@ class UpdateCheckTests(ScreenFixture):
             preview_id = self.preview_id()
         html = self.page(f"/previews/{preview_id}")
         self.assertIn(self.app.PREVIEW_NOT_RECORDED, html)
-        self.assertIn("설치 여부는 반영 직전에 새 lockfile 전체를 검사해 결정합니다.", html)
+        self.assertIn("새 lockfile 전체를 기지 악성 색인과 대조합니다.", html)
         self.assertNotIn("/runs/", html)
         response = self.apply(preview_id)
         self.assertEqual(response.status_code, 200)
@@ -2631,7 +2636,8 @@ class CheckFlowTests(ScreenFixture):
 
     def lists(self, html):
         """(the heading, the names) of each list of names on a confirmation."""
-        found = re.findall(r'<h2>([^<]*)</h2>\s*<ul class="target-list[^>]*>(.*?)</ul>', html, re.S)
+        found = re.findall(r'<h2(?: id="[^"]+")?>([^<]*)</h2>\s*'
+                           r'<ul class="target-list[^>]*>(.*?)</ul>', html, re.S)
         return [(title, re.findall(r"<li>([^<]*)</li>", names)) for title, names in found]
 
     def words(self, html):
@@ -2685,9 +2691,8 @@ class CheckFlowTests(ScreenFixture):
         self.assertEqual(asked.status_code, 200)
         assert_one_script(self, asked.text)
         html = main_of(asked.text)
-        steps = html.split('<ol class="confirm-sequence">', 1)[1].split("</ol>", 1)[0]
-        headings = re.findall(r'<li>\s*<h2>([^<]+)</h2>', steps)
-        self.assertEqual(headings, ["프로젝트", "npm에 넘길 대상: 직접 의존성 2개", "검사와 반영"])
+        self.assertIn('<h1 id="confirm-title" tabindex="-1">', html)
+        self.assertIn(str(self.project.name), html)
         # What the npm call is given, and each name that was left out with its reason: one
         # package.json does not declare, one it declares as a peer only, and text that is no name.
         self.assertEqual(self.lists(html), [
@@ -2696,13 +2701,20 @@ class CheckFlowTests(ScreenFixture):
             ("대상에서 뺀 이름: 피어 의존성으로만 선언됨 1개", ["peer"]),
             ("대상에서 뺀 입력: 패키지 이름이 아님 2개", ["lodash@4", "../x"]),
         ])  # fmt: skip
+        excluded = re.findall(r'(<h2[^>]*>[^<]+</h2>)\s*(<ul class="target-list left-out"[^>]*>)', html)
+        self.assertEqual(len(excluded), 3)
+        for heading, listing in excluded:
+            label = Elements(listing).found[0][1]["aria-labelledby"]
+            self.assertIn(f'id="{label}"', heading)
+            self.assertEqual(html.count(f'id="{label}"'), 1)
+            self.assertIn('tabindex="0"', listing)
         self.assertIn("<code>npm update example other</code>", html)
         self.assertIn("프로젝트 파일은 바꾸지 않습니다.", html)
-        self.assertIn("반영은 검사가 끝난 뒤 결과 화면에서 따로 고릅니다.", html)
-        # The way out is a link, and says that nothing runs.
+        self.assertIn("반영은 결과 화면에서 선택합니다.", html)
+        # Cancellation is a link and requires no second explanation.
         self.assertIn(f'<a class="action" href="{self.updates}" data-cancel>취소하고 돌아가기</a>',
                       html)  # fmt: skip
-        self.assertIn("취소하면 아무것도 실행하지 않습니다.", html)
+        self.assertNotIn("취소하면 아무것도 실행하지 않습니다.", html)
         # Nothing ran for it: no npm, no run, no check to open.
         self.assertEqual((self.previewed, history.list_runs(self.project_id)), ([], []))
         self.assertNotIn("/previews/", self.page(self.updates))
@@ -2726,7 +2738,7 @@ class CheckFlowTests(ScreenFixture):
         asked = self.check("", confirm=False, back="q=ex&show=candidates")
         html = main_of(asked.text)
         # No name is given to npm: it goes through direct and indirect entries alike.
-        self.assertIn("<h2>npm에 넘길 대상: 이름 없음(lockfile 전체)</h2>", html)
+        self.assertIn("<h2>검사 범위 · lockfile 전체</h2>", html)
         self.assertIn("이름 없이 <code>npm update</code>를 실행합니다.", html)
         self.assertEqual(self.lists(html), [
             ("지금 lockfile의 직접 의존성 3개, 간접 의존성 1개", ["example", "other", "peer"])])  # fmt: skip
@@ -2806,8 +2818,9 @@ class CheckFlowTests(ScreenFixture):
             # What the page shows between the end of the analysis and the result is not shown
             # (and not read) while the check runs.
             self.assertEqual(re.findall(r'class="check-after"( hidden)?>', html), [" hidden"] * 2)
-            self.assertIn("삭제되는 항목, 분석하지 않고 보류하는 변경, 바뀌지 않는 설치 항목은 세지 "
-                          "않습니다.", html)  # fmt: skip
+            self.assertNotIn("수치는 분석기가", html)
+            self.assertNotIn("시작한 검사는 중간에 취소", html)
+            self.assertIn('id="check-lost" role="alert"', html)
             self.assertEqual(history.list_runs(self.project_id), [])
         finally:
             for _ in range(3):
@@ -2828,7 +2841,7 @@ class CheckFlowTests(ScreenFixture):
         self.assertIn("요청한 직접 의존성 2개", scope)
         self.assertIn("example : 1.1.0 → 에서 1.2.0", scope)
         self.assertIn("other : 바뀌지 않음", scope)
-        self.assertIn("요청하지 않았지만 함께 바뀌는 항목 1개", scope)
+        self.assertIn("함께 바뀌는 간접 의존성 1개", scope)
         self.assertIn(f"간접 의존성 inner {inner} : 2.0.0 → 에서 2.1.0", scope)
         # The views say of each candidate which of the two it is.
         updates = self.page(self.updates)
@@ -2844,16 +2857,17 @@ class CheckFlowTests(ScreenFixture):
                       "node_modules/other": ("1.0.0", "1.0.1"), inner: ("2.0.0", None)})  # fmt: skip
         html = self.page(f"/previews/{self.preview_id()}")
         scope = self.words(html.split('<section class="scope"', 1)[1].split("</section>", 1)[0])
-        self.assertIn("요청한 대상: 전체(이름 없이 npm update, lockfile의 직접·간접 의존성 모두).", scope)
-        self.assertIn("실제로 바뀌는 lockfile 항목 3개: 직접 의존성 2개, 간접 의존성 1개", scope)
+        self.assertNotIn("요청한 대상: 전체", scope)
+        self.assertIn("바뀌는 직접 의존성 2개", scope)
+        self.assertIn("함께 바뀌는 간접 의존성 1개", scope)
         self.assertIn(f"간접 의존성 inner {inner} : 2.0.0 → 에서 삭제", scope)
         # Nothing changes: the target is said to stay, and there is nothing to apply.
         self.changes({})
         html = self.page(f"/previews/{self.preview_id('example')}")
         scope = self.words(html.split('<section class="scope"', 1)[1].split("</section>", 1)[0])
         self.assertIn("example : 바뀌지 않음", scope)
-        self.assertIn("실제 변경: lockfile에서 바뀌는 항목이 없습니다.", scope)
-        self.assertIn("lockfile에서 바뀐 항목이 없어 반영할 것이 없습니다.", html)
+        self.assertNotIn("실제 변경:", scope)
+        self.assertIn("<strong>반영할 것 없음</strong>", html)
         self.assert_form(html, False)
         self.assertEqual(self.apply_preview.call_count, 0)
 
@@ -2912,7 +2926,8 @@ class CheckFlowTests(ScreenFixture):
                       inner: ("2.0.0", "2.1.0")})  # fmt: skip
         preview_id = self.preview_id()
         said = self.scope_of(preview_id)
-        self.assertIn("실제로 바뀌는 lockfile 항목 3개: 직접 의존성 2개, 간접 의존성 1개", said)
+        self.assertIn("바뀌는 직접 의존성 2개", said)
+        self.assertIn("함께 바뀌는 간접 의존성 1개", said)
         self.assertIn("직접 의존성 fresh node_modules/fresh : 새로 추가 → 에서 1.0.0", said)
         self.assertIn("직접 의존성 late node_modules/late : 새로 추가 → 에서 1.0.0", said)
         self.assertIn(f"간접 의존성 inner {inner} : 2.0.0 → 에서 2.1.0", said)
@@ -2949,7 +2964,8 @@ class CheckFlowTests(ScreenFixture):
                 row["status"] = "removed"  # as the report says of an entry the update removes
         preview_id = self.preview_id()
         said = self.scope_of(preview_id)
-        self.assertIn("실제로 바뀌는 lockfile 항목 7개: 직접 의존성 3개, 간접 의존성 4개", said)
+        self.assertIn("바뀌는 직접 의존성 3개", said)
+        self.assertIn("함께 바뀌는 간접 의존성 4개", said)
         # What the new lockfile has, by its root: parent and the alias (under the name it is
         # declared by) are direct; former is not declared any more, a copy of a declared name
         # under another package never was, and neither was what the update adds for another.
@@ -3200,22 +3216,14 @@ class PreviewOpensTests(ScreenFixture):
         self.returns("example")
         preview_id = self.preview_id()
         html = self.page(f"/previews/{preview_id}")
-        # What is still untouched, and the way down to where it is applied.
-        self.assertIn('<p>프로젝트 파일은 아직 그대로입니다. 아래 요청한 대상과 실제 변경, 검사 결과와 '
-                      '<a href="#apply">'
-                      "업데이트 반영</a> 가능 여부를 확인하세요.</p>", html)  # fmt: skip
-        self.assertIn('<section class="gate" id="apply" aria-labelledby="gate-title">\n'
-                      '<h2 id="gate-title">업데이트 반영(update --apply)</h2>', html)  # fmt: skip
+        self.assertIn("이 검사는 프로젝트 파일을 바꾸지 않았습니다.", html)
+        self.assertNotIn("반영에 성공하면 package.json도 바뀝니다.", html)
+        self.assertIn('<a class="action" href="#apply">반영 단계로 이동</a>', html)
         self.assertLess(html.index('<div class="summary">'), html.index('id="apply"'))
-        # The two ways are the CLI's own.
-        self.assertIn('<label for="mode-lockfile">lockfile만 반영 (설치 안 함) <code>--apply lockfile</code></label>',
-                      html)  # fmt: skip
-        self.assertIn('<label for="mode-install">설치까지(npm ci --ignore-scripts) <code>--apply '
-                      "install</code></label>", html)  # fmt: skip
-        # The button says that it changes the project, and the line above it what it changes.
         gate = html.split('id="apply"', 1)[1]
-        self.assertLess(gate.index("검사에서 거부되면 파일은 그대로입니다."),
-                        gate.index(">고른 방식으로 프로젝트에 반영</button>"))  # fmt: skip
+        self.assertIn('<label for="mode-lockfile">파일만 반영</label>', gate)
+        self.assertIn('<label for="mode-install">파일 반영 후 설치</label>', gate)
+        self.assertLess(gate.index("파일 교체 전 원본 두 개를 백업합니다."), gate.index('type="submit"'))
         self.assert_form(html, True)
         # Leaving is a link: nothing is applied, and the preview waits where the views list it.
         self.assertIn(f'<p><a class="action" href="{self.packages}/updates">반영하지 않고 업데이트 '
@@ -3629,7 +3637,7 @@ class GateDisplayTests(ScreenFixture):
         self.assertIn("반영할 수 없습니다: 기지 악성 기록 일치(예외 없이 거부)", html)
         self.assertIn("기지 악성 기록 일치로 거부한 항목 1개:", html)
         # The line that leads to the gate asks for no choice that this preview does not have.
-        self.assertIn('<a href="#apply">업데이트 반영</a> 가능 여부를 확인하세요.', html)
+        self.assertIn('href="#apply">거부 항목 보기</a>', html)
         self.assertNotIn("반영 방식", html)
         self.assertIn("<li>[위험] example@1.1.0 (node_modules/example): 기지 악성 기록 일치", html)
 
@@ -3639,8 +3647,8 @@ class GateDisplayTests(ScreenFixture):
         self.assert_form(html, True)
         self.assertIn("<strong>확인이 필요한 항목 1개:</strong>", html)
         gate = html.split('id="apply"', 1)[1]
-        self.assertLess(gate.index("확인이 필요한 항목"), gate.index("<dt>원본 백업</dt>"))
-        self.assertLess(gate.index("<dt>원본 백업</dt>"), gate.index("<legend>반영 방식</legend>"))
+        self.assertLess(gate.index("확인이 필요한 항목"), gate.index("파일 교체 전 원본 두 개를 백업합니다."))
+        self.assertLess(gate.index("파일 교체 전 원본 두 개를 백업합니다."), gate.index("<legend>반영 방식</legend>"))
         self.assertIn("<li>[위험] example@1.1.0 (node_modules/example): ML 위험 점수 기준 이상; "
                       "기지 악성 목록 미확인; ML 위험 점수 0.900</li>", html)  # fmt: skip
         self.assertIn('name="confirm" value="yes" required> <label for="confirm">확인이 필요한 변경 항목 '
@@ -3658,18 +3666,37 @@ class GateDisplayTests(ScreenFixture):
         answer = html.split('aria-labelledby="answer-title">', 1)[1].split("</section>", 1)[0]
         self.assertIn("변경 항목 반영 판정", answer)
         self.assertIn("<strong>추가 확인 없음</strong>", answer)
-        self.assertIn("lockfile만 반영하면 패키지를 설치하지 않습니다.", answer)
-        self.assertIn("설치 여부는 반영 직전에 새 lockfile 전체를 검사해 결정합니다.", answer)
-        self.assertIn("패키지 이름·버전과 배포 파일 출처를 확인할 수 없는 경우에도 거부", html)
+        effects = dict(re.findall(r'id="effect-(\w+)">([^\n]+?)</p>', html))
+        self.assertIn("package-lock.json을 반영하고 node_modules는 그대로", effects["lockfile"])
+        self.assertNotIn("npm ci", effects["lockfile"])
+        self.assertIn("새 lockfile 전체를 기지 악성 색인과 대조", effects["install"])
+        self.assertIn("패키지 이름·버전·출처·무결성", effects["install"])
+        self.assertIn("<code>npm ci --ignore-scripts</code>로 node_modules를 다시 설치", effects["install"])
         self.assertNotIn("반영 가능", html)
 
     def test_no_change_has_no_apply_form(self):
         self.report = {**self.scan_with(0.1), "results": []}
         html = self.page(f"/previews/{self.preview_id()}")
         self.assert_form(html, False)
-        self.assertIn("lockfile에서 바뀐 항목이 없어 반영할 것이 없습니다.", html)
-        self.assertIn('<a href="#apply">업데이트 반영</a> 가능 여부를 확인하세요.', html)
+        self.assertIn("<strong>반영할 것 없음</strong>", html)
+        self.assertNotIn('href="#apply"', html)
+        self.assertNotIn('class="band-counts"', html)
         self.assertNotIn("반영 방식", html)
+
+    def test_selected_mode_and_changed_manifest_survive_a_confirmation_error(self):
+        with mock.patch.dict(PREVIEW, package_json_changed=True):
+            preview_id = self.preview_id()
+        html = self.page(f"/previews/{preview_id}")
+        self.assertIn("반영에 성공하면 package.json도 바뀝니다.", html)
+        self.assertIn('value="lockfile" checked', html)
+        self.assertIn('id="effect-lockfile">package-lock.json과 package.json을 반영하고 node_modules는 그대로', html)
+        response = self.apply(preview_id, mode="install", confirm=False)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn(self.app.CONFIRM_NEEDED, response.text)
+        self.assertIn('value="install" checked', response.text)
+        self.assertIn('aria-describedby="effect-install"', response.text)
+        self.assertIn("package-lock.json과 package.json을 반영한 뒤 <code>npm ci --ignore-scripts", response.text)
+        self.assertEqual(self.applied, [])
 
     def test_a_project_npmrc_disables_install(self):
         self.npmrc = True
@@ -3729,7 +3756,7 @@ class ApplyScreenTests(ScreenFixture):
         self.assertIn(service.RESTORE_NOTICE, html)
         self.assertIn("확인이 필요한 항목 1개(대시보드에서 확인함):", html)
         self.assertNotIn("--confirm-warnings", html)
-        self.assertIn(f'<a href="/runs/{run["id"]}">실행 #{run["id"]}</a>에 반영 기록', html)
+        self.assertIn(f'<a class="action" href="/runs/{run["id"]}">실행 #{run["id"]} 기록 보기</a>', html)
         # The preview is gone: a reload or a resent form applies nothing again.
         self.assertEqual(self.get(f"/previews/{preview_id}").status_code, 404)
         self.assert_stopped(self.apply(preview_id, mode="install"), 404, self.app.PREVIEW_GONE)
@@ -3798,7 +3825,7 @@ class ApplyScreenTests(ScreenFixture):
         self.assertIn(f"원본 백업: {BACKUP}", response.text)
         self.assertNotIn(self.app.APPLY_NOT_RECORDED, response.text)
         # The run is stored, so its link is a true one.
-        self.assertIn(f'<a href="/runs/{run["id"]}">실행 #{run["id"]}</a>에 반영 기록',
+        self.assertIn(f'<a class="action" href="/runs/{run["id"]}">실행 #{run["id"]} 기록 보기</a>',
                       response.text)  # fmt: skip
         (stored,) = history.list_applies(self.project_id)
         self.assertEqual((stored["run_id"], stored["backup"]), (run["id"], BACKUP))
@@ -3843,6 +3870,14 @@ class ApplyScreenTests(ScreenFixture):
              ["업데이트 반영: lockfile 반영됨 · 설치 실패", "이유: npm ci 실패", "오류: npm ci failed with exit code 1",
               f"원본 백업: {BACKUP}", "npm 11.6.1, npm ci 종료 코드 1"]),
         ]  # fmt: skip
+        cases.extend([
+            (applied_document("failed", "install_failed", mode="install", files=[], backup=None,
+                              error="설치 준비 오류", notices=[service.UNCHANGED_NOTICE]),
+             ["<h1>업데이트 반영: 실패</h1>", "설치 준비 오류", service.UNCHANGED_NOTICE]),
+            (applied_document("failed", "install_failed", mode="install", npm_ci_exit_code=0,
+                              error="설치 후 정리 오류", notices=[service.RESTORE_NOTICE]),
+             ["lockfile 교체 후 처리 실패", "이유: 설치 후 처리 실패", "설치 후 정리 오류", service.RESTORE_NOTICE]),
+        ])
         for document, lines in cases:
             with self.subTest(reason=document["reason"]):
                 self.document = document
@@ -3852,9 +3887,11 @@ class ApplyScreenTests(ScreenFixture):
                 for line in lines:
                     self.assertIn(line, response.text)
                 self.assertNotIn("--confirm-warnings", response.text)
+                self.assertNotIn("이 미리보기로는 다시 반영할 수 없습니다.", response.text)
+                self.assertIn(f'href="/projects/{self.project_id}/updates">업데이트 다시 검사</a>', response.text)
                 self.assertEqual(self.apply(preview_id).status_code, 404)
         reasons = [a["reason"] for a in history.list_applies(self.project_id)]
-        self.assertEqual(reasons, ["install_failed", "confirmation_required", "project_changed"])
+        self.assertEqual(reasons, [document["reason"] for document, _ in reversed(cases)])
 
     def test_an_unexpected_service_error_is_a_fixed_page(self):
         preview_id = self.preview_id()
@@ -4030,7 +4067,7 @@ class EndToEndTests(ApplyFixture):
     def test_from_the_packages_view_to_an_applied_lockfile(self):
         page = self.preview()  # the head's button for everything, on the packages view
         self.assert_unchanged()  # the preview changed nothing
-        self.assertIn("프로젝트 파일은 아직 그대로입니다.", page)
+        self.assertIn("이 검사는 프로젝트 파일을 바꾸지 않았습니다.", page)
         self.assertIn("확인이 필요한 항목 1개", page)  # FakePredictor flags it
         self.look(self.views)  # the views list the candidate: still nothing written
         self.look(f"{self.views}/updates")
@@ -4068,7 +4105,7 @@ class EndToEndTests(ApplyFixture):
                 applied = self.send_apply(preview, mode="lockfile", confirm="yes")
                 self.assertIn("업데이트 반영: 반영함", applied.text)
                 self.assertIn("다음 업데이트 검사", main_of(self.look("/")))
-                self.assertIn("다음 업데이트 검사", main_of(self.look(f"{self.views}/history")))
+                self.assertIn("업데이트 전 lockfile (검사 당시)", main_of(self.look(f"{self.views}/history")))
                 hit = history.latest_inventories()[self.project_id]
                 self.assertEqual(hit["status"], "hit")
                 check.assert_not_called()
@@ -4156,7 +4193,7 @@ class EndToEndTests(ApplyFixture):
         self.assertIn("<code>npm update example</code>", response.text)
         self.assert_unchanged()
         page = self.look(confirm_check(self, response.text))
-        self.assertIn("<li>대상: example</li>", page)
+        self.assertRegex(page, r'<a href="#r\d+">example</a>:')
         self.assert_unchanged()
         self.assertEqual(self.ci_calls, [])
         applied = self.send_apply(page, mode="install", confirm="yes")
@@ -4219,6 +4256,10 @@ class EndToEndTests(ApplyFixture):
         page = self.preview()
         edited = self.original["package-lock.json"] + b"\n"  # the user's own edit, meanwhile
         (self.upd / "package-lock.json").write_bytes(edited)
+        action, _ = self.form(page, 'method="post" action="[^"]+/apply')
+        page = self.look(action.partition("/apply")[0])
+        self.assertIn("이 검사는 프로젝트 파일을 바꾸지 않았습니다.", page)
+        self.assertNotIn("프로젝트 파일은 아직 그대로입니다.", page)
         # The views say so before anything is sent.
         self.assertIn("반영을 시도하면 거부됩니다. 업데이트 검사를 다시 실행하세요.",
                       self.look(f"{self.views}/updates"))  # fmt: skip

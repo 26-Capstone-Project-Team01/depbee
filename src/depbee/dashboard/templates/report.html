@@ -7,6 +7,7 @@
    and a version the report does not have is never read as new or removed), then the two sides. #}
 {% set known = results|selectattr("known_hit")|list %}
 <div class="summary">
+{% if not answered|default(false) or counts.all != counts.removed %}
 <div class="band">
 <h2 class="band-title">{{ report_heading|default("검사 결과") }}: <span class="verdict {{ overall_cell }}"><span class="cell {{ overall_cell }}" aria-hidden="true"></span>{{ overall_label }}</span></h2>
 <ul class="band-counts">
@@ -18,6 +19,7 @@
 {% endif %}</ul>
 {% if risk %}<p class="band-risk"><strong>{{ risk }}</strong></p>{% endif %}
 </div>
+{% endif %}
 {# A lockfile report whose results are all removals, or that has none: no incoming version was
    checked, whatever the result says. Worded from the counts alone; this template does not know
    what the lockfile was compared with (Git HEAD, another ref, a file, an update preview). #}

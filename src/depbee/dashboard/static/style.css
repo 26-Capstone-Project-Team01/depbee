@@ -428,7 +428,9 @@ td ul { padding-left: 1.1rem; }
 .scroll table { min-width: 44rem; margin: 0; }
 .count { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .count .cell { margin-right: .35rem; vertical-align: -.1em; }
-.applies td:nth-child(-n+3) { white-space: nowrap; }
+.applies td:nth-child(-n+3), .applies td:nth-child(5) { white-space: nowrap; }
+.applies td:nth-child(4) { min-width: 10em; word-break: keep-all; }
+.applies td:nth-child(6) { min-width: 14em; }
 .applies td:nth-child(6), .packages tbody th, .packages td:nth-child(2), .candidates tbody th, .candidates td:nth-child(2), .move { font-family: var(--mono); font-size: .875rem; }
 
 /* The packages: what is installed, and in the last cell the candidate of a current check. The
@@ -764,10 +766,6 @@ ul.detectors { margin: .3rem 0 0; padding: 0; color: var(--muted); font-size: .8
 .answer-a strong { font-size: clamp(1.375rem, 4vw, 1.875rem); letter-spacing: -.02em; }
 .answer-a .cell { width: 1.35rem; height: 1.55rem; }
 .answer-why { max-width: none; margin: 0; }
-.answer-moves { max-width: none; margin: .7rem 0 .6rem; padding: 0; list-style: none; border-top: 1px solid var(--line); }
-.answer-moves li { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; padding: .4rem 0; border-bottom: 1px solid var(--line); }
-.answer-moves .ident { font-weight: 700; overflow-wrap: anywhere; }
-.answer-moves .move { font-family: var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .answer > p:last-child { margin-bottom: 0; }
 
 /* The model's explanation (shap.html): name and observed value, a bar from the centre line, the
