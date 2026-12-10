@@ -968,35 +968,52 @@ def _print_text(report: dict) -> None:
     print(SAFETY_NOTE)
 
 
-def _print_screen(report: dict, paint, preview: dict | None) -> None:
-    """Lead with the verdict and counts, then show the scope, detectors and individual results."""
+def _print_screen(
+    report: dict, paint, subject: str, preview: dict | None = None, shown: list[str] = ()
+) -> None:
+    """The report in one frame (terminal.box): the verdict and what was checked, the scope and
+    detectors, the notices, each result, then shown (an apply's or install's outcome). The words
+    are those of the plain text (_print_text)."""
     package_input = report.get("input_kind") == "package"
     # No incoming version is not drawn as a pass: its chip has no tone.
     status = "none" if _nothing_inspected(report) else report["status"]
-    lines = ["", *terminal.report_head(paint, _verdict(report), status)]
-    subject = _subject(report)
-    lines += ["", f"  {paint('strong', subject)}"] if subject is not None else []
-    lines.append("")
-    lines.extend(terminal.report_summary(paint, _summary(report["results"], package_input)))
+    kind, _, where = subject.partition(": ")
+    head = [
+        ("판정", [terminal.chip(paint, status, _verdict(report))]),
+        (kind, [paint("strong", where)]),
+    ]
+    pair = _subject(report)
+    if pair is not None:
+        head.append(("대상", [pair.partition(": ")[2]]))
+    head.append(("요약", [_summary(report["results"], package_input)]))
     if report.get("elapsed_seconds") is not None:
-        lines.append(f"  {ELAPSED.format(seconds=report['elapsed_seconds'])}")
-    lines.append("")
-    done = [("미리보기", _preview_lines(preview, _clean))] if preview is not None else []
-    done += [("범위", [_scope(package_input)]), ("탐지기", _setup_lines(report))]
-    lines += terminal.numbered_steps(paint, done)
-    notices = _notices(report)
-    if notices:
-        lines.append("")
-    for emphasized, rest in notices:
+        head.append(("소요 시간", [f"{report['elapsed_seconds']:.3f}초"]))
+    setup = [("미리보기", _preview_lines(preview, _clean))] if preview is not None else []
+    setup += [("범위", [_scope(package_input)]), ("탐지기", _setup_lines(report))]
+    sections = [terminal.fields(paint, head), terminal.fields(paint, setup)]
+    notices = []
+    for emphasized, rest in _notices(report):
         tone = "flagged" if emphasized.startswith(WARNING) else "incomplete"
-        left = len(emphasized)  # its characters still to color, on each line it is broken onto
-        for line in terminal.bullets([f"{emphasized} {rest}"]):
-            bullet, text = line[:4], line[4:]
-            lines.append(f"{bullet}{paint(tone, text[:left])}{text[left:]}" if left > 0 else line)
-            left -= len(text) + 1  # and the space at the break
-    for row in _ordered(report["results"]):
-        lines += ["", *(f"  {line}" for line in _row_lines(row, report, paint))]
-    print("\n".join(lines))
+        notices.append(f"- {paint(tone, emphasized)} {rest}")
+    sections += [notices] if notices else []
+    sections += [_row_lines(row, report, paint) for row in _ordered(report["results"])]
+    sections += [list(shown)] if shown else []
+    columns = shutil.get_terminal_size().columns
+    print("\n".join(terminal.box(paint, terminal.REPORT_TITLE, sections, columns)))
+
+
+def _apply_screen(
+    title: str, apply: dict, report: dict, paint, labels: dict, **options
+) -> list[str]:
+    """An apply's or install's outcome as lines for the report's frame (_print_screen)."""
+    outcome = paint(OUTCOME_TONES.get(apply["outcome"], ""), _text_label(labels, apply["outcome"]))
+    lines = [f"{paint('strong', title)}  {outcome}"]
+    shown = _apply_lines(
+        apply, _clean, _text_label, threshold=report.get("threshold"), human_text=True, **options
+    )
+    for line, subs in shown:
+        lines += [line, *(f"  - {sub}" for sub in subs)]
+    return lines
 
 
 def _scope(package_input: bool) -> str:
@@ -1386,24 +1403,23 @@ def _show(
                 lines += [f"- {line}", *(f"  - {sub}" for sub in subs)]
             print("\n".join(lines))
         return
-    human = terminal.interactive(sys.stdout)
-    paint = terminal.painter(sys.stdout)
-    print(paint("strong", f"--- {_report_subject(args)} ---"))
-    if human:
-        _print_screen(report, paint, preview)
-    else:
-        if preview is not None:
-            print("depbee 업데이트 미리보기")
-            for line in _preview_lines(preview, _clean):
-                print(line)
-            print()
-        _print_text(report)
+    if terminal.interactive(sys.stdout):
+        paint = terminal.painter(sys.stdout)
+        shown = [] if apply is None else _apply_screen(
+            "업데이트 반영", apply, report, paint, OUTCOME_LABELS
+        )
+        _print_screen(report, paint, _report_subject(args), preview, shown)
+        return
+    print(f"--- {_report_subject(args)} ---")
+    if preview is not None:
+        print("depbee 업데이트 미리보기")
+        for line in _preview_lines(preview, _clean):
+            print(line)
+        print()
+    _print_text(report)
     if apply is not None:
         print()
-        outcome = paint(
-            OUTCOME_TONES.get(apply["outcome"], ""), _text_label(OUTCOME_LABELS, apply["outcome"])
-        )
-        print(f"depbee 업데이트 반영: {outcome}")
+        print(f"depbee 업데이트 반영: {_text_label(OUTCOME_LABELS, apply['outcome'])}")
         shown = _apply_lines(
             apply, _clean, _text_label, threshold=report.get("threshold"), human_text=True
         )
@@ -1411,15 +1427,6 @@ def _show(
             print(line)
             for sub in subs:
                 print(f"  - {sub}")
-    if human:
-        steps = terminal.next_steps(args.command, report, apply)
-        if steps:
-            print()
-            print(paint("strong", terminal.NEXT_TITLE))
-            for line in terminal.bullets(steps):
-                print(line)
-        print()
-        print(SAFETY_NOTE)
 
 
 def _record(
@@ -1579,35 +1586,36 @@ def _guard_ci(args: argparse.Namespace) -> int:
     if (followed := flow.current()) is not None:
         followed.finish()
     report, apply = result["report"], result["apply"]
+    if apply["outcome"] == "applied":
+        closing = GUARD_INSTALLED
+    elif apply["outcome"] == "unchanged":
+        closing = GUARD_NOTHING
+    elif apply["reason"] == "removal_only":
+        closing = GUARD_REMOVAL
+    else:
+        # A timeout ends npm ci without an exit code: whether it started is the guard's own.
+        closing = GUARD_CI_FAILED if apply.get("npm_ci_started") else GUARD_STOPPED
+    options = {"reasons": GUARD_REASON_LABELS, "retry": None}
     if args.format == "json":
         print(json.dumps(result, ensure_ascii=True, indent=2, allow_nan=False))
-    else:
+    elif terminal.interactive(sys.stdout):
         paint = terminal.painter(sys.stdout)
-        print(paint("strong", f"--- {_report_subject(args)} ---"))
-        if terminal.interactive(sys.stdout):
-            _print_screen(report, paint, None)
-            print(f"\n{SAFETY_NOTE}")
-        else:
-            _print_text(report)
+        shown = _apply_screen("검사 후 설치", apply, report, paint, GUARD_OUTCOME_LABELS, **options)
+        _print_screen(report, paint, _report_subject(args), None, [*shown, closing])
+    else:
+        print(f"--- {_report_subject(args)} ---")
+        _print_text(report)
         print()
         print(f"depbee 검사 후 설치: {_text_label(GUARD_OUTCOME_LABELS, apply['outcome'])}")
         shown = _apply_lines(
-            apply, _clean, _text_label, reasons=GUARD_REASON_LABELS, retry=None,
-            threshold=report.get("threshold"), human_text=True,
-        )  # fmt: skip
+            apply, _clean, _text_label, threshold=report.get("threshold"), human_text=True,
+            **options,
+        )
         for line, subs in shown:
             print(line)
             for sub in subs:
                 print(f"  - {sub}")
-        if apply["outcome"] == "applied":
-            print(GUARD_INSTALLED)
-        elif apply["outcome"] == "unchanged":
-            print(GUARD_NOTHING)
-        elif apply["reason"] == "removal_only":
-            print(GUARD_REMOVAL)
-        else:
-            # A timeout ends npm ci without an exit code: whether it started is the guard's own.
-            print(GUARD_CI_FAILED if apply["npm_ci_started"] else GUARD_STOPPED)
+        print(closing)
     return 0 if apply["outcome"] == "applied" else _apply_exit(report, apply) or 2
 
 
@@ -1718,6 +1726,8 @@ def main(argv: list[str] | None = None) -> int:
             except BaseException:
                 followed.fail()
                 raise
+            finally:
+                live.close(followed)  # on a terminal: the stage table, if finish() left none
     except (GuardError, OSError, ValueError, RecursionError) as exc:
         error = {"status": "error", "exit_code": 2, "error": error_message(exc)}
         line = json.dumps(error, ensure_ascii=getattr(args, "format", None) == "json")
