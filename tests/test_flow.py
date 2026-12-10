@@ -288,9 +288,9 @@ class AnalyzerFlowTests(Fixture):
                 return super().extract(name, old, new, doc, local)
 
         stream = Screen()
-        line = FlowLine(stream, str, "project", "project")
-        followed = flow.Flow(line)
         with on_screen():
+            line = FlowLine(stream, str, "project", "project")
+            followed = flow.Flow(line)
             report = self.scan(FirstTimesOut(self.doc, self.full), followed)
             line.close(followed)
         self.assertEqual(report["exit_code"], 2)
@@ -451,9 +451,9 @@ class FlowLineTests(unittest.TestCase):
         stream = Screen()
         name = "가나다라마바사아자차카타파하" * 3
         subject = f"프로젝트: C:\\long parent directory\\{name}"
-        line = FlowLine(stream, str, subject, name)
-        followed = flow.Flow(line)
         with on_screen(columns=32):
+            line = FlowLine(stream, str, subject, name)
+            followed = flow.Flow(line)
             followed.begin("lockfile")
             followed.mark("known", "skipped", "색인 없음")
             line.close(followed)
