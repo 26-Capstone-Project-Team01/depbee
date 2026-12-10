@@ -1,5 +1,5 @@
 """What a person at a terminal sees (depbee.terminal): the start screen, the bee mark, colors and
-the next steps, and that a pipe, a file, JSON and Markdown get none of them.
+the report's frame, and that a pipe, a file, JSON and Markdown get none of them.
 
 Synthetic only: the reports of test_output_formats (fake detectors and predictor). A terminal is
 a StringIO whose isatty() says yes; no console is opened here.
@@ -15,13 +15,10 @@ import re
 import unittest
 from unittest import mock
 
-from test_detectors import ADVISORY, KnownList
 from test_output_formats import EXAMPLE_05_TEXT, EXAMPLES, FormatFixture, capture
-from test_workflow import FakePredictor, package
 
 from depbee import __version__, terminal
-from depbee.cli import _clean, _preview_lines, _print_markdown, _print_text, main
-from depbee.pipeline import scan
+from depbee.cli import SAFETY_NOTE, _clean, _preview_lines, _print_markdown, _print_text, main
 
 WEB = all(importlib.util.find_spec(name) for name in ("starlette", "jinja2", "uvicorn"))
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -36,6 +33,12 @@ PREVIEW = {
 class Terminal(io.StringIO):
     def isatty(self):
         return True
+
+
+def flat(screen):
+    """A frame's words without its edges or spacing: what box() wrapped, joined back."""
+    rows = (line[1:-1] for line in screen.splitlines() if line.startswith("|"))
+    return "".join("".join(row.split()) for row in rows)
 
 
 def run(argv, stream, colors=True, columns=100):
@@ -177,88 +180,66 @@ class ReportScreenTests(FormatFixture):
         example = json.loads((EXAMPLES / "05-detectors-not-configured.json").read_text("utf-8"))
         self.assertEqual(self.scan_cli(example, io.StringIO())[1], boundary + EXAMPLE_05_TEXT)
 
-    def test_a_terminal_gets_the_stamp_the_steps_and_the_results_in_the_same_words(self):
+    def test_a_terminal_gets_the_report_in_one_frame_in_the_same_words(self):
         report = self.cases()["mixed"]
         text = capture(_print_text, report)
-        head, *blocks, safety = text.rstrip("\n").split("\n\n")
+        head, *blocks, _ = text.rstrip("\n").split("\n\n")
         _, summary, *notices, model, known, rules, scope = head.splitlines()
-        wings, bee, legs = terminal.STAMP
         verdict = "보류(완료하지 못한 항목 있음)"
         for columns in (100, 60, 40, 30):
             with self.subTest(columns=columns):
                 code, out, _ = self.scan_cli(report, Terminal(), columns=columns)
                 self.assertEqual(code, report["exit_code"])
                 _, plain, _ = self.scan_cli(report, Terminal(), colors=False, columns=columns)
-                # No color support: the words alone (the verdict's colored end space aside).
-                colored = [line.rstrip() for line in ANSI.sub("", out).splitlines()]
-                self.assertEqual(plain.splitlines(), colored)
-                top = [f" {wings}", f" {bee}  {terminal.REPORT_TITLE}", f" {legs}"]
-                parts = ["보류(완료하지 못한 항목", "있음)"] if columns == 30 else [verdict]
-                if columns == 100:
-                    top[1] += f"  {verdict}"
-                else:
-                    top += [f"   {part}" for part in parts]
-                boundary = f"--- 프로젝트: {self.project} ---"
-                self.assertEqual(plain.splitlines()[: len(top) + 3], [boundary, "", *top, ""])
-                self.assertNotIn("종료 코드", plain)
-                for part in parts:
-                    self.assertIn(f"\x1b[30;43m {part} \x1b[0m", out)
-                # Then numbered steps with the plain text's facts, then its notices, each line
-                # within the width but for a single word wider than it (left whole to copy).
-                screen = plain.partition("\n\n  [위험]")[0]
-                for line in screen.splitlines()[1:]:
-                    self.assertTrue(
-                        terminal._width(line) < columns or " " not in line.strip(), line
-                    )
-                # A notice's emphasis keeps its color on every line it is broken onto.
-                lit = re.findall(r"\x1b\[1;31m(.*?)\x1b\[0m", out.partition("\n\n  [\x1b[1;31m위험")[0])
-                self.assertEqual(" ".join(lit), notices[0].partition(".")[0] + ".")
-                rest = " ".join(screen.split())
-                for part in (summary, "1. 범위", scope.removeprefix("범위: "), "2. 탐지기", model,
-                             known, rules, *(f"- {notice}" for notice in notices)):  # fmt: skip
+                # Colors change no word (the verdict's chip only adds a space either side).
+                self.assertEqual(flat(ANSI.sub("", out)), flat(plain))
+                # One frame as wide as the terminal allows, the title on its top edge.
+                lines = plain.splitlines()
+                width = max(terminal.BOX_MIN, min(terminal.BOX_WIDTH, columns - 1))
+                self.assertTrue(all(terminal._width(line) == width for line in lines), lines)
+                self.assertTrue(lines[0].startswith(f"+- {terminal.REPORT_TITLE} -"))
+                self.assertEqual(lines[-1], "+" + "-" * (width - 2) + "+")
+                self.assertTrue(all(line[0] in "|+" and line[-1] in "|+" for line in lines))
+                # The plain text's facts in its order, each result as its lines.
+                rest = flat(plain)
+                for part in ("판정", verdict, "프로젝트", str(self.project), "요약",
+                             summary.removeprefix("[요약] "), "범위", scope.removeprefix("범위: "),
+                             "탐지기", model, known, rules, *notices, *blocks):  # fmt: skip
+                    part = "".join(part.split())
                     self.assertIn(part, rest)
                     rest = rest.partition(part)[2]
-                # Each result as in the plain text, indented under the steps.
-                for block in blocks:
-                    self.assertIn("".join(f"\n  {line}" for line in block.splitlines()), plain)
-                # What to do next, and the safety note last.
-                body, _, end = plain.partition(f"\n{terminal.NEXT_TITLE}\n")
-                self.assertTrue(body.endswith(f"\n  {blocks[-1].splitlines()[-1]}\n"))
-                self.assertTrue(
-                    " ".join(end.split()).startswith("- 기지 악성 기록과 일치한 2개 항목은")
-                )
-                self.assertTrue(end.endswith(f"\n\n{safety}\n"))
+                self.assertEqual(rest, "")  # the last result ends the frame
+                for gone in ("종료 코드", SAFETY_NOTE, "다음 동작", "--- 프로젝트"):
+                    self.assertNotIn(gone, plain)
+                # The verdict's color and a notice's emphasis carry across their line breaks.
+                chip = re.findall(r"\x1b\[30;43m(.*?)\x1b\[0m", out)
+                self.assertEqual(" ".join(chip).split(), verdict.split())
+                lit = re.findall(r"\x1b\[1;31m(.*?)\x1b\[0m", out.partition("[\x1b[1;31m위험")[0])
+                emphasized = notices[0].partition(".")[0] + "."
+                self.assertEqual(" ".join(lit).split(), emphasized.split())
         _, out, _ = self.scan_cli(report, Terminal())
-        self.assertIn("  - \x1b[1;31m경고: 기지 악성 기록 일치 2개.\x1b[0m 낮은 ML", out)
-        self.assertIn("  - \x1b[1;33m보류 2개.\x1b[0m 검사를 끝내지 못한", out)
+        self.assertIn(f"\x1b[30;43m {verdict} \x1b[0m", out)
         for status, color in (("위험", "1;31"), ("보류", "1;33"), ("통과", "32"), ("삭제", "2")):
-            self.assertIn(f"  [\x1b[{color}m{status}\x1b[0m] ", out)
-        self.assertIn("\x1b[1mhigh@1.1.0\x1b[0m  \x1b[2m(node_modules/high)\x1b[0m\n", out)
-        self.assertIn("\x1b[33m1.\x1b[0m \x1b[1m범위\x1b[0m", out)
-        self.assertIn(f"\x1b[1m{terminal.NEXT_TITLE}\x1b[0m\n", out)
+            self.assertIn(f" [\x1b[{color}m{status}\x1b[0m] ", out)
+        self.assertIn("\x1b[1mhigh@1.1.0\x1b[0m  \x1b[2m(node_modules/high)\x1b[0m", out)
         self.assertTrue(all(ord(c) < 128 or "가" <= c <= "힣" for c in terminal.REPORT_TITLE))
 
-    def test_bullets_break_lines_as_they_always_have(self):
-        # What bullets() gave before it shared its breaking with the report's steps.
-        spaced = "abc" + " " * 45 + "def"
-        dashes = "- - - 하이픈 단어 - 다음 줄로 넘어가는 긴 안내 문장입니다"
-        for columns, text, lines in (
-            (30, "  initial spaces", ["  -   initial spaces"]),
-            (30, spaced, [f"  - abc{' ' * 22}", f"{' ' * 26}def"]),
-            (40, spaced, [f"  - abc{' ' * 32}", f"{' ' * 16}def"]),
-            (30, dashes, ["  - - - - 하이픈 단어 - 다음", "    줄로 넘어가는 긴 안내", "    문장입니다"]),
-            (40, "x" * 40 + " tail", [f"  - {'x' * 40}", "    tail"]),
-        ):  # fmt: skip
-            with self.subTest(columns=columns, text=text):
-                size = os.terminal_size((columns, 24))
-                with mock.patch("shutil.get_terminal_size", return_value=size):
-                    self.assertEqual(terminal.bullets([text]), lines)
+    def test_fit_breaks_at_spaces_cuts_what_is_wider_and_carries_colors(self):
+        self.assertEqual(terminal.fit("  가나 다라 마바", 8), ["  가나", "    다라", "    마바"])
+        self.assertEqual(terminal.fit("abcdefghij", 4, 0), ["abcd", "efgh", "ij"])
+        self.assertEqual(terminal.fit("\x1b[31mred words here\x1b[0m end", 9, 0),
+                         ["\x1b[31mred words\x1b[0m", "\x1b[31mhere\x1b[0m end"])  # fmt: skip
+        self.assertEqual(terminal.fit("", 10), [""])
+        lines = terminal.box(terminal.plain, "제목", [["가나다 " * 10], ["끝"]], 30)
+        self.assertEqual(lines[0], "+- 제목 " + "-" * 20 + "+")
+        self.assertTrue(all(terminal._width(line) == 29 for line in lines), lines)
+        self.assertEqual(lines.count("+" + "-" * 27 + "+"), 2)  # between the sections, and the end
 
     def test_a_status_the_labels_do_not_know_gets_no_color(self):
         report = copy.deepcopy(self.cases()["mixed"])
         report["results"][0]["status"] = "chip:passed"  # also a tone name: never used as one
         _, out, _ = self.scan_cli(report, Terminal())
-        self.assertIn("  [chip:passed] ", out)
+        self.assertIn(" [chip:passed] ", out)
 
     def test_json_and_markdown_are_the_same_on_a_terminal(self):
         report = self.cases()["mixed"]
@@ -328,19 +309,17 @@ class ReportScreenTests(FormatFixture):
         preview = _preview_lines(PREVIEW, _clean)
         self.assertEqual(piped, "\n".join([f"--- 프로젝트: {self.project} ---", "depbee 업데이트 미리보기", *preview, "", ""])
                          + capture(_print_text, report))  # fmt: skip
-        # One stamp over the preview and the report; the preview is the first step.
+        # One frame: the preview is a field beside the scope, before the results.
         plain = ANSI.sub("", out)
-        self.assertEqual(plain.count(terminal.STAMP[1]), 1)
+        self.assertTrue(plain.startswith(f"+- {terminal.REPORT_TITLE} "))
         self.assertIn("\x1b[30;42m 통과 \x1b[0m", out)
         self.assertNotIn("depbee 업데이트 미리보기", plain)
-        rest = " ".join(plain.split())
-        for part in ("[요약] 바뀐 의존성", "1. 미리보기", *preview, "2. 범위", "3. 탐지기"):
+        rest = flat(plain)
+        for part in ("요약바뀐의존성", "미리보기", *preview, "범위", "탐지기"):
+            part = "".join(part.split())
             self.assertIn(part, rest)
             rest = rest.partition(part)[2]
-        steps = " ".join(plain.partition(f"\n{terminal.NEXT_TITLE}\n")[2].split())
-        self.assertIn("--apply lockfile", steps)
-        self.assertIn("확인이 필요한 항목이 1개 있어", steps)
-        self.assertIn("--confirm-warnings", steps)
+        self.assertNotIn(SAFETY_NOTE, plain)
         applied = {
             "mode": "lockfile", "outcome": "refused", "reason": "confirmation_required",
             "error": None, "blocked": [], "confirmation_required": [], "confirmed": False,
@@ -352,102 +331,11 @@ class ReportScreenTests(FormatFixture):
             code, out, _ = run(["update", "--project", str(self.project), "--apply", "lockfile"],
                                Terminal())  # fmt: skip
         self.assertEqual(code, 2)  # refused with a passing report: the apply did not happen
-        self.assertIn("depbee 업데이트 반영: \x1b[1;33m반영하지 않음\x1b[0m\n", out)
+        self.assertIn("\x1b[1m업데이트 반영\x1b[0m  \x1b[1;33m반영하지 않음\x1b[0m", out)
+        self.assertTrue(flat(ANSI.sub("", out)).endswith("".join(  # the frame's last section
+            "위 항목을 검토한 뒤 진행하려면 --confirm-warnings를 함께 줍니다.".split())))
         self.assertNotIn("종료 코드", out)
         self.assertNotIn("--apply lockfile을", ANSI.sub("", out))  # an apply was already asked
-
-
-class NextStepTests(FormatFixture):
-    def steps(self, report, command="scan", apply=None):
-        kept = copy.deepcopy(report)
-        steps = terminal.next_steps(command, report, apply)
-        self.assertEqual(report, kept)  # reads only
-        return steps
-
-    def test_steps_follow_the_verdicts_most_urgent_first(self):
-        known = self.scan_with(0.1, known_malicious=KnownList((ADVISORY,)))
-        self.assertEqual(self.steps(known), [terminal.KNOWN_STEP.format(count=1)])
-        self.assertEqual(self.steps(self.scan_with(0.9)),
-                         [terminal.ML_STEP.format(count=1), terminal.INDEX_STEP])  # fmt: skip
-        passed = self.scan_with(0.1, known_malicious=KnownList())
-        self.assertEqual(self.steps(passed), [terminal.PASS_STEP])
-        self.assertEqual(self.steps(self.scan_with(0.1)), [terminal.PASS_STEP, terminal.INDEX_STEP])
-        empty = {**passed, "results": []}
-        self.assertEqual(self.steps(empty), [terminal.NOTHING_CHANGED])
-        # Last: mixed() rewrites the fixture's lockfiles.
-        self.assertEqual(self.steps(self.mixed()), [terminal.KNOWN_STEP.format(count=2),
-                                                    terminal.ML_STEP.format(count=1),
-                                                    terminal.PENDING_STEP.format(count=2)])  # fmt: skip
-
-    def test_a_report_that_only_removes_is_not_told_to_install(self):
-        """It passes (exit code 0), but there is no version in it to install."""
-        self.old["packages"]["node_modules/gone"] = package()
-        self.save_locks()
-        mixed = self.scan_with(0.1, known_malicious=KnownList())
-        self.assertEqual(sorted(row["status"] for row in mixed["results"]),
-                         ["not_flagged", "removed"])  # fmt: skip
-        self.assertEqual(self.steps(mixed), [terminal.PASS_STEP])  # for the version that stays
-        self.new["packages"] = {}
-        self.save_locks()
-        removed = scan(self.request(), None, FakePredictor(), known_malicious=KnownList())
-        self.assertEqual((removed["exit_code"], [row["status"] for row in removed["results"]]),
-                         (0, ["removed", "removed"]))  # fmt: skip
-        self.assertEqual(self.steps(removed), [])
-        self.assertEqual(self.steps(removed, "update"), [terminal.APPLY_STEP])
-        # As typed in a terminal: the report, and no step that speaks of installing.
-        code, out, err = run(["scan", str(self.project), "--base-lock", str(self.base)],
-                             Terminal(), colors=False)  # fmt: skip
-        self.assertEqual(code, 0)
-        self.assertIn("모델 점수 계산 건너뜀", err)
-        self.assertIn("[삭제] example@1.0.0", out)
-        self.assertNotIn("설치는 검사한 버전 그대로", " ".join(out.split()))
-
-    def test_unfinished_items_with_a_remedy_name_it(self):
-        no_model = scan(self.request(), self.adapter(), None, known_malicious=KnownList())
-        self.assertEqual(no_model["results"][0]["reason"], "model_missing")
-        self.assertEqual(
-            self.steps(no_model), [terminal.REASON_STEPS["model_missing"].format(count=1)]
-        )
-        self.assertIn("depbee setup DIR", self.steps(no_model)[0])
-        not_analyzed = scan(self.request(), None, FakePredictor(), known_malicious=KnownList())
-        self.assertEqual(not_analyzed["results"][0]["reason"], "analysis_missing")
-        self.assertEqual(self.steps(not_analyzed),
-                         [terminal.REASON_STEPS["analysis_missing"].format(count=1)])  # fmt: skip
-        # check and update already run the analyzer.
-        self.assertEqual(self.steps(not_analyzed, "check"), [terminal.PENDING_STEP.format(count=1)])
-
-    def test_an_update_preview_says_how_to_apply_and_what_the_gate_will_ask(self):
-        listed = KnownList()
-        passed = self.scan_with(0.1, known_malicious=listed)
-        self.assertEqual(self.steps(passed, "update"), [terminal.APPLY_STEP])
-        unchecked = self.scan_with(0.1)  # no list: every new version needs the confirmation
-        self.assertEqual(self.steps(unchecked, "update"), [
-            terminal.INDEX_STEP, terminal.APPLY_STEP + terminal.CONFIRM_STEP.format(count=1)])  # fmt: skip
-        risky = self.scan_with(0.9, known_malicious=listed)
-        self.assertEqual(self.steps(risky, "update"), [
-            terminal.ML_STEP.format(count=1),
-            terminal.APPLY_STEP + terminal.CONFIRM_STEP.format(count=1)])  # fmt: skip
-        blocked = self.scan_with(0.1, known_malicious=KnownList((ADVISORY,)))
-        self.assertEqual(self.steps(blocked, "update"),
-                         [terminal.KNOWN_STEP.format(count=1), terminal.BLOCKED_STEP])  # fmt: skip
-        self.assertEqual(self.steps(passed, "update", apply={"outcome": "applied"}), [])
-
-    def test_bullets_break_at_spaces_within_the_terminal_width(self):
-        steps = [terminal.INDEX_STEP, terminal.APPLY_STEP + terminal.CONFIRM_STEP.format(count=3),
-                 "short"]  # fmt: skip
-        for columns in (40, 80, 200):
-            with self.subTest(columns=columns):
-                size = os.terminal_size((columns, 24))
-                with mock.patch("shutil.get_terminal_size", return_value=size):
-                    lines = terminal.bullets(steps)
-                self.assertLess(max(map(terminal._width, lines)), columns)
-                starts = [line for line in lines if line.startswith("  - ")]
-                self.assertEqual(len(starts), len(steps))
-                self.assertTrue(all(line.startswith(("  - ", "    ")) for line in lines))
-                joined = " ".join(line[4:] for line in lines)
-                self.assertEqual(joined, " ".join(steps))
-        with mock.patch("shutil.get_terminal_size", return_value=os.terminal_size((10, 24))):
-            self.assertEqual(terminal.bullets(["x" * 30]), ["  - " + "x" * 30])  # left whole
 
 
 URL = "http://127.0.0.1:18765/"

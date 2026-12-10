@@ -23,13 +23,13 @@ from test_registry import sri, tarball_url, tgz
 from test_rules import RULE_IDS, RulesBackend, convert
 from test_workflow import Fixture
 
-from depbee import flow, history
+from depbee import flow, history, terminal
 from depbee.analysis import bounded
 from depbee.analysis.extractor import ExtractorAnalyzer
 from depbee.cli import main
 from depbee.contracts import GuardError
 from depbee.pipeline import scan
-from depbee.terminal import FlowLine, _width
+from depbee.terminal import FLOW_LABELS, STAMP, FlowLine, _width
 
 
 class Recorder:
@@ -42,6 +42,27 @@ class Recorder:
         now = followed.active()
         if now is not None and (not self.active or self.active[-1] != now):
             self.active.append(now)
+
+
+class Screen(io.StringIO):
+    """A terminal: isatty() says yes."""
+
+    def isatty(self):
+        return True
+
+
+@contextlib.contextmanager
+def on_screen(columns=100, colors=False):
+    """A terminal of columns, with or without ANSI colors, for FlowLine and the CLI."""
+    size = os.terminal_size((columns, 24))
+    with mock.patch.object(terminal, "_colors", return_value=colors), \
+            mock.patch("shutil.get_terminal_size", return_value=size):  # fmt: skip
+        yield
+
+
+def settled(text):
+    """What a terminal shows once each rewritten line is done: the text after its last \\r."""
+    return "\n".join(line.split("\r")[-1] for line in text.split("\n"))
 
 
 def states(followed):
@@ -266,9 +287,18 @@ class AnalyzerFlowTests(Fixture):
                 self.failure = bounded.TimeLimitError("synthetic") if name == "example" else None
                 return super().extract(name, old, new, doc, local)
 
-        followed = flow.Flow()
-        report = self.scan(FirstTimesOut(self.doc, self.full), followed)
+        stream = Screen()
+        with on_screen():
+            line = FlowLine(stream, str, "project", "project")
+            followed = flow.Flow(line)
+            report = self.scan(FirstTimesOut(self.doc, self.full), followed)
+            line.close(followed)
         self.assertEqual(report["exit_code"], 2)
+        # The stage table says the earlier package failed though the latest one ended done.
+        table = settled(stream.getvalue())
+        self.assertIn("패키지 2개: 완료 1개, 실패 1개. 2~4단계는 마지막 패키지 other 1.0.0 -> 1.1.0 기준입니다.",
+                      " ".join(table.split()))  # fmt: skip
+        self.assertRegex(table, r"5  모델 점수 계산 +실패 .*2개 중 1개 완료, 1개 실패")
         target = followed.target()
         self.assertEqual((target["name"], target["outcomes"]),
                          ("other", {"done": 1, "cached": 0, "skipped": 0, "failed": 1}))  # fmt: skip
@@ -309,29 +339,44 @@ class CachedFlowTests(CacheFixture):
         args = ["scan", str(self.project), "--base-lock", str(self.base),
                 "--model-dir", "m", "--no-cache"]  # fmt: skip
 
-        class Terminal(io.StringIO):
-            def isatty(self):
-                return True
-
         def cli(*extra, err=None):
             out, err = io.StringIO(), err if err is not None else io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 code = main([*args, *extra])
             return code, re.sub(r"[0-9.]+초", "N초", out.getvalue()), err.getvalue()
 
-        plain = cli()
-        size = os.terminal_size((100, 24))
-        with mock.patch("shutil.get_terminal_size", return_value=size):
-            code, out, err = cli(err=Terminal())
-        self.assertEqual((code, out), plain[:2])
-        self.assertEqual(" ".join(err.split()), " ".join(plain[2].split()))
+        # A pipe: one line per stage event, each tagged with the project.
+        code, out, err = cli()
         self.assertRegex(err, r"패키지 소스 확보 중 \[project#[0-9a-f]{8}\] \[1/1\] example 1.0.0 -> 1.1.0")
         self.assertNotIn("분석 중 1/1", err)
         self.assertRegex(err, r"모델 점수 계산 중 .*\(example@1.1.0\)")
         self.assertNotIn("\r", err)
         self.assertEqual(err.count(str(self.project)), 1)
-        with mock.patch("shutil.get_terminal_size", return_value=size):
-            code, out, err = cli("--format", "json", err=Terminal())
+        for colors in (False, True):
+            with self.subTest(colors=colors), on_screen(colors=colors):
+                code, tty_out, tty = cli(err=Screen())
+                self.assertEqual((code, tty_out), (0, out))  # stdout is a pipe: unchanged
+                # A terminal: the bee and the project once, untagged.
+                self.assertIn(STAMP[1], tty)
+                self.assertEqual(tty.count(str(self.project)), 1)
+                self.assertNotIn("[project#", tty)
+                # One line rewritten in place as the stages run: a cell per stage, the stage
+                # and its package.
+                plain = re.sub(r"\x1b\[[0-9;]*m", "", tty)
+                self.assertIn("\r", plain)
+                self.assertIn("] 패키지 소스 확보 중  [1/1] example 1.0.0 -> 1.1.0", plain)
+                self.assertEqual("\x1b[K" in tty, colors)  # erased by ANSI, else by spaces
+                # Then that line is the table of every stage, in order, each with its state.
+                table = settled(plain.replace("\x1b[K", "")).partition("검사 단계\n")[2]
+                rows = [line for line in table.splitlines() if line.strip()]
+                self.assertEqual(len(rows), len(FLOW_LABELS))
+                pairs = zip(rows, FLOW_LABELS.values(), strict=True)
+                for number, (row, label) in enumerate(pairs, 1):
+                    self.assertTrue(row.startswith(f"  {number}  {label}  "), row)
+                self.assertIn("모델 점수 계산 완료", " ".join(table.split()))
+                self.assertTrue(tty.endswith("\n\n"))  # a blank line before the report
+        with on_screen():
+            code, out, err = cli("--format", "json", err=Screen())
         self.assertEqual(err, "")  # JSON: no progress at all
         self.assertEqual(json.loads(out)["exit_code"], code)
 
@@ -371,20 +416,17 @@ class CachedFlowTests(CacheFixture):
                 resume.set()
             self.assertEqual([run.result() for run in runs], [0, 0])
 
-    def test_a_stopped_cli_run_keeps_the_failed_stage_on_its_line(self):
-        class Terminal(io.StringIO):
-            def isatty(self):
-                return True
-
+    def test_a_stopped_cli_run_keeps_the_failed_stage_in_its_table(self):
         self.backend.extract = mock.Mock(side_effect=KeyboardInterrupt)
-        err = Terminal()
-        size = os.terminal_size((100, 24))
+        err = Screen()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err), \
-                mock.patch("shutil.get_terminal_size", return_value=size), \
-                self.assertRaises(KeyboardInterrupt):  # fmt: skip
+                on_screen(), self.assertRaises(KeyboardInterrupt):  # fmt: skip
             main(["scan", str(self.project), "--base-lock", str(self.base),
                   "--model-dir", "m", "--no-cache"])  # fmt: skip
-        self.assertTrue(err.getvalue().splitlines()[-1].startswith("패키지 소스 확보 실패 "))
+        table = settled(err.getvalue()).partition("검사 단계\n")[2]
+        self.assertRegex(table, r"2  패키지 소스 확보 +실패")
+        for label in ("특징 추출", "모델 점수 계산", "판정"):  # never reached
+            self.assertRegex(table, rf"{label} +진행 안 함")
 
 
 class FlowLineTests(unittest.TestCase):
@@ -405,24 +447,41 @@ class FlowLineTests(unittest.TestCase):
             f"모델 점수 계산 중 [{line.tag}] (example@1.2.0)", f"모델 점수 계산 실패 [{line.tag}]",
         ])
 
-    def test_narrow_terminal_puts_stage_first_and_full_long_path_only_in_heading(self):
-        class Terminal(io.StringIO):
-            def isatty(self):
-                return True
-
-        stream = Terminal()
+    def test_a_narrow_terminal_keeps_the_path_whole_and_the_table_within_its_width(self):
+        stream = Screen()
         name = "가나다라마바사아자차카타파하" * 3
         subject = f"프로젝트: C:\\long parent directory\\{name}"
-        followed = flow.Flow(FlowLine(stream, str, subject, name))
-        with mock.patch("shutil.get_terminal_size", return_value=os.terminal_size((32, 20))):
+        with on_screen(columns=32):
+            line = FlowLine(stream, str, subject, name)
+            followed = flow.Flow(line)
             followed.begin("lockfile")
             followed.mark("known", "skipped", "색인 없음")
-        heading, *lines = stream.getvalue().splitlines()
-        self.assertIn(subject, heading)
-        self.assertTrue(lines[0].startswith("lockfile 변경 확인 중"))
-        self.assertIn("기지 악성 대조 건너뜀", lines)
-        self.assertNotIn(subject, "\n".join(lines))
-        self.assertTrue(all(_width(line) < 32 for line in lines), lines)
+            line.close(followed)
+        heading, _, table = settled(stream.getvalue()).partition("검사 단계\n")
+        self.assertIn(subject, heading)  # one piece to copy; the terminal wraps it
+        self.assertNotIn(name, table)
+        self.assertIn("6  기지 악성 대조  건너뜀\n     색인 없음\n", table)  # notes under it
+        self.assertTrue(all(_width(line.rstrip()) < 32 for line in table.splitlines()), table)
+
+    def test_a_terminal_line_shows_the_stage_and_its_package_and_escapes_it(self):
+        stream = Screen()
+        with on_screen(colors=True):
+            def escape(text):
+                return str(text).replace("\x1b", "\\u001b")
+
+            line = FlowLine(stream, escape, "project", "project")
+            followed = flow.Flow(line)
+            pair = {"before": {"version": "1.0.0"},
+                    "after": {"name": "evil\x1b[2J", "version": "1.1.0"}}  # fmt: skip
+            followed.package(1, 2, pair)
+            followed.begin("extract")
+        shown = stream.getvalue().rpartition("\r")[2]
+        self.assertNotIn("\x1b[2J", stream.getvalue())
+        self.assertEqual(
+            re.sub(r"\x1b\[[0-9;]*[mK]", "", shown),
+            "  [-->....] 특징 추출 중  [1/2] evil\\u001b[2J 1.0.0 -> 1.1.0",
+        )
+        self.assertIn("\x1b[33m>\x1b[0m", shown)  # the running stage's cell
 
 
 class ChildNoteTests(Fixture):
