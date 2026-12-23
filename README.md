@@ -135,6 +135,23 @@ ML과 규칙은 lockfile에 있던 버전이 아니라 새 버전과 같은 rele
 - 반영하기 전에 원본을 백업합니다. 자동으로 되돌리지는 않습니다.
 - 결과를 파일로 남기려면 `depbee scan . --format json --output report.json`을 씁니다. 이미 있는 파일은 덮어쓰지 않습니다.
 
+다음은 `debug`가 악성으로 기록된 4.4.2로 바뀐 lockfile을 `--known-only`로 검사한 화면입니다. 패키지를 받거나 설치하지 않고 이름과 버전만 대조해 위험으로 판정합니다.
+
+![depbee scan . --known-only 실행 화면. debug 4.4.1에서 4.4.2로 바뀐 항목이 기지 악성 기록 MAL-2025-46974와 일치해 위험 판정이 나오고 종료 코드는 1이다.](docs/images/cli-scan-known-malicious.png)
+
+<details>
+<summary>통과한 검사와 업데이트 검사 화면 보기</summary>
+
+[빠른 시작](#빠른-시작)의 `depbee check lodash@4.17.21`을 터미널에서 실행하면 검사 단계와 결과가 이렇게 보입니다.
+
+![depbee check lodash@4.17.21 실행 화면. 검사 단계 7개와 통과 판정, 모델과 색인, ML 위험 점수, 추출된 사실, 점수에 크게 작용한 특징이 나온다.](docs/images/cli-check-pass.png)
+
+`depbee update`는 업데이트하면 바뀔 의존성을 모두 검사합니다. 아래는 3개가 바뀌는 프로젝트의 결과이며, 첫 번째 패키지까지만 잘랐습니다.
+
+![depbee update 실행 화면. 바뀐 의존성 3개가 모두 통과했고 프로젝트 파일은 바꾸지 않았다는 안내와 picocolors 1.0.1의 검사 근거가 나온다.](docs/images/cli-update-preview.png)
+
+</details>
+
 옵션은 `depbee <명령> --help`로 봅니다. [명령별 설명](docs/usage.md#실행) · [반영 조건과 백업·복구](docs/usage.md#업데이트-반영-depbee-update---apply)
 
 ## 로컬 대시보드
@@ -162,6 +179,23 @@ depbee dashboard --stop
 
 이미 바꾼 lockfile은 **lockfile 변경 검사(scan)** 버튼으로 Git HEAD와 비교합니다. 지난 검사와 반영은 **기록**에 남습니다.
 
+**프로젝트 현황판**은 등록한 프로젝트의 최근 판정과 업데이트 후보 수를 모아 보여 줍니다.
+
+![프로젝트 현황판. 프로젝트 3개의 대표 상태가 위험, 통과, 검사한 버전 없음으로 표시되고 프로젝트마다 근거 시각과 업데이트 후보 수가 있다.](docs/images/dashboard-project-board.png)
+
+<details>
+<summary>업데이트 검사 결과와 반영 결과 화면 보기</summary>
+
+**업데이트 검사 결과**는 바뀌는 의존성과 전체 판정을 먼저 보여 주고, 패키지마다 기지 악성, 정적 규칙, ML의 결과를 나눠 보여 줍니다. 아래는 첫 번째 패키지까지만 잘랐습니다.
+
+![업데이트 검사 결과 화면. dayjs, lodash, picocolors 업데이트가 추가 확인 없음으로 판정됐고 picocolors의 기지 악성, 정적 규칙, ML 결과가 모두 미적중이다.](docs/images/dashboard-update-result.png)
+
+**파일만 반영**을 골라 반영하면 바꾼 파일과 원본 백업 위치가 나옵니다.
+
+![업데이트 반영 결과 화면. package-lock.json만 바꾸고 node_modules는 설치하지 않았다는 안내와 원본 백업 위치가 나온다.](docs/images/dashboard-update-applied.png)
+
+</details>
+
 대시보드는 이 PC 안에서만 열립니다. 로그인이 없으므로 켜 둔 동안에는 이 PC의 다른 계정과 프로그램도 열 수 있습니다. [화면별 설명](docs/usage.md#로컬-대시보드-depbee-dashboard) · [백그라운드 실행](docs/usage.md#백그라운드-실행) · [폴더 선택 창이 없는 환경에서 등록](docs/usage.md#로컬-이력-저장소)
 
 ## MCP
@@ -187,6 +221,10 @@ codex mcp add depbee -- "<depbee 실행 파일의 절대 경로>" mcp
 
 두 도구는 검사 보고서만 돌려주며 설치하거나 프로젝트 파일을 바꾸지 않습니다. [셸별 등록 명령과 Codex 설정](docs/usage.md#에이전트에-등록하기)
 
+다음은 Claude Code에 설치 전 검사를 요청한 화면입니다. Claude Code가 depbee를 불러 검사한 뒤 판정과 근거를 설명합니다. 답변의 문장은 매번 다를 수 있습니다.
+
+![Claude Code 화면. lodash 4.17.21 검사를 요청하자 depbee를 부른 뒤 통과 판정, 기지 악성 목록과 ML과 규칙의 근거, 모델과 악성 목록 기준 시점, 주의할 점을 설명한다.](docs/images/mcp-claude-code-check.png)
+
 ### 에이전트 지침
 
 MCP 도구는 에이전트가 부를 때만 검사합니다. 검사할 프로젝트의 `CLAUDE.md`(Claude Code)나 `AGENTS.md`(Codex)에 아래 블록을 붙여 넣습니다.
@@ -209,6 +247,10 @@ Claude Code가 검사 없이 npm 설치를 실행하려 하면 거부하는 `Pre
 ```sh
 depbee guard enable .claude/settings.local.json
 ```
+
+가드를 켠 프로젝트에서 패키지를 바로 설치하는 `npm install`은 실행 전에 거부되고, 검사한 뒤 설치하는 순서가 나옵니다. 화면의 `hook error`는 오류가 아니라 거부 결정입니다.
+
+![Claude Code 화면. npm install lodash@4.17.21 명령을 depbee 설치 가드가 실행 전에 막았고 Claude가 설치하지 않은 이유를 설명한다.](docs/images/mcp-install-guard-deny.png)
 
 상태는 `depbee guard status`, 끄기는 `depbee guard disable`에 같은 파일 경로를 붙여 실행합니다. 가드는 흔한 명령 형태만 판정하므로 보안 경계로 쓰지 않습니다. [켜기, 확인, 끄기](docs/claude-guard.md#켜기-확인-끄기) · [판정하는 명령](docs/claude-guard.md#훅이-판정하는-명령) · [한계](docs/claude-guard.md#한계) · [복구](docs/claude-guard.md#복구)
 
@@ -253,6 +295,23 @@ jobs:
 | [PR #12](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo/pull/12) | `debug` 4.4.1에서 4.4.2로 | [실패, 기지 악성 기록 `MAL-2025-46974`와 일치](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo/actions/runs/48587026729) |
 
 `debug` 4.4.2는 실제 악성 버전으로 기록되어 있으므로 설치하면 안 됩니다.
+
+PR #12의 **Files changed** 탭에는 문제가 된 lockfile 줄에 오류 주석이 붙습니다.
+
+![PR #12의 package-lock.json 변경 화면. 16행에 debug@4.4.2가 기지 악성 기록 MAL-2025-46974와 일치한다는 검사 실패 주석이 있다.](docs/images/actions-pr-known-malicious.png)
+
+<details>
+<summary>두 PR의 Actions 실행 화면 보기</summary>
+
+PR #12의 실행 화면입니다. job이 실패하고 같은 오류가 Annotations에 나옵니다.
+
+<img src="docs/images/actions-run-annotations.png" width="628" alt="PR #12의 Actions 실행 화면. depbee scan job이 실패했고 Annotations에 debug@4.4.2의 기지 악성 기록 일치 오류가 있다.">
+
+PR #11의 실행 화면입니다. job이 통과했습니다. 제목 끝의 `#10`은 PR 번호가 아니라 실행 번호입니다.
+
+![PR #11의 Actions 실행 화면. lodash를 4.17.20에서 4.17.21로 올린 변경의 depbee scan job이 성공했다.](docs/images/actions-run-pass.png)
+
+</details>
 
 같은 저장소의 PR #1, #2, #3은 경고와 실패가 PR에 어떻게 보이는지 보여 주는 합성 시연입니다. depbee를 실행하지 않으므로 보안 판정이 아닙니다. [장면별 확인 방법](docs/demo.md#github-actions)
 
