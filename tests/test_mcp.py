@@ -998,20 +998,23 @@ class WithoutSDKTests(unittest.TestCase):
 
     def test_a_projects_own_mcp_file_that_hides_a_compatible_sdk_is_named(self):
         """`python -m depbee mcp` as a child process in an npm project that has an mcp.py of
-        its own: Python imports that file as mcp, before the SDK (here a stand-in at 2.3.0 on
-        PYTHONPATH, which comes before any SDK of this Python). No import is replaced."""
+        its own: Python imports that file as mcp, before the SDK (here a stand-in, first on
+        PYTHONPATH). No import is replaced. The folder of an installed depbee is site-packages
+        and holds the SDK of this Python, so it comes after the stand-in; the version is in the
+        range and is no release, so that SDK cannot pass for the stand-in."""
+        version = "2.999.0"
         project = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         (project / "package.json").write_text('{"name": "x", "version": "1.0.0"}', "utf-8")
         (project / "mcp.py").write_text("# the project's own module\n", "utf-8")
         src = str(Path(mcp.__file__).resolve().parents[1])
         done = subprocess.run(
             [sys.executable, "-m", "depbee", "mcp"], cwd=project, stdin=subprocess.DEVNULL,
-            env={**os.environ, "PYTHONPATH": os.pathsep.join([src, str(self.site("2.3.0"))]),
+            env={**os.environ, "PYTHONPATH": os.pathsep.join([str(self.site(version)), src]),
                  "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8"},
             capture_output=True, encoding="utf-8", timeout=120,
         )  # fmt: skip
         error = self.error(done.returncode, done.stdout, done.stderr)
-        self.assertIn("설치된 mcp 2.3.0", error)
+        self.assertIn(f"설치된 mcp {version}에서", error)
         self.assertIn(str(project / "mcp.py"), error)  # what to move out of the way
         self.assertIn("-P -m depbee mcp", error)  # or how to start depbee past it
         self.assertIn(sys.executable, error)
