@@ -8,7 +8,7 @@ Ubuntu의 Python 3.13에서는 설치된 MCP 서버를 stdio로 시작하고 `sc
 `action` job은 아래 GitHub Action의 판정 규칙을 예시 보고서로 검사한 뒤, 실제 버전 변경을 분석기와 npm registry로 검사한다(자기 검사 절).
 두 job 모두 secret을 쓰지 않는다. pip은 depbee-analyzer 공개 저장소에서 고정 커밋을 받는다.
 Action은 확인한 commit SHA로 고정했고 권한은 contents:read다.
-의존성은 pyproject의 범위로 설치한다. 첫 환경 검증 후 팀 공통 lock/constraints를 도입한다.
+의존성은 pyproject의 범위로 설치한다. 저장소에 공통 lock·constraints 파일은 없다.
 
 ## GitHub Action (`action.yml`)
 
@@ -39,7 +39,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: 26-Capstone-Project-Team01/depbee@b10d164df3a522c83631d433b4fb9ff47b366498
+      - uses: 26-Capstone-Project-Team01/depbee@c4ae6092415b2d0e52be97863e86aebaa75ae9f9
         # with:
         #   fail-on: ml-hit, incomplete
 ```
@@ -56,7 +56,7 @@ jobs:
 고정한 커밋에 든 것과 다른 모델이나 색인을 쓰려면, 또는 이전 버전의 workflow처럼 Release 파일을 쓰려면 다음 다섯 입력을 모두 준다.
 
 ```yaml
-      - uses: 26-Capstone-Project-Team01/depbee@b10d164df3a522c83631d433b4fb9ff47b366498
+      - uses: 26-Capstone-Project-Team01/depbee@c4ae6092415b2d0e52be97863e86aebaa75ae9f9
         with:
           model-version: <모델이 첨부된 Release 태그>
           model-sha256: <model.txt의 sha256>
@@ -202,7 +202,7 @@ CLI 종료 코드 0/1/2의 의미는 그대로다.
 
 - depbee는 Git 소스로만 배포한다. PyPI 패키지와 GitHub Release는 없다. action은 `uses:`의 커밋에서 depbee를 설치하고, 분석기는 그 커밋이 고정한 Git 주소에서 받는다.
 - 모델과 기지 악성 색인을 첨부한 Release가 없다. Release 다섯 입력 경로는 입력 검사와 단계 배선만 확인했고 실제 다운로드는 확인하지 않았다.
-- depbee 저장소의 CI는 PR에서 이 action을 그대로 실행한다(아래 자기 검사). 다른 저장소에서는 공개 시연 저장소의 PR이 `759cc68`로 고정한 action을 실행했다. `ms` 2.1.1에서 2.1.3으로의 변경 하나는 통과로 판정됐고([run 45290776914](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo/actions/runs/45290776914)), lockfile을 바꾸지 않은 PR은 바뀐 항목 0개로 끝났다([run 45290763429](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo/actions/runs/45290763429)). 위 사용 예시는 #74에서 scan의 기본 특징 추출을 도입한 병합 커밋(`b10d164`)을 가리킨다. 링크된 외부 실행은 당시 고정한 버전의 기록이다.
+- depbee 저장소의 CI는 PR에서 이 action을 그대로 실행한다(아래 자기 검사). 다른 저장소에서는 공개 시연 저장소의 PR 두 개가 위 사용 예시와 같은 커밋으로 고정한 action을 실행했다. `lodash` 4.17.20에서 4.17.21로의 변경은 통과했고([PR #11](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo/pull/11), [run 48587025200](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo/actions/runs/48587025200)), `debug` 4.4.1에서 4.4.2로의 변경은 기지 악성 기록 `MAL-2025-46974`와 일치해 실패했으며 lockfile의 그 항목 줄에 오류 주석이 남았다([PR #12](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo/pull/12), [run 48587026729](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo/actions/runs/48587026729)).
 - fork PR과 Dependabot PR에서의 실행, 같은 PR의 두 번째 실행에서 캐시가 복원되는지, 경고·실패 항목의 lockfile 줄 주석이 PR 화면에 놓이는 모습은 확인하지 않았다. secret과 쓰기 권한을 쓰지 않으므로 fork PR과 Dependabot PR에서도 조건 분기 없이 같은 방식으로 동작하도록 만들었다. 확인한 범위는 아래 자기 검사와 `docs/validation.md`에 있다.
 - Linux runner만 고려했다. Windows·macOS runner는 확인하지 않았다(`bash`, `curl`, `sed`, `mktemp`를 쓴다).
 

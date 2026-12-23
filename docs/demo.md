@@ -91,8 +91,8 @@ CLI와 같은 환경 변수를 둔 창에서 실행합니다([로컬 대시보�
 depbee dashboard --cache-dir $cache                  # http://127.0.0.1:18765/, --port로 다른 포트 지정 가능
 ```
 
-터미널에 출력된 주소를 엽니다. 등록한 프로젝트가 없으면 **프로젝트 추가** 버튼 하나만 있는 화면이 열리고, 누르면 폴더 선택 창이 뜹니다. 등록한 프로젝트가 하나 이상이면 현황판에서 프로젝트별 최근 검사와 업데이트 이력을 비교하고, 프로젝트 이름을 눌러 패키지를 엽니다. 다른 프로젝트를 추가하려면 **프로젝트 관리**를 선택합니다.
-필요하면 프로젝트 관리의 **프로젝트 폴더 선택**이 여는 폴더 선택 창에서 `<시연 폴더>`를 골라 등록합니다(경로를 적어 넣는 칸과 파일 업로드는 없습니다). 현황판에서 시연할 프로젝트 이름을 선택합니다. 넓은 화면에서는 왼쪽 프로젝트 목록으로도 전환할 수 있습니다. 패키지 화면에서 이름 검색과 종류 확인 → 직접 의존성의 **이 패키지 업데이트 검사** 또는 머리의 **전체 업데이트 검사(update)** → 확인 창에서 대상을 보고 시작 → 진행이 끝나면 열리는 업데이트 검사 결과 화면의 검사 결과와 반영 게이트, 확인란 → lockfile 반영 → 결과와 백업 위치 → 머리의 **lockfile 변경 검사(scan)** → 기록 화면의 실행 기록과 반영 이력. 미리보기 화면에서 반영하지 않고 돌아가면 패키지·업데이트 화면에 후보 버전과 검사 근거가 보이고 후보의 **이 후보의 미리보기 검토·반영**으로 다시 엽니다. 업데이트 미리보기 뒤에는 패키지·업데이트 화면에 후보 버전과 검사 근거가 보이고, 반영해 파일이 바뀌면 그 결과는 더 이상 현재 후보로 보이지 않습니다.
+터미널에 출력된 주소를 엽니다. 등록한 프로젝트가 없으면 **프로젝트 추가** 버튼 하나만 있는 화면이 열리고, 누르면 폴더 선택 창이 뜹니다. 등록한 프로젝트가 하나 이상이면 현황판에서 프로젝트별 대표 상태와 근거 시각, 레지스트리의 업데이트 후보 조회 결과를 비교하고, 프로젝트 이름을 눌러 패키지를 엽니다. 다른 프로젝트를 추가하려면 **프로젝트 관리**를 선택합니다.
+필요하면 프로젝트 관리의 **프로젝트 폴더 선택**이 여는 폴더 선택 창에서 `<시연 폴더>`를 골라 등록합니다(경로를 적어 넣는 칸과 파일 업로드는 없습니다). 현황판에서 시연할 프로젝트 이름을 선택합니다. 넓은 화면에서는 왼쪽 프로젝트 목록으로도 전환할 수 있습니다. 패키지 화면에서 이름 검색과 종류 확인 → 직접 의존성의 **이 패키지 업데이트 검사** 또는 머리의 **전체 업데이트 검사(update)** → 확인 창에서 대상을 보고 시작 → 진행이 끝나면 열리는 업데이트 검사 결과 화면에서 변경 항목 반영 판정과 보고서 확인 → **파일만 반영**을 고르고(확인란이 있으면 목록을 검토한 뒤 선택) **고른 방식으로 프로젝트에 반영** → 결과와 백업 위치 → 머리의 **lockfile 변경 검사(scan)** → 기록 화면의 실행 기록과 반영 이력. 업데이트 검사 뒤 반영하지 않고 돌아가면 패키지·검사 결과 화면에 후보 버전과 반영 판정이 보이고, 후보의 **이 후보의 미리보기 검토·반영**으로 다시 엽니다. 반영해 파일이 바뀌면 그 결과는 더 이상 현재 후보로 보이지 않습니다.
 주소는 이 PC 안에서만 열리고 로그인이 없어, 켜 둔 동안에는 이 PC의 다른 계정과 프로그램도 열 수 있습니다. 끝나면 Ctrl+C로 끕니다. 그 포트를 다른 프로그램이 쓰고 있으면 시작하지 않고 이유를 알리므로 `--port`로 다른 포트를 고릅니다.
 
 ### MCP
@@ -155,10 +155,12 @@ lockfile을 바꾼 PR을 열면 Checks의 job summary에 모델 ID, 색인 기�
 
 실제 실행은 두 곳에서 볼 수 있습니다.
 
-- 공개 시연 저장소의 [PR #8](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo/pull/8)은 `ms`를 2.1.1에서 2.1.3으로 올린 lockfile 변경 하나입니다. 그 저장소의 workflow가 `759cc68`로 고정한 Action을 불렀고, `depbee scan (제품 실제 검사)` job이 통과로 판정했습니다([Actions run 45290776914](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo/actions/runs/45290776914)). summary의 모델 ID는 `D04-E00`, 색인 기준 시점은 `2026-10-06T14:00:47Z`이고, artifact의 `report.json`에는 비교 버전 2.1.2와 분석기 커밋(`provenance.feature_extractor.commit`)이 있습니다. lockfile을 바꾸지 않은 PR에서는 바뀐 의존성 0개로 통과합니다([Actions run 45290763429](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo/actions/runs/45290763429)).
+- 공개 시연 저장소의 PR 두 개가 사용 예시와 같은 depbee 커밋으로 고정한 Action을 실행했습니다. 두 실행 모두 `depbee scan (제품 실제 검사)` job이며 summary의 모델 ID는 `D08-G2g-B27-R0-T05-S20261109`, 색인 기준 시점은 `2026-10-06T14:00:47Z`입니다.
+  - [PR #11](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo/pull/11)은 `lodash`를 4.17.20에서 4.17.21로 올린 변경이고 통과했습니다([Actions run 48587025200](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo/actions/runs/48587025200)).
+  - [PR #12](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo/pull/12)는 `debug`를 4.4.1에서 4.4.2로 올린 변경이고, 4.4.2가 기지 악성 기록 `MAL-2025-46974`와 일치해 실패했습니다([Actions run 48587026729](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo/actions/runs/48587026729)). lockfile의 4.4.2 항목에 `integrity`가 없어 배포본을 받지 않고 이름과 버전 대조만으로 판정했으므로 정적 규칙과 ML 점수는 없습니다. **`debug` 4.4.2는 악성으로 기록된 버전이므로 설치하지 않습니다.**
 - depbee 저장소의 CI는 PR마다 이 Action으로 lodash 4.17.20에서 4.17.21로의 변경을 검사합니다. 그 저장소 Actions 탭의 `action` job에서 summary와 artifact를 볼 수 있습니다([자기 검사](ci-cd.md#자기-검사-depbee-ci-action-job)).
 
-시연 저장소의 `main`에서 제품 검사가 켜져 있는지와 켜는 순서는 [그 저장소의 README](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo#readme)를 따릅니다. 가상 목록 일치 장면은 실제 색인에 없는 이름이라 제품 검사에서는 재현되지 않습니다.
+시연 저장소의 `main`에서 제품 검사가 켜져 있는지와 켜는 순서는 [그 저장소의 README](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo#readme)를 따릅니다. 가상 목록 일치 장면은 실제 색인에 없는 이름이라 제품 검사에서는 재현되지 않습니다. 실제 색인과 일치해 실패하는 장면은 위 PR #12로 보여 줍니다.
 
 **로컬 판정 재현.** action의 판정 단계(`src/depbee/actions.py report`, 표준 라이브러리만 씀)는 설치 없이 로컬에서 같은 인자로 실행할 수 있습니다. `GITHUB_STEP_SUMMARY`가 없으면 job summary가 주석 뒤에 터미널로 나옵니다.
 
@@ -206,7 +208,7 @@ Windows에서 `--markdown`으로 CLI Markdown을 summary에 붙이려면 PowerSh
 
    파일마다 확인 한 줄이 나오고, 모두 같으면 마지막 줄이 `4 reports say the same (cli, mcp, dashboard, action)`으로 시작하며 종료 코드는 0입니다. 다르면 종료 코드 1과 함께 `report parity failed` 아래에 필드마다 한 줄씩 `results[0].score differs: cli=..., mcp=..., dashboard=..., action=...`처럼 필드 이름과 진입점별 값이 나옵니다.
 
-보고서의 모든 값을 비교합니다. 요청 ID와 변경 ID, lockfile 위치, 패키지와 이전·이후·비교 버전, 모델 ID와 모델·manifest 해시, 임계값, 색인 기준 시점과 해시, 분석기 버전·커밋·설치 파일 digest, 특징 값, 점수와 그 설명, 근거 문구, 규칙 묶음 버전, 규칙 여섯 개 각각의 버전·결과·근거, ML·기지 악성·규칙 판정과 둘의 일치 여부(`rule_ml_agreement`), 항목 판정, 전체 판정과 종료 코드가 모두 들어갑니다. 한 번의 실행이나 한 대의 PC에만 속하는 값 세 가지는 비교하지 않습니다. 보고서와 항목의 소요 시간(`elapsed_seconds`), 항목의 캐시 사용 여부(`cache_hit`), 분석기를 실행한 Python 버전(`provenance.feature_extractor.python`)입니다. 값은 종류와 값이 정확히 같아야 합니다. 임계값, 특징 값, 개수, 설명에 다시 적힌 특징 값도 정확히 비교합니다. 모델이 부동소수점으로 계산한 네 가지(점수 `score`, 설명의 기여도 `contribution`, 나머지 기여도 합 `others_sum`, 기준값 `base_value`)만 운영체제의 수학 라이브러리 차이를 넘지 않는 상대 오차 1e-12까지 같은 값으로 봅니다. 이 허용은 보고서 안의 정확한 위치로 정해지므로, 같은 이름의 특징 값에는 적용되지 않습니다. 분석기 설치 파일 digest는 Windows와 Linux 설치에서 같은 값이므로, 다른 PC에서 만든 Action 보고서와도 그대로 비교됩니다.
+보고서의 모든 값을 비교합니다. 요청 ID와 변경 ID, lockfile 위치, 패키지와 이전·이후·비교 버전, 모델 ID와 모델·manifest 해시, 임계값, 색인 기준 시점과 해시, 분석기 버전·커밋·설치 파일 digest, 특징 값, 점수와 그 설명, 근거 문구, 규칙 묶음 버전, 규칙 여덟 개 각각의 버전·결과·근거, ML·기지 악성·규칙 판정과 둘의 일치 여부(`rule_ml_agreement`), 항목 판정, 전체 판정과 종료 코드가 모두 들어갑니다. 한 번의 실행이나 한 대의 PC에만 속하는 값 세 가지는 비교하지 않습니다. 보고서와 항목의 소요 시간(`elapsed_seconds`), 항목의 캐시 사용 여부(`cache_hit`), 분석기를 실행한 Python 버전(`provenance.feature_extractor.python`)입니다. 값은 종류와 값이 정확히 같아야 합니다. 임계값, 특징 값, 개수, 설명에 다시 적힌 특징 값도 정확히 비교합니다. 모델이 부동소수점으로 계산한 네 가지(점수 `score`, 설명의 기여도 `contribution`, 나머지 기여도 합 `others_sum`, 기준값 `base_value`)만 운영체제의 수학 라이브러리 차이를 넘지 않는 상대 오차 1e-12까지 같은 값으로 봅니다. 이 허용은 보고서 안의 정확한 위치로 정해지므로, 같은 이름의 특징 값에는 적용되지 않습니다. 분석기 설치 파일 digest는 Windows와 Linux 설치에서 같은 값이므로, 다른 PC에서 만든 Action 보고서와도 그대로 비교됩니다.
 
 `이름=파일`은 둘 이상이면 되고, 직접 저장한 파일도 받습니다. `scan --format json --output`의 보고서, `update --format json`의 출력, MCP 도구 응답, `history.get_run`이 돌려준 실행을 JSON으로 저장한 파일이 그대로 쓰입니다. Action 보고서 없이 대조했다면 세 진입점 대조로 기록하고, 네 진입점 대조라고 적지 않습니다.
 
