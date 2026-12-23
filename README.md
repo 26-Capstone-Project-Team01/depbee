@@ -361,6 +361,7 @@ PR #11의 실행 화면입니다. job이 통과했습니다. 제목 끝의 `#10`
 | --- | --- |
 | [depbee-analyzer](https://github.com/26-Capstone-Project-Team01/depbee-analyzer) | 두 버전을 비교해 특징을 추출하고 정적 규칙을 검사하는 분석기. 위 설치 명령의 `extract`가 고정된 커밋으로 설치함 |
 | [model-training](https://github.com/26-Capstone-Project-Team01/model-training) | ML 모델의 학습과 평가 |
+| [npm-malware-package-pairs](https://github.com/26-Capstone-Project-Team01/npm-malware-package-pairs) (비공개) | 모델 학습과 평가에 쓴 npm 악성·정상 버전 쌍과 여기서 뽑은 특징 자료. 실제 악성 코드가 들어 있으며 팀원만 열 수 있음 |
 | [depbee-actions-demo](https://github.com/26-Capstone-Project-Team01/depbee-actions-demo) | GitHub Actions 공개 시연 |
 
 - [상세 사용법](docs/usage.md)
